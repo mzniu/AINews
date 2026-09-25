@@ -251,7 +251,7 @@
             message.textContent = data.message || '发布失败';
             return;
         }
-        message.textContent = '已发布为当前打法。';
+        message.textContent = '已发布到打法库，并设为回退打法。';
         loadVersions();
         loadPatterns();
     }

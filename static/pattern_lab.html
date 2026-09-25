@@ -14,7 +14,7 @@
     <div class="container">
         <div class="page-hero">
             <h1>打法学习</h1>
-            <p>贴一段屏幕上的爆款文案，拆成当前打法。自动出片默认仍用原来的写法。试稿请到侧栏 <a href="/scrape">内容抓取</a>，在「生成 AI 标题和摘要」下方点 <strong>按当前打法出稿</strong>。</p>
+            <p>贴一段爆款文案，拆成模式卡并写入打法库。出稿时默认按素材 <strong>Ranking</strong> 从模式库选打法；未开自适应或推荐不明显时会回退到「回退打法」。试稿请到侧栏 <a href="/scrape">内容抓取</a> 或资讯库按推荐打法出稿。</p>
         </div>
         <div id="harnessBox" class="card" style="padding:16px;margin-bottom:16px;"></div>
         <div id="workBox" class="card" style="padding:16px;margin-bottom:16px;display:none;">
@@ -55,8 +55,11 @@
                 <pre id="pathList"></pre>
             </details>
             <div id="publishBox" hidden style="margin-top:12px;">
-                <button type="button" id="publishBtn" class="btn">发布为当前打法</button>
+                <button type="button" id="publishBtn" class="btn">发布到打法库</button>
                 <p id="publishMessage"></p>
+                <p style="font-size:12px;color:var(--text-muted,#64748b);margin:4px 0 0;">
+                    发布后进入模式库，供 Ranking 推荐；并设为「回退打法」（推荐不明显、关闭素材自适应或本条固定当前打法时使用）。
+                </p>
                 <label style="display:block;margin-top:8px;">
                     <input type="checkbox" id="autoSwitch"> 自动出片也用这一版
                 </label>
@@ -88,7 +91,7 @@
         <div id="versionsBox" class="card" style="padding:16px;margin-bottom:16px;display:none;">
             <h2>打法版本</h2>
             <p style="font-size:13px;color:var(--text-muted,#64748b);margin:0 0 12px;">
-                当前版本用于「按当前打法出稿」和（若已打开）自动出片。历史版本只读，不会自动生效。展开某一版可查看模式卡、写法说明全文与差异稿（YAML）。
+                「已发布」版本会进入模式库参与 Ranking；其中标记为当前的版本即回退打法。历史版本只读。展开可查看模式卡、写法说明全文与差异稿（YAML）。
             </p>
             <div id="versionsList"></div>
             <p id="versionsEmpty" hidden style="color:var(--text-muted,#64748b);">还没有任何打法版本，先在上方拆卡并发布。</p>
