@@ -66,6 +66,10 @@ config/render_templates.local.yaml
 config/content_prompts.local.yaml
 config/hot_radar.local.yaml
 config/desktop_runtime.local.yaml
+config/publishing_platforms.local.yaml
+
+# 本地 UI 清理/迁移临时目录
+.tmp_purge_ui_data/
 
 # LaMa 模型缓存
 .cache/
