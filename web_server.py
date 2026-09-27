@@ -53,9 +53,11 @@ from api.routes.search_routes import router as search_router
 from api.routes.model_config_routes import router as model_config_router
 from api.routes.health_routes import router as health_router
 from api.routes.runtime_routes import router as runtime_router
+from api.routes.system_log_routes import router as system_log_router
 from api.routes.industry_routes import me_router as industry_me_router
 from api.routes.industry_routes import router as industry_router
 from api.routes.copy_agent_routes import router as copy_agent_router
+from api.routes.wechat_channels_download_routes import router as wechat_channels_download_router
 from src.utils.config import Config
 from src.utils.uvicorn_workers import effective_uvicorn_workers
 
@@ -112,9 +114,10 @@ async def theme_js():
     return FileResponse(Config.ROOT_DIR / "static" / "js" / "shared" / "theme.js")
 
 # 注册路由
-print("正在注册路由...")
+logger.info("正在注册路由...")
 app.include_router(health_router)
 app.include_router(runtime_router)
+app.include_router(system_log_router)
 app.include_router(crawler_router)
 app.include_router(video_router)
 app.include_router(watermark_router)
@@ -137,10 +140,11 @@ app.include_router(model_config_router)
 app.include_router(industry_router)
 app.include_router(industry_me_router)
 app.include_router(copy_agent_router)
+app.include_router(wechat_channels_download_router)
 # main_routes 放在最后，避免被其他路由覆盖，并添加 API 前缀
-print(f"main_router: {main_router}")
+logger.info("main_router: {}", main_router)
 app.include_router(main_router)
-print("路由注册完成")
+logger.info("路由注册完成")
 
 
 @app.on_event("startup")
@@ -235,17 +239,23 @@ if __name__ == "__main__":
     # Windows 上 uvicorn 多 worker 会因 socket 无法跨进程共享而报 WinError 10022
     workers = effective_uvicorn_workers()
     if sys.platform == "win32" and int(os.getenv("UVICORN_WORKERS", "1")) > 1:
-        print(f"⚠️  Windows 不支持 uvicorn 多 worker（UVICORN_WORKERS={os.getenv('UVICORN_WORKERS')}），已降为 1")
+        logger.warning(
+            "Windows 不支持 uvicorn 多 worker（UVICORN_WORKERS=%s），已降为 1",
+            os.getenv("UVICORN_WORKERS"),
+        )
 
-    print("🚀 AINews API服务已启动")
-    print(f"🌐 访问: http://localhost:{port}")
-    print(f"📖 API文档: http://localhost:{port}/docs")
-    print("\n⚙️  配置DeepSeek API Key:")
-    print("   编辑 .env 文件，设置 DEEPSEEK_API_KEY=你的密钥")
-    if workers > 1:
-        print(f"\n🔧 UVICORN_WORKERS={workers}（多进程，需使用模块路径启动）\n")
+    if not os.getenv("AINEWS_NO_CONSOLE_LOG", "").strip():
+        print("🚀 AINews API服务已启动")
+        print(f"🌐 访问: http://localhost:{port}")
+        print(f"📖 API文档: http://localhost:{port}/docs")
+        print("\n⚙️  配置DeepSeek API Key:")
+        print("   编辑 .env 文件，设置 DEEPSEEK_API_KEY=你的密钥")
+        if workers > 1:
+            print(f"\n🔧 UVICORN_WORKERS={workers}（多进程，需使用模块路径启动）\n")
+        else:
+            print()
     else:
-        print()
+        logger.info("AINews API 启动 port={} workers={}", port, workers)
 
     if workers > 1:
         uvicorn.run(

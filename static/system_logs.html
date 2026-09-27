@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AINews · 系统日志</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20260920a">
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20260926a" defer></script>
+    <style>
+        .log-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+        .log-toolbar label { font-size: 13px; color: var(--text-muted, #64748b); }
+        .log-toolbar select {
+            min-width: 220px;
+            padding: 6px 10px;
+            border-radius: 8px;
+            border: 1px solid var(--border-subtle, #e2e8f0);
+            background: var(--surface, #fff);
+            color: var(--text, #0f172a);
+        }
+        .log-meta {
+            font-size: 12px;
+            color: var(--text-muted, #64748b);
+            margin: 0 0 8px;
+        }
+        #logView {
+            white-space: pre-wrap;
+            word-break: break-word;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            line-height: 1.45;
+            max-height: min(72vh, 720px);
+            overflow: auto;
+            margin: 0;
+            padding: 12px 14px;
+            border-radius: 10px;
+            border: 1px solid var(--border-subtle, #e2e8f0);
+            background: var(--surface-muted, #f8fafc);
+            color: var(--text, #0f172a);
+        }
+        .log-empty { color: var(--text-muted, #64748b); padding: 24px 0; }
+    </style>
+</head>
+<body class="app-page">
+    <div id="app-nav-root"></div>
+    <div class="container">
+        <div class="page-hero">
+            <h1>系统日志</h1>
+            <p>查看本地后端与 Worker 写入的日志文件（位于数据目录下的 <code>logs</code>）。桌面版另可能有 <code>backend.log</code>。</p>
+        </div>
+        <div class="card" style="padding:16px;">
+            <div class="log-toolbar">
+                <label>
+                    日志文件
+                    <select id="logFileSelect" aria-label="选择日志文件"></select>
+                </label>
+                <label style="display:flex;align-items:center;gap:6px;">
+                    <input type="checkbox" id="autoRefresh" checked> 每 5 秒自动刷新
+                </label>
+                <button type="button" class="btn" id="refreshBtn">刷新</button>
+            </div>
+            <p class="log-meta" id="logMeta"></p>
+            <pre id="logView" aria-live="polite"></pre>
+            <p class="log-empty" id="logEmpty" hidden>暂无日志文件。启动服务并产生输出后会出现。</p>
+        </div>
+    </div>
+    <script src="/static/js/system_logs.js?v=20260926a"></script>
+</body>
+</html>
