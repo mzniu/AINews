@@ -26,7 +26,6 @@ def db_session(tmp_path, monkeypatch):
     for sid, adapter in [
         ("ithome_it", "ithome_news"),
         ("kr36_ai", "kr36_news"),
-        ("readhub_ai", "readhub_news"),
         ("aibase_daily", "aibase_news"),
         ("ifeng_ai", "ifeng_news"),
         ("sina_tech", "sina_tech_news"),
@@ -70,7 +69,6 @@ discovery:
   domain_source_map:
     ithome.com: ithome_it
     36kr.com: kr36_ai
-    readhub.cn: readhub_ai
     aibase.com: aibase_daily
     ifeng.com: ifeng_ai
     sina.cn: sina_tech
@@ -87,7 +85,6 @@ discovery:
 
 
 def test_resolve_source_for_url_new_domains(discovery_cfg):
-    assert resolve_source_for_url("https://readhub.cn/topic/abc") == "readhub_ai"
     assert resolve_source_for_url("https://www.aibase.com/zh/news/1") == "aibase_daily"
     assert resolve_source_for_url("https://tech.ifeng.com/c/abc") == "ifeng_ai"
     assert resolve_source_for_url("https://tech.sina.cn/2026/detail.html") == "sina_tech"

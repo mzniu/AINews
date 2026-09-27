@@ -121,9 +121,9 @@ def save_ingestion_local(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def public_ingestion_settings() -> dict[str, Any]:
-    base = load_ingestion_base()
+    """Same merged ingestion config as sync_sources_to_db (base + local + industry pack)."""
+    merged = load_merged_ingestion_config()
     local = load_ingestion_local()
-    merged = merge_ingestion_config(base, local)
     source_overrides = local.get("sources") or {}
     sources_public = []
     for src in merged.get("sources") or []:

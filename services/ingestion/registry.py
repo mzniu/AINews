@@ -15,7 +15,6 @@ from services.ingestion.adapters.kr36_news import Kr36NewsAdapter
 from services.ingestion.adapters.leiphone_news import LeiphoneNewsAdapter
 from services.ingestion.adapters.qbitai_news import QbitaiNewsAdapter
 from services.ingestion.adapters.qq_news import QqNewsAdapter
-from services.ingestion.adapters.readhub_news import ReadhubNewsAdapter
 from services.ingestion.adapters.sina_tech_news import SinaTechNewsAdapter
 from services.ingestion.adapters.techcrunch_news import TechcrunchNewsAdapter
 from services.ingestion.adapters.venturebeat_news import VenturebeatNewsAdapter
@@ -31,7 +30,6 @@ ADAPTER_CLASSES: Dict[str, Type] = {
     "leiphone_news": LeiphoneNewsAdapter,
     "qbitai_news": QbitaiNewsAdapter,
     "qq_news": QqNewsAdapter,
-    "readhub_news": ReadhubNewsAdapter,
     "sina_tech_news": SinaTechNewsAdapter,
     "techcrunch_news": TechcrunchNewsAdapter,
     "venturebeat_news": VenturebeatNewsAdapter,
@@ -55,9 +53,11 @@ def sync_sources_to_db(session) -> list[IngestionSource]:
     data = load_ingestion_yaml()
     defaults = data.get("defaults") or {}
     results: list[IngestionSource] = []
+    active_ids: set[str] = set()
     for raw in data.get("sources") or []:
         cfg = merge_source_config(raw, defaults)
         source_id = cfg["id"]
+        active_ids.add(source_id)
         row = session.get(IngestionSource, source_id)
         if row is None:
             row = IngestionSource(
@@ -74,6 +74,9 @@ def sync_sources_to_db(session) -> list[IngestionSource]:
         row.schedule_cron = cfg.get("schedule_cron") or defaults.get("schedule_cron", "0 * * * *")
         row.config_json = json.dumps(cfg, ensure_ascii=False)
         results.append(row)
+    for row in session.query(IngestionSource).all():
+        if row.id not in active_ids:
+            row.enabled = False
     session.commit()
     return results
 

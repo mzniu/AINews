@@ -53,7 +53,7 @@ def test_worker_registers_schedules_only_for_pack_enabled_sources(
     job_ids = {job.id for job in worker.scheduler.get_jobs()}
     assert "schedule_kr36_ai" in job_ids
     assert "schedule_qbitai" in job_ids
-    assert "schedule_aitnt_travel" not in job_ids
+    assert "schedule_aitnt_travel" in job_ids
 
 
 def test_refresh_schedules_rebuilds_jobs_after_effective_cache_changes(
@@ -71,7 +71,7 @@ def test_refresh_schedules_rebuilds_jobs_after_effective_cache_changes(
     worker.scheduler.start()
     try:
         worker._register_schedules(db_session)
-        assert "schedule_aitnt_travel" not in {
+        assert "schedule_aitnt_travel" in {
             j.id for j in worker.scheduler.get_jobs()
         }
 

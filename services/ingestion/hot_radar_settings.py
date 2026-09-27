@@ -31,13 +31,6 @@ DEFAULT_BOARDS = [
         "enabled": True,
     },
     {
-        "id": "readhub_ai",
-        "hashid": "b0vmrPldB1",
-        "name": "Readhub",
-        "display": "AI",
-        "enabled": True,
-    },
-    {
         "id": "kr36_ai",
         "hashid": "x9oz2O1oXb",
         "name": "36氪",

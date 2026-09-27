@@ -19,12 +19,6 @@ boards:
     display: AI
     enabled: true
     weight: 0.95
-  - id: readhub_ai
-    hashid: b0vmrPldB1
-    name: Readhub
-    display: AI
-    enabled: true
-    weight: 0.9
   - id: kr36_ai
     hashid: x9oz2O1oXb
     name: 36氪
@@ -104,7 +98,6 @@ discovery:
     leiphone.com: leiphone_ai
     techcrunch.com: techcrunch_ai
     venturebeat.com: venturebeat_ai
-    readhub.cn: readhub_ai
     aibase.com: aibase_daily
     ifeng.com: ifeng_ai
     tech.ifeng.com: ifeng_ai

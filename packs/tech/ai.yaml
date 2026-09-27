@@ -10,6 +10,7 @@ industry:
 ingestion:
   sources:
     add:
+      - ref: aitnt_travel
       - ref: kr36_ai
       - ref: qbitai
       - ref: leiphone_ai
@@ -17,11 +18,11 @@ ingestion:
       - ref: ithome_it
       - ref: techcrunch_ai
       - ref: venturebeat_ai
-      - ref: readhub_ai
       - ref: aibase_daily
       - ref: ifeng_ai
       - ref: sina_tech
-    remove: []
+    remove:
+      - ref: readhub_ai
     patch: []
 
 hot_radar:
@@ -29,12 +30,12 @@ hot_radar:
     add:
       - ref: sina_ai
       - ref: ithome_ai
-      - ref: readhub_ai
       - ref: kr36_ai
       - ref: qbitai_daily
       - ref: aibase_daily
       - ref: ifeng_ai
-    remove: []
+    remove:
+      - ref: readhub_ai
     patch: []
 
 scoring:

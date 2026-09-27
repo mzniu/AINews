@@ -149,19 +149,6 @@ sources:
     requires_playwright: false
     max_list_pages: 1
 
-  - id: readhub_ai
-    slug: readhub_ai
-    display_name: Readhub AI
-    enabled: true
-    adapter: readhub_news
-    base_url: https://readhub.cn
-    list_url: https://readhub.cn/
-    list_pagination:
-      type: single_page
-    schedule_cron: "40 * * * *"
-    requires_playwright: false
-    max_list_pages: 1
-
   - id: aibase_daily
     slug: aibase_daily
     display_name: AIbase 日报
