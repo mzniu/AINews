@@ -309,13 +309,19 @@ pub fn run() {
 
     let install_dir = backend::install_dir();
     let mut app_dir = backend::resolve_app_dir(&install_dir);
-    if !app_dir.join("web_server.py").exists() {
+    if !app_dir.join("web_server.py").exists()
+        && !app_dir.join("web_server.bin").exists()
+        && !app_dir.join("web_server.exe").exists()
+    {
         if cfg!(debug_assertions) {
             app_dir = repo_root();
         }
-        if !app_dir.join("web_server.py").exists() {
+        if !app_dir.join("web_server.py").exists()
+            && !app_dir.join("web_server.bin").exists()
+            && !app_dir.join("web_server.exe").exists()
+        {
             eprintln!(
-                "找不到 web_server.py（安装目录: {}）",
+                "找不到 web_server.py / web_server.bin / web_server.exe（安装目录: {}）",
                 install_dir.display()
             );
             std::process::exit(1);

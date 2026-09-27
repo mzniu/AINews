@@ -1,8 +1,8 @@
-# Fast release: refresh app bundle + rebuild Tauri/NSIS (reuse existing python/playwright).
+param(
+    [string]$AppVersion = "1.0.18"
+)
 
 $ErrorActionPreference = "Stop"
-
-$AppVersion = "1.0.15"
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 
@@ -16,8 +16,6 @@ $PythonExe = Join-Path $BundleRoot "python\Scripts\python.exe"
 
 $PipExe = Join-Path $BundleRoot "python\Scripts\pip.exe"
 
-
-
 Write-Host "==> AINews fast release build $AppVersion"
 
 python (Join-Path $PSScriptRoot "generate-icons.py")
@@ -30,8 +28,6 @@ if (-not (Test-Path $PythonExe)) {
 
 }
 
-
-
 if (Test-Path $AppDst) {
 
     Remove-Item -Recurse -Force $AppDst
@@ -40,43 +36,7 @@ if (Test-Path $AppDst) {
 
 New-Item -ItemType Directory -Force -Path $AppDst | Out-Null
 
-
-
-$ExcludeDirs = @(
-
-    ".git", ".venv", "venv", "data", "desktop", "cloud", "node_modules",
-
-    "third_party", "models", ".cache", "test_outputs", "__pycache__", ".pytest_cache",
-
-    "tmp"
-
-)
-
-
-
-Write-Host "==> Copying application files..."
-
-Get-ChildItem -Path $RepoRoot -Force | ForEach-Object {
-
-    $name = $_.Name
-
-    if ($ExcludeDirs -contains $name) { return }
-
-    if ($name -like ".*" -and $name -ne ".env.example") { return }
-
-    $dest = Join-Path $AppDst $name
-
-    if ($_.PSIsContainer) {
-
-        Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
-
-    } else {
-
-        Copy-Item -Path $_.FullName -Destination $dest -Force
-
-    }
-
-}
+& (Join-Path $PSScriptRoot "stage-app-bundle-copy.ps1") -RepoRoot $RepoRoot -AppDst $AppDst
 
 $AppVersionFile = Join-Path $AppDst "config\app_version.txt"
 New-Item -ItemType Directory -Force -Path (Split-Path $AppVersionFile) | Out-Null
@@ -93,12 +53,6 @@ $ManifestDst = Join-Path $BundleRoot "remotion-runtime-manifest.json"
 if (Test-Path $ManifestSrc) {
     Copy-Item $ManifestSrc $ManifestDst -Force
 }
-
-Get-ChildItem -Path $AppDst -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
-
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-
-
 
 Write-Host "==> Syncing bundled venv (slim desktop bundle, no torch/LaMa)..."
 
@@ -120,8 +74,6 @@ if (Test-Path $PlaywrightBrowsers) {
 
 }
 
-
-
 $PythonRoot = Split-Path (Split-Path $PythonExe -Parent) -Parent
 
 & (Join-Path $PSScriptRoot "relocate-bundled-python.ps1") -PythonRoot $PythonRoot
@@ -133,6 +85,9 @@ Get-ChildItem -Path $PythonRoot -Recurse -File -Filter "*.pyc" -ErrorAction Sile
     Remove-Item -Force -ErrorAction SilentlyContinue
 
 & (Join-Path $PSScriptRoot "prune-bundled-payload.ps1") -BundleRoot $BundleRoot
+
+& (Join-Path $PSScriptRoot "invoke-app-nuitka-build.ps1") `
+    -AppDir $AppDst -RepoRoot $RepoRoot
 
 Write-Host "==> Building Tauri (release)..."
 

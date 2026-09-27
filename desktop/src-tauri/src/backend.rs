@@ -45,11 +45,64 @@ fn resource_roots(install_dir: &Path) -> Vec<PathBuf> {
 pub fn resolve_app_dir(install_dir: &Path) -> PathBuf {
     for root in resource_roots(install_dir) {
         let bundled = root.join("app");
-        if bundled.join("web_server.py").exists() {
+        if bundled.join("web_server.py").exists()
+            || bundled.join("web_server.bin").exists()
+            || bundled.join("web_server.exe").exists()
+        {
             return bundled;
         }
     }
     install_dir.to_path_buf()
+}
+
+fn nuitka_backend_bin(app_dir: &Path) -> Option<PathBuf> {
+    let bin = app_dir.join("web_server.bin");
+    if bin.is_file() {
+        return Some(bin);
+    }
+    let exe = app_dir.join("web_server.exe");
+    exe.is_file().then_some(exe)
+}
+
+fn uses_python_launcher(app_dir: &Path) -> bool {
+    app_dir.join("web_server.py").is_file() && app_dir.join("web_server.bin").is_file()
+}
+
+/// Nuitka accelerated `web_server.exe` needs bundled site-packages on NUITKA_PYTHONPATH, not app .py sources.
+fn apply_nuitka_env(cmd: &mut Command, launch: &PythonLaunch) {
+    if let Some(home) = launch.pythonhome.as_deref() {
+        cmd.env("PYTHONHOME", home);
+    }
+    let mut paths: Vec<String> = Vec::new();
+    if let Some(home) = launch.pythonhome.as_deref() {
+        let site = home.join("Lib").join("site-packages");
+        if site.is_dir() {
+            paths.push(site.to_string_lossy().into_owned());
+        }
+        let lib = home.join("Lib");
+        if lib.is_dir() {
+            paths.push(lib.to_string_lossy().into_owned());
+        }
+        let dlls = home.join("DLLs");
+        if dlls.is_dir() {
+            paths.push(dlls.to_string_lossy().into_owned());
+        }
+    }
+    if !paths.is_empty() {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        cmd.env("NUITKA_PYTHONPATH", paths.join(sep));
+    }
+    if let Some(home) = launch.pythonhome.as_deref() {
+        let home_str = home.to_string_lossy();
+        let path = std::env::var("PATH").unwrap_or_default();
+        if path.is_empty() {
+            cmd.env("PATH", home_str.as_ref());
+        } else {
+            cmd.env("PATH", format!("{};{}", home_str, path));
+        }
+    }
+    cmd.env("PYTHONUTF8", "1");
+    cmd.env("PYTHONIOENCODING", "utf-8");
 }
 
 pub fn python_venv_root(python_exe: &Path) -> Option<PathBuf> {
@@ -474,7 +527,8 @@ pub fn apply_remotion_runtime_env(
     app_version: &str,
 ) {
     let status = crate::remotion_setup::status(data_dir, app_dir, app_version);
-    if !status.ready {
+    let inject = status.node_ready && status.project_ready && !status.upgrade_required;
+    if !inject {
         return;
     }
     let node_home = crate::remotion_setup::node_home(data_dir);
@@ -512,20 +566,44 @@ pub fn spawn_backend(
         .create(true)
         .append(true)
         .open(&log_path)?;
+    let log_stdout = log_file
+        .try_clone()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
     let started_at = chrono_lite_now();
+    let nuitka_bin = nuitka_backend_bin(app_dir);
+    let use_launcher = uses_python_launcher(app_dir);
     let _ = writeln_log(
         &log_path,
         format!(
-            "\n--- backend start {started_at} python={} app_dir={} port={port} ---",
-            launch.executable.display(),
+            "\n--- backend start {started_at} backend={} app_dir={} port={port} ---",
+            if use_launcher {
+                format!("python+launcher -> {}", app_dir.join("web_server.bin").display())
+            } else {
+                nuitka_bin
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| launch.executable.display().to_string())
+            },
             app_dir.display()
         ),
     );
 
-    let mut cmd = Command::new(&launch.executable);
-    apply_python_env(&mut cmd, &launch);
-    cmd.arg("web_server.py")
-        .current_dir(app_dir)
+    let mut cmd = if use_launcher {
+        let mut c = Command::new(&launch.executable);
+        apply_python_env(&mut c, &launch);
+        c.arg("web_server.py");
+        c
+    } else if let Some(exe) = nuitka_bin {
+        let mut c = Command::new(exe);
+        apply_nuitka_env(&mut c, &launch);
+        c
+    } else {
+        let mut c = Command::new(&launch.executable);
+        apply_python_env(&mut c, &launch);
+        c.arg("web_server.py");
+        c
+    };
+    cmd.current_dir(app_dir)
         .env("AINEWS_DATA_DIR", data_dir)
         .env("AINEWS_RESOURCE_DIR", app_dir)
         .env("PORT", port.to_string());
@@ -542,7 +620,8 @@ pub fn spawn_backend(
         cmd.stdout(Stdio::piped()).stderr(Stdio::from(log_file));
     } else {
         cmd.env("AINEWS_NO_CONSOLE_LOG", "1");
-        cmd.stdout(Stdio::null()).stderr(Stdio::from(log_file));
+        cmd.stdout(Stdio::from(log_stdout));
+        cmd.stderr(Stdio::from(log_file));
     }
 
     if let Some(playwright_browsers) =
@@ -675,7 +754,7 @@ fn kill_web_server_listeners_on_port(port: u16) {
         let cmdline = process_command_line(pid);
         let is_ainews = cmdline
             .as_deref()
-            .map(|c| c.contains("web_server.py"))
+            .map(|c| c.contains("web_server.py") || c.contains("web_server.exe"))
             .unwrap_or(false);
         if !is_ainews {
             continue;

@@ -1,7 +1,8 @@
 # AINews release build: stage Python app + venv, then cargo tauri build (NSIS installer).
 param(
     [switch]$SkipPython,
-    [switch]$SkipPlaywright
+    [switch]$SkipPlaywright,
+    [switch]$SkipNuitka
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,31 +21,7 @@ if (Test-Path $BundleRoot) {
 }
 New-Item -ItemType Directory -Force -Path $AppDst | Out-Null
 
-$ExcludeDirs = @(
-    ".git", ".venv", "venv", "data", "desktop", "cloud", "node_modules",
-    "third_party", "models", ".cache", "test_outputs", "__pycache__", ".pytest_cache",
-    "tmp"
-)
-$ExcludeFiles = @("*.pyc", "*.pyo", ".env")
-
-Write-Host "==> Copying application files..."
-Get-ChildItem -Path $RepoRoot -Force | ForEach-Object {
-    $name = $_.Name
-    if ($ExcludeDirs -contains $name) { return }
-    if ($name -like ".*" -and $name -ne ".env.example") { return }
-    $dest = Join-Path $AppDst $name
-    if ($_.PSIsContainer) {
-        Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
-    } else {
-        Copy-Item -Path $_.FullName -Destination $dest -Force
-    }
-}
-
-# Prune nested junk from copied tree
-Get-ChildItem -Path $AppDst -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem -Path $AppDst -Recurse -Directory -Filter ".pytest_cache" -ErrorAction SilentlyContinue |
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+& (Join-Path $PSScriptRoot "stage-app-bundle-copy.ps1") -RepoRoot $RepoRoot -AppDst $AppDst
 
 if (-not $SkipPython) {
     Write-Host "==> Creating bundled Python venv (this may take several minutes)..."
@@ -64,8 +41,16 @@ if (-not $SkipPython) {
     }
     & (Join-Path $PSScriptRoot "relocate-bundled-python.ps1") -PythonRoot $PythonDst
     & (Join-Path $PSScriptRoot "prune-bundled-payload.ps1") -BundleRoot $BundleRoot
+
+    if (-not $SkipNuitka) {
+        & (Join-Path $PSScriptRoot "invoke-app-nuitka-build.ps1") `
+            -AppDir $AppDst -RepoRoot $RepoRoot
+    }
 } else {
     Write-Host "==> Skipping Python bundle (-SkipPython)"
+    if (-not $SkipNuitka) {
+        throw "Use -SkipNuitka when using -SkipPython, or run a full release build first."
+    }
 }
 
 Write-Host "==> Building Tauri NSIS installer..."

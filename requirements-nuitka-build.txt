@@ -1,0 +1,4 @@
+# Build-time only (dev machine / CI). Not bundled into desktop runtime.
+nuitka>=2.4
+ordered-set
+zstandard

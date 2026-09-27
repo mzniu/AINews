@@ -35,23 +35,31 @@ cargo tauri dev
 
 ## Build
 
-Full installer (creates bundled venv + relocates Python for other PCs):
+Full installer (creates bundled venv, **Nuitka-compiled backend**, relocates Python for other PCs):
 
 ```powershell
 .\desktop\scripts\build-release.ps1
 ```
 
-Incremental installer (reuses existing `bundle-resources/python`, still runs relocate):
+Pass `-SkipNuitka` only for local debugging (ships `.py` in `bundle-resources/app`).
+
+Incremental installer (reuses existing `bundle-resources/python`, re-stages app + Nuitka):
 
 ```powershell
 .\desktop\scripts\build-release-fast.ps1
 ```
 
-`relocate-bundled-python.ps1` copies runtime + `Lib`/`DLLs` into the bundled venv and sets `pyvenv.cfg` `home` to that folder. At runtime the desktop app always starts backend with `bundle-resources/python/python.exe` and `PYTHONHOME` pointing at the same directory (so other machines never depend on the builder’s Python path).
+Release builds compile first-party Python into `bundle-resources/app/web_server.exe` and **remove all `.py` under `app/`** (tests/scripts/docs are not copied). The desktop shell launches `web_server.exe` with `NUITKA_PYTHONPATH` pointing at bundled site-packages. Build requires MSVC (`cl`) and `pip install -r requirements-nuitka-build.txt` (installed automatically during build into bundled python, then uninstalled).
+
+Manual Nuitka-only step: `.\desktop\scripts\build-nuitka-pilot.ps1`
+
+`relocate-bundled-python.ps1` copies runtime + `Lib`/`DLLs` into the bundled venv and sets `pyvenv.cfg` `home` to that folder. At runtime the desktop app starts `web_server.exe` (or `python web_server.py` when `-SkipNuitka`) with bundled `PYTHONHOME` / `NUITKA_PYTHONPATH`.
 
 **First-run downloads:** Desktop bundles use `requirements-desktop-bundle.txt` (no torch/LaMa). On first launch, the app downloads ML extras (`pip install --user` from `requirements-desktop-extras.txt`) and Playwright Chromium to `%APPDATA%\\AINews\\playwright-browsers`. Progress is shown on the login startup overlay.
 
 **NSIS note:** Standard makensis cannot pack more than **2GB uncompressed** payload. With bundled Python + Playwright + torch, `bundle-resources` is ~3.5GB+, so `cargo tauri bundle` may fail with `mmap … out of range`. Use `build-setup-sfx.ps1` (7-Zip SFX `setup.exe`) or `package-portable.ps1` (zip). Scripts: `bundle-nsis-clean.ps1`, `upgrade-tauri-nsis.ps1`.
+
+**Still on disk after install:** `static/` (HTML/JS), `config/` templates, `remotion/` (npm project), and third-party `.py` under `bundle-resources/python/Lib/site-packages`. Only **application** Python under `app/` is compiled and stripped.
 
 ## Video performance recovery upgrade drill
 
