@@ -13,9 +13,11 @@ from services.ingestion.hot_radar_service import (
     load_hot_radar_config,
     match_article_hot_radar,
 )
+from services.ingestion.media_pipeline_trigger import should_run_media_pipeline
 from services.ingestion.post_score_automation import maybe_run_post_score_automation
 from services.ingestion.article_scorer import (
     grade_from_total,
+    grade_meets_minimum,
     load_scoring_config,
     score_article,
 )
@@ -24,6 +26,74 @@ from services.ingestion.viral_scorer import score_viral_potential
 from src.db.models.ingestion import ArticleImage, IngestedArticle, Story, StoryArticle
 
 SA_GRADES = frozenset({"S", "A"})
+
+
+def _auto_llm_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    auto = cfg.get("post_score_automation") or {}
+    return auto.get("auto_llm") or {}
+
+
+def resolve_should_run_llm_review(
+    *,
+    cfg: dict[str, Any],
+    rule_grade: str,
+    rule_total: float,
+    use_llm: bool,
+    auto_llm_for_sa: bool,
+) -> bool:
+    """Whether to call LLM score review after rule scoring."""
+    if use_llm:
+        return True
+    if auto_llm_for_sa and rule_grade in SA_GRADES:
+        return True
+    llm_cfg = _auto_llm_config(cfg)
+    if not llm_cfg.get("enabled", False):
+        return False
+    if not should_run_media_pipeline(
+        final_grade=rule_grade,
+        final_total=rule_total,
+        config=cfg,
+    ):
+        return False
+    min_grade = llm_cfg.get("min_grade")
+    if min_grade and not grade_meets_minimum(rule_grade, str(min_grade)):
+        return False
+    return True
+
+
+def resolve_post_score_automation_eligible(
+    *,
+    cfg: dict[str, Any],
+    rule_grade: str,
+    rule_total: float,
+    final_grade: str,
+    final_total: float,
+    llm_payload: dict[str, Any] | None,
+) -> tuple[bool, str | None]:
+    """Gate media pipeline enqueue on rule + optional LLM review."""
+    rule_met_trigger = should_run_media_pipeline(
+        final_grade=rule_grade,
+        final_total=rule_total,
+        config=cfg,
+    )
+    post_met_trigger = should_run_media_pipeline(
+        final_grade=final_grade,
+        final_total=final_total,
+        config=cfg,
+    )
+    llm_cfg = _auto_llm_config(cfg)
+    strict_llm_gate = bool(llm_cfg.get("enabled")) and rule_met_trigger
+
+    if strict_llm_gate:
+        if not llm_payload:
+            return False, "auto_llm_required_but_missing"
+        if not post_met_trigger:
+            return False, "below_media_pipeline_threshold_after_llm"
+        return True, None
+
+    if not post_met_trigger:
+        return False, "below_media_pipeline_threshold"
+    return True, None
 
 
 def _prominence_score(rule_result) -> float:
@@ -238,7 +308,13 @@ def apply_score_to_article(
 
     llm_payload: dict[str, Any] | None = None
     llm_adjusted = False
-    should_llm = use_llm or (auto_llm_for_sa and rule_grade in SA_GRADES)
+    should_llm = resolve_should_run_llm_review(
+        cfg=cfg,
+        rule_grade=rule_grade,
+        rule_total=rule_total,
+        use_llm=use_llm,
+        auto_llm_for_sa=auto_llm_for_sa,
+    )
 
     if should_llm:
         llm_payload = generate_score_review(
@@ -277,13 +353,24 @@ def apply_score_to_article(
 
         refresh_story_primary(db, article.story_id)
 
-    automation = maybe_run_post_score_automation(
-        db,
-        article,
+    automation_eligible, automation_skip_reason = resolve_post_score_automation_eligible(
+        cfg=cfg,
+        rule_grade=rule_grade,
+        rule_total=rule_total,
         final_grade=final_grade,
         final_total=final_total,
-        config=cfg,
+        llm_payload=llm_payload,
     )
+    if automation_eligible:
+        automation = maybe_run_post_score_automation(
+            db,
+            article,
+            final_grade=final_grade,
+            final_total=final_total,
+            config=cfg,
+        )
+    else:
+        automation = {"skipped": True, "reason": automation_skip_reason}
 
     return {
         "article_id": article.id,
@@ -298,7 +385,9 @@ def apply_score_to_article(
         "score_comment": article.score_comment,
         "llm_used": bool(llm_payload),
         "llm_adjusted": llm_adjusted,
+        "llm_review_requested": should_llm,
         "post_score_automation": automation,
+        "post_score_automation_skip_reason": automation_skip_reason,
     }
 
 

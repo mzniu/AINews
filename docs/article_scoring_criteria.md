@@ -47,8 +47,8 @@
 ## 自动流程（抓取后）
 
 1. **入库瞬间**：规则引擎打分并定级（所有文章）
-2. **S/A 级**：自动调用 LLM 生成评语，并可修正等级/分数（需 `DEEPSEEK_API_KEY`）
-3. **S 级**（`post_score_automation`）：自动执行：
+2. **规则分达到出片阈值**（默认 S 或 ≥80）：自动调用 LLM 评阅（`post_score_automation.auto_llm`；亦可通过 `ingestion_sources` 的 `auto_llm_for_sa_on_ingest` 对 S/A 单独开启）
+3. **评阅后仍达出片阈值**（`post_score_automation.media_pipeline.trigger`）：进入异步媒体流水线：
    - 配图相关度评估（视觉模型）
    - AI 标题/摘要/口播稿生成（写入 `video_draft_json`）
    - `prepare-video` 生成主页导入元数据（含自动勾选配图）

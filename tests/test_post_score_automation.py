@@ -54,10 +54,11 @@ def test_maybe_run_post_score_automation_enqueues(mock_enqueue, db_session):
     mock_enqueue.assert_called_once()
 
 
+@patch("services.ingestion.score_service.generate_score_review")
 @patch("services.ingestion.score_service.maybe_run_post_score_automation")
 @patch("services.ingestion.score_service.match_article_hot_radar", return_value=None)
 @patch("services.ingestion.score_service.ensure_fresh_hot_radar")
-def test_apply_score_triggers_automation(mock_ensure, mock_match, mock_auto, db_session):
+def test_apply_score_triggers_automation(mock_ensure, mock_match, mock_auto, mock_llm, db_session):
     article = IngestedArticle(
         id="art_auto",
         source_id="src1",
@@ -70,6 +71,7 @@ def test_apply_score_triggers_automation(mock_ensure, mock_match, mock_auto, db_
     db_session.add(article)
     db_session.flush()
     mock_auto.return_value = {"enqueued": True, "job_id": "j1"}
+    mock_llm.return_value = {"comment": "ok", "adjusted_grade": "S", "adjusted_score": 88.0}
 
     with patch("services.ingestion.score_service.score_article") as mock_score:
         from services.ingestion.article_scorer import ArticleScoreResult
@@ -85,6 +87,7 @@ def test_apply_score_triggers_automation(mock_ensure, mock_match, mock_auto, db_
         )
         result = apply_score_to_article(db_session, article, use_llm=False)
 
+    mock_llm.assert_called_once()
     mock_auto.assert_called_once()
     assert result["score_grade"] == "S"
     assert "viral_score_grade" in result
