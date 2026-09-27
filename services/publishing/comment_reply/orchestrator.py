@@ -124,7 +124,7 @@ class CommentReplyOrchestrator:
 
         except Exception as exc:
 
-            logger.exception("Comment reply cycle failed: %s", exc)
+            logger.exception("Comment reply cycle failed: {}", exc)
 
             error_notes.append(str(exc))
 
@@ -1444,15 +1444,20 @@ class CommentReplyOrchestrator:
 
 
         for inbox_id in inbox_ids:
-
-            result = self._send_inbox_item(inbox_id)
+            try:
+                result = self._send_inbox_item(inbox_id)
+            except Exception as exc:
+                logger.exception(
+                    "Comment reply retry failed for inbox_id={}: {}",
+                    inbox_id,
+                    exc,
+                )
+                failed += 1
+                continue
 
             if result.get("success"):
-
                 retried += 1
-
             else:
-
                 failed += 1
 
 
@@ -1576,8 +1581,21 @@ class CommentReplyOrchestrator:
                     commented_at=row.commented_at,
                 )
                 if account.platform == "douyin":
+                    from services.publishing.adapters.douyin_audience_reply import (
+                        _navigate_comment_hub as _douyin_navigate_comment_hub,
+                        activate_douyin_post_session,
+                    )
+
+                    _douyin_navigate_comment_hub(page)
+                    activate_douyin_post_session(
+                        page,
+                        post_row={
+                            "video_id": row.platform_post_id,
+                            "title": post_title,
+                        },
+                    )
                     fetched = fetch_douyin_comments_for_post(
-                        sess.page,
+                        page,
                         video_id=row.platform_post_id,
                         post_title=post_title,
                         account_nickname=account.nickname,
@@ -1587,8 +1605,13 @@ class CommentReplyOrchestrator:
                             platform_comment = item
                             break
                 elif account.platform == "wechat_channels":
+                    from services.publishing.adapters.wechat_channels_comment import (
+                        _navigate_comment_hub as _wechat_navigate_comment_hub,
+                    )
+
+                    _wechat_navigate_comment_hub(page)
                     fetched = fetch_wechat_comments_for_post(
-                        sess.page,
+                        page,
                         export_id=row.platform_post_id,
                         post_title=post_title,
                         account_nickname=account.nickname,

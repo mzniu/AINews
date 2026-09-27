@@ -238,22 +238,62 @@
         setCurateBusy(false);
     }
 
+    async function postSetCurrent(versionId) {
+        const message = document.getElementById('publishMessage');
+        const res = await fetch('/api/copy-agent/versions/' + versionId + '/set-current', { method: 'POST' });
+        const data = await res.json();
+        if (res.status === 409 && data.hint === 'disable_auto_switch') {
+            message.textContent = data.message || '先关掉「自动出片也用这一版」，再设为回退打法。';
+            return false;
+        }
+        if (!res.ok) {
+            message.textContent = data.message || '设置回退打法失败';
+            return false;
+        }
+        return true;
+    }
+
     async function publishVersion() {
         const message = document.getElementById('publishMessage');
         message.textContent = '';
         const res = await fetch('/api/copy-agent/versions/' + currentVersionId + '/publish', { method: 'POST' });
         const data = await res.json();
-        if (res.status === 409 && data.hint === 'disable_auto_switch') {
-            message.textContent = data.message || '先关掉「自动出片也用这一版」，再发布这一版。';
-            return;
-        }
         if (!res.ok) {
             message.textContent = data.message || '发布失败';
             return;
         }
-        message.textContent = '已发布到打法库，并设为回退打法。';
+        const alsoCurrent = document.getElementById('setCurrentOnPublish');
+        if (alsoCurrent && alsoCurrent.checked) {
+            const ok = await postSetCurrent(currentVersionId);
+            if (!ok) {
+                message.textContent =
+                    (message.textContent || '') + ' 已发布到打法库，但回退打法未改。';
+                loadVersions();
+                loadPatterns();
+                return;
+            }
+            message.textContent = '已发布到打法库，并设为回退打法。';
+        } else {
+            message.textContent = '已发布到打法库。可在下方「打法版本」中设为回退打法。';
+        }
         loadVersions();
         loadPatterns();
+    }
+
+    async function setVersionCurrent(versionId, btn) {
+        const message = document.getElementById('publishMessage');
+        message.textContent = '';
+        if (btn) {
+            btn.disabled = true;
+        }
+        const ok = await postSetCurrent(versionId);
+        if (btn) {
+            btn.disabled = false;
+        }
+        if (ok) {
+            message.textContent = '已将该版本设为回退打法。';
+            loadVersions();
+        }
     }
 
     function formatCardPreviewText(card) {
@@ -479,6 +519,16 @@
                 inner.style.paddingTop = '8px';
                 inner.textContent = '正在加载…';
                 details.appendChild(inner);
+                if (version.status === 'published' && !version.is_current) {
+                    const setBtn = document.createElement('button');
+                    setBtn.type = 'button';
+                    setBtn.className = 'btn';
+                    setBtn.style.marginTop = '8px';
+                    setBtn.style.fontSize = '13px';
+                    setBtn.textContent = '设为回退打法';
+                    setBtn.onclick = () => setVersionCurrent(version.id, setBtn);
+                    details.appendChild(setBtn);
+                }
                 details.addEventListener('toggle', () => {
                     if (details.open && inner.dataset.loaded !== '1') {
                         fillVersionDetail(version.id, inner);

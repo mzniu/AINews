@@ -23,6 +23,25 @@ def test_resolve_npx_argv_uses_ainews_node_home(tmp_path, monkeypatch):
     assert resolve_npx_argv()[0] == str(npx)
 
 
+def test_remotion_spawn_ready_requires_npx(monkeypatch, tmp_path):
+    project = tmp_path / "remotion"
+    (project / "node_modules").mkdir(parents=True)
+    (project / "package.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        "services.ingestion.remotion_render_service.remotion_project_dir",
+        lambda: project,
+    )
+    monkeypatch.delenv("AINEWS_NODE_HOME", raising=False)
+    monkeypatch.setattr("services.ingestion.remotion_render_service.shutil.which", lambda _: None)
+    assert remotion_available() is False
+
+    node_home = tmp_path / "node"
+    node_home.mkdir()
+    (node_home / "npx.cmd").write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setenv("AINEWS_NODE_HOME", str(node_home))
+    assert remotion_available() is True
+
+
 def test_resolve_npx_argv_defaults_to_npx(monkeypatch):
     monkeypatch.delenv("AINEWS_NODE_HOME", raising=False)
     assert resolve_npx_argv() == ["npx"]

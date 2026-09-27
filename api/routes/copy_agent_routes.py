@@ -44,6 +44,7 @@ from services.copy_agent.settings_store import (
     TrapCheckFailed,
     get_settings,
     publish_version,
+    set_current_playbook_version,
     set_auto_material_adaptive,
     set_auto_switch,
     set_fact_gate_enabled,
@@ -63,7 +64,7 @@ _NOT_READY = [
 _READY = [
     "可以拆卡。",
     "把屏幕上的文案贴进来。",
-    "拆完后可以发布为当前打法。",
+    "拆完后可发布到打法库；回退打法在版本列表里单独设置。",
 ]
 
 
@@ -230,16 +231,35 @@ def job_session_log(job_id: str):
 
 
 @router.post("/versions/{version_id}/publish")
-def publish_current(version_id: str):
+def publish_to_library(version_id: str):
     session = get_session_factory()()
     try:
         publish_version(session, version_id)
+        settings = get_settings(session)
+        return {
+            "success": True,
+            "current_playbook_version_id": settings.current_playbook_version_id,
+            "is_current": settings.current_playbook_version_id == version_id,
+        }
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"message": str(exc)})
+    finally:
+        session.close()
+
+
+@router.post("/versions/{version_id}/set-current")
+def make_current_playbook(version_id: str):
+    session = get_session_factory()()
+    try:
+        set_current_playbook_version(session, version_id)
         return {"success": True, "current_playbook_version_id": version_id}
     except AutoSwitchBlocksPublish as exc:
         return JSONResponse(
             status_code=409,
             content={"message": str(exc), "hint": "disable_auto_switch"},
         )
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"message": str(exc)})
     finally:
         session.close()
 

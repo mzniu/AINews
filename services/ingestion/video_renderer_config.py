@@ -145,6 +145,8 @@ def remotion_runtime_ready(
     app_version: str | None = None,
 ) -> tuple[bool, str]:
     """Return (ready, reason_code)."""
+    from services.ingestion.remotion_render_service import remotion_spawn_ready
+
     if not remotion_available:
         return False, "node_modules_missing"
     lock_path = bundle_remotion_lock_path()

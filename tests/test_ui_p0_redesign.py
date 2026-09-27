@@ -357,6 +357,9 @@ def test_dashboard_hot_radar_uses_ingestion_api():
     js = _read(STATIC / "js" / "dashboard.js")
     assert "/api/ingestion/hot-radar" in js
     assert "/api/hot-radar/snapshots" not in js
+    assert "data.items" in js
+    assert "snapshot?.hits" not in js
+    assert "loadHotRadar" in js
 
 
 def test_dashboard_metrics_summary_reads_totals_view_count():

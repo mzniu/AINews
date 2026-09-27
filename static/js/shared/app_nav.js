@@ -2,7 +2,7 @@
  * 全站统一左侧导航 — 挂到 #app-nav-root
  */
 (function () {
-    const SPRITE = '/static/icons/sprites.svg?v=20260924';
+    const SPRITE = '/static/icons/sprites.svg?v=20260926';
     const PATH_ALIASES = {
         '/model-settings': '/settings',
         '/index.html': '/',
@@ -61,13 +61,19 @@
                     icon: 'settings',
                     match: (p) => p === '/settings' || p === '/model-settings',
                 },
+                {
+                    href: '/system-logs',
+                    label: '系统日志',
+                    icon: 'log',
+                    match: (p) => p === '/system-logs',
+                },
             ],
         },
     ];
 
     const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
     const NAV_COLLAPSE_KEY = 'ainews-nav-collapsed';
-    const APP_VERSION_FALLBACK = '1.0.15';
+    const APP_VERSION_FALLBACK = '1.0.18';
     let userMenuOpen = false;
     let userMenuDocListenerBound = false;
 
@@ -341,6 +347,7 @@
                 </div>
                 <div class="nav-user-dropdown-body">
                     ${renderDropdownItem({ label: '系统配置', action: 'settings', href: '/settings' })}
+                    ${renderDropdownItem({ label: '系统日志', action: 'system-logs', href: '/system-logs' })}
                     ${renderDropdownItem({ label: '强制刷新', action: 'refresh' })}
                 </div>`;
         }

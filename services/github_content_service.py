@@ -7,14 +7,13 @@ import re
 from typing import List, Dict, Optional, Tuple
 from loguru import logger
 from openai import OpenAI
-from dotenv import load_dotenv
 import os
 
 from src.models.github_models import VideoMetadata, GitHubProject
+from src.utils.paths import load_runtime_dotenv
 from utils.title_units import format_main_title_two_lines, resolve_short_title, split_main_title_to_two_lines
 
-# 加载环境变量
-load_dotenv()
+load_runtime_dotenv()
 
 class ContentAnalyzer:
     """内容分析器基类"""

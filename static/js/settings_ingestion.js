@@ -57,8 +57,8 @@
             list.innerHTML = '<p class="hint">暂无数据源</p>';
             return;
         }
-        list.innerHTML = sources.map((s, i) => `
-            <div class="profile-card" data-source-index="${i}">
+        list.innerHTML = sources.map((s) => `
+            <div class="profile-card" data-source-id="${escapeAttr(s.id)}">
                 <div class="profile-card-head">
                     <h3>${escapeHtml(s.display_name)} <span class="badge">${escapeHtml(s.id)}</span></h3>
                     <select class="form-control" data-field="enabled" style="width:auto;">
@@ -111,11 +111,12 @@
             poll_interval_sec: Number($('pollIntervalSec').value) || 5,
         };
         const sources = [];
-        document.querySelectorAll('#ingestionSourcesList .profile-card').forEach((card, i) => {
-            const base = ingestionState.sources[i] || {};
+        document.querySelectorAll('#ingestionSourcesList .profile-card').forEach((card) => {
+            const sourceId = card.getAttribute('data-source-id') || '';
+            const base = ingestionState.sources.find((s) => s.id === sourceId) || {};
             const read = (field) => card.querySelector(`[data-field="${field}"]`)?.value;
             sources.push({
-                id: base.id,
+                id: base.id || sourceId,
                 display_name: base.display_name,
                 enabled: read('enabled') === 'true',
                 schedule_cron: read('schedule_cron'),

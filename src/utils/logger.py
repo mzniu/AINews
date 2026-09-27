@@ -7,7 +7,6 @@ import os
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
 from loguru import logger as _logger
 
 from src.utils.paths import get_data_dir
@@ -34,7 +33,7 @@ def configure_logging():
     if _configured:
         return _logger
 
-    load_dotenv()
+    # Env is loaded by web_server via load_runtime_dotenv() before import (Nuitka-safe).
     _configured = True
 
     log_dir = get_data_dir() / "logs"
@@ -87,6 +86,6 @@ def configure_logging():
     return _logger
 
 
-logger = configure_logging()
+logger = _logger
 
 __all__ = ["logger", "configure_logging"]

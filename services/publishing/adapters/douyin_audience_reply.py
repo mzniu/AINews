@@ -358,11 +358,21 @@ def fetch_douyin_comments_for_post(
     if is_synthetic_platform_post_id(video_id):
         return []
 
+    ensure_douyin_creator_page(page)
+
     results: list[InboundComment] = []
     seen: set[str] = set()
     cursor = 0
     for _page in range(15):
-        payload = page.evaluate(_FETCH_COMMENT_LIST_JS, [video_id, cursor])
+        try:
+            payload = page.evaluate(_FETCH_COMMENT_LIST_JS, [video_id, cursor])
+        except Exception as exc:
+            logger.warning(
+                "Douyin comment list fetch failed video_id={}: {}",
+                video_id,
+                exc,
+            )
+            break
         if not isinstance(payload, dict):
             break
         raw_items = {
@@ -404,6 +414,14 @@ def _navigate_comment_hub(page: Page) -> None:
     page.goto(CONTENT_MANAGE_URL, wait_until="domcontentloaded", timeout=60_000)
     human_pause(page, "page_load")
     _dismiss_overlays(page)
+
+
+def ensure_douyin_creator_page(page: Page) -> None:
+    """Comment list API fetch requires a creator.douyin.com origin (not about:blank)."""
+    url = (page.url or "").lower()
+    if "creator.douyin.com" in url:
+        return
+    _navigate_comment_hub(page)
 
 
 def reset_douyin_comment_reply_ui(page: Page) -> None:

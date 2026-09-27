@@ -80,6 +80,12 @@ async def settings_page():
     return _read_static_html("settings.html")
 
 
+@router.get("/system-logs", response_class=HTMLResponse)
+async def system_logs_page():
+    """系统日志：查看 data/logs 下的运行日志"""
+    return _read_static_html("system_logs.html")
+
+
 @router.get("/model-settings", response_class=HTMLResponse)
 async def model_settings_page():
     """兼容旧链接 → 系统配置"""

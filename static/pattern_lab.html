@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20260920a">
     <script src="/static/js/shared/theme.js?v=20260917"></script>
-    <script src="/static/js/shared/app_nav.js?v=20260924e" defer></script>
+    <script src="/static/js/shared/app_nav.js?v=20260926a" defer></script>
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -57,8 +57,11 @@
             <div id="publishBox" hidden style="margin-top:12px;">
                 <button type="button" id="publishBtn" class="btn">发布到打法库</button>
                 <p id="publishMessage"></p>
+                <label style="display:block;margin-top:8px;">
+                    <input type="checkbox" id="setCurrentOnPublish"> 同时设为回退打法
+                </label>
                 <p style="font-size:12px;color:var(--text-muted,#64748b);margin:4px 0 0;">
-                    发布后进入模式库，供 Ranking 推荐；并设为「回退打法」（推荐不明显、关闭素材自适应或本条固定当前打法时使用）。
+                    发布后进入模式库供 Ranking 推荐。回退打法在下方「打法版本」中修改，或勾选上一项在发布时一并设置。
                 </p>
                 <label style="display:block;margin-top:8px;">
                     <input type="checkbox" id="autoSwitch"> 自动出片也用这一版
@@ -104,6 +107,6 @@
             <button type="button" id="learnAgainBtn" hidden>带着这些结果再学</button>
         </div>
     </div>
-    <script src="/static/js/pattern_lab.js?v=20260924b"></script>
+    <script src="/static/js/pattern_lab.js?v=20260925b"></script>
 </body>
 </html>

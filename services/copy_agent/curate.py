@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -54,8 +55,41 @@ _CURATE_PROMPT_PHASE_B = (
 )
 
 
+def _prepend_harness_search_paths() -> None:
+    """Bundled desktop runs Nuitka with NUITKA_PYTHONPATH; embeddable CPython omits site-packages."""
+    segments: list[str] = []
+    for var in ("NUITKA_PYTHONPATH", "PYTHONPATH"):
+        raw = os.environ.get(var, "")
+        if not raw:
+            continue
+        sep = ";" if os.name == "nt" else ":"
+        segments.extend(part for part in raw.split(sep) if part)
+    pyhome = os.environ.get("PYTHONHOME", "").strip()
+    if pyhome:
+        site = Path(pyhome) / "Lib" / "site-packages"
+        if site.is_dir():
+            segments.insert(0, str(site.resolve()))
+    seen: set[str] = set()
+    for segment in segments:
+        resolved = str(Path(segment).resolve())
+        if resolved in seen or resolved in sys.path:
+            continue
+        seen.add(resolved)
+        sys.path.insert(0, resolved)
+
+
 def dsh_sdk_installed() -> bool:
-    return importlib.util.find_spec("deepseek_harness") is not None
+    if importlib.util.find_spec("deepseek_harness") is not None:
+        return True
+    _prepend_harness_search_paths()
+    if importlib.util.find_spec("deepseek_harness") is not None:
+        return True
+    pyhome = os.environ.get("PYTHONHOME", "").strip()
+    if pyhome:
+        pkg_dir = Path(pyhome) / "Lib" / "site-packages" / "deepseek_harness"
+        if pkg_dir.is_dir():
+            return True
+    return False
 
 
 def start_dsh(workspace: Path, session_root: Path, session_id: str, env: dict) -> None:
@@ -64,6 +98,7 @@ def start_dsh(workspace: Path, session_root: Path, session_id: str, env: dict) -
     The SDK launches its bundled dsh. Callers pass an allowlisted env.
     The first subprocess inherits that mapping; the parent process env stays.
     """
+    _prepend_harness_search_paths()
     import deepseek_harness
 
     child_env = dict(env)

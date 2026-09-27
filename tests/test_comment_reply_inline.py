@@ -365,6 +365,9 @@ def test_send_inbox_item_skips_retry_when_platform_already_replied():
             return_value=MagicMock(__enter__=lambda s: browser_ctx, __exit__=lambda *a: None),
         ),
         patch(
+            "services.publishing.adapters.wechat_channels_comment._navigate_comment_hub",
+        ),
+        patch(
             "services.publishing.comment_reply.orchestrator.fetch_wechat_comments_for_post",
             return_value=[already_replied],
         ),

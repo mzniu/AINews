@@ -90,9 +90,8 @@ def test_harness_not_ready_copy(client, monkeypatch):
     assert "未检测到 dsh" in blob
 
 
-def test_publish_http_tells_user_to_disable_switch(client, db_session):
+def test_publish_does_not_change_current_playbook(client, db_session):
     settings = get_settings(db_session)
-    settings.auto_uses_current_playbook = True
     settings.current_playbook_version_id = "old"
     db_session.add(
         PlaybookVersion(
@@ -113,11 +112,59 @@ def test_publish_http_tells_user_to_disable_switch(client, db_session):
     )
     db_session.commit()
     res = client.post("/api/copy-agent/versions/new/publish")
+    assert res.status_code == 200
+    assert res.json()["is_current"] is False
+    db_session.expire_all()
+    new_v = db_session.get(PlaybookVersion, "new")
+    assert new_v.status == "published"
+    assert get_settings(db_session).current_playbook_version_id == "old"
+
+
+def test_set_current_http_tells_user_to_disable_switch(client, db_session):
+    settings = get_settings(db_session)
+    settings.auto_uses_current_playbook = True
+    settings.current_playbook_version_id = "old"
+    db_session.add(
+        PlaybookVersion(
+            id="old",
+            body="旧",
+            status="published",
+            trap_passed=True,
+        )
+    )
+    db_session.add(
+        PlaybookVersion(
+            id="new",
+            body="全面超越",
+            status="published",
+            trap_passed=False,
+            parent_id="old",
+        )
+    )
+    db_session.commit()
+    res = client.post("/api/copy-agent/versions/new/set-current")
     assert res.status_code == 409
     assert res.json()["hint"] == "disable_auto_switch"
     assert "先关掉" in res.json()["message"]
     db_session.expire_all()
     assert get_settings(db_session).current_playbook_version_id == "old"
+
+
+def test_set_current_updates_pointer(client, db_session):
+    db_session.add(
+        PlaybookVersion(id="a", body="A", status="published", trap_passed=True)
+    )
+    db_session.add(
+        PlaybookVersion(id="b", body="B", status="published", trap_passed=True)
+    )
+    db_session.commit()
+    settings = get_settings(db_session)
+    settings.current_playbook_version_id = "a"
+    db_session.commit()
+    res = client.post("/api/copy-agent/versions/b/set-current")
+    assert res.status_code == 200
+    db_session.expire_all()
+    assert get_settings(db_session).current_playbook_version_id == "b"
 
 
 def test_materials_uses_injected_runner(client, monkeypatch):

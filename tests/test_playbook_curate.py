@@ -244,3 +244,20 @@ def test_start_dsh_uses_sdk_with_allowlisted_env(tmp_path, monkeypatch):
     assert captured["popen_env"]["DEEPSEEK_API_KEY"] == "sk-test"
     assert "drafts/card.yaml" in (session_root / "session.jsonl").read_text(encoding="utf-8")
     assert os.environ["AWS_SECRET"] == "nope"
+
+
+def test_dsh_sdk_installed_honors_nuitka_pythonpath(tmp_path, monkeypatch):
+    pyhome = tmp_path / "python"
+    site = pyhome / "Lib" / "site-packages"
+    pkg = site / "deepseek_harness"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("PYTHONHOME", str(pyhome))
+    monkeypatch.setenv("NUITKA_PYTHONPATH", f"{site};{pyhome / 'Lib'}")
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+
+    from services.copy_agent import curate as curate_mod
+
+    monkeypatch.setattr(curate_mod.importlib.util, "find_spec", lambda name: None)
+    assert curate_mod.dsh_sdk_installed() is True

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,10 +32,20 @@ REMOTION_DIR = Config.ROOT_DIR / "remotion"
 RUNTIME_PUBLIC_DIR = REMOTION_DIR / "public" / "runtime"
 
 
+def remotion_spawn_ready() -> bool:
+    """True when npx/remotion CLI can be launched (portable Node or PATH)."""
+    argv = resolve_npx_argv()
+    if len(argv) == 1 and argv[0] == "npx":
+        return shutil.which("npx") is not None or shutil.which("npx.cmd") is not None
+    return Path(argv[0]).is_file()
+
+
 def remotion_available() -> bool:
     """Return True when Remotion dependencies are installed."""
     root = remotion_project_dir()
-    return (root / "package.json").is_file() and (root / "node_modules").is_dir()
+    if not (root / "package.json").is_file() or not (root / "node_modules").is_dir():
+        return False
+    return remotion_spawn_ready()
 
 
 def resolve_npx_argv() -> list[str]:

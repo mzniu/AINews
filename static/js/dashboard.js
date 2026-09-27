@@ -81,22 +81,43 @@
         setPipelineStep(4, Number(pending) > 0 ? 'is-active' : '', `队列 ${pending}`);
     }
 
+    function escapeHtml(text) {
+        return String(text ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
     async function loadHotRadar() {
         const list = document.getElementById('hotTopList');
         if (!list) return;
         try {
-            const data = await fetchJson('/api/ingestion/hot-radar?limit=1');
-            const snapshot = (data.items || data.snapshots || [])[0];
-            const hits = snapshot?.hits || snapshot?.articles || [];
-            if (!hits.length) {
-                list.innerHTML = '<li>暂无热榜数据</li>';
+            const data = await fetchJson('/api/ingestion/hot-radar');
+            const items = Array.isArray(data.items) ? data.items : [];
+            if (!items.length) {
+                const emptyHint = data.status === 'empty' || data.status === 'disabled'
+                    ? '暂无热榜数据，请在<a href="/hot-radar">热榜雷达</a>或设置中刷新'
+                    : '暂无热榜数据';
+                list.innerHTML = `<li class="text-muted small">${emptyHint}</li>`;
                 return;
             }
-            list.innerHTML = hits.slice(0, 5).map((item, idx) => `
-                <li>
+            const sorted = [...items].sort((a, b) => {
+                const heatA = Number(a.heat_value) || 0;
+                const heatB = Number(b.heat_value) || 0;
+                if (heatB !== heatA) return heatB - heatA;
+                return (Number(a.rank) || 99) - (Number(b.rank) || 99);
+            });
+            list.innerHTML = sorted.slice(0, 5).map((item, idx) => {
+                const title = escapeHtml(item.title || '—');
+                const board = item.board_label ? `<span class="text-muted small"> · ${escapeHtml(item.board_label)}</span>` : '';
+                const link = item.url
+                    ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">${title}</a>`
+                    : title;
+                return `<li>
                     <span class="hot-rank">${idx + 1}</span>
-                    <span>${item.title || item.headline || '—'}</span>
-                </li>`).join('');
+                    <span>${link}${board}</span>
+                </li>`;
+            }).join('');
         } catch (err) {
             list.innerHTML = '<li>热榜加载失败</li>';
             console.warn('hot radar', err);

@@ -34,13 +34,22 @@ def publish_version(session: Session, version_id: str) -> None:
     version = session.get(PlaybookVersion, version_id)
     if version is None:
         raise ValueError(f"unknown playbook version: {version_id}")
+    version.status = "published"
+    session.commit()
+
+
+def set_current_playbook_version(session: Session, version_id: str) -> None:
+    version = session.get(PlaybookVersion, version_id)
+    if version is None:
+        raise ValueError(f"unknown playbook version: {version_id}")
+    if version.status != "published":
+        raise ValueError("只有已发布到打法库的版本才能设为回退打法")
     settings = get_settings(session)
     if settings.auto_uses_current_playbook and not version.trap_passed:
         raise AutoSwitchBlocksPublish(
             "自动出片还开着，所以这一版不能换上去。先关掉「自动出片也用这一版」，就能发到主页试。试过之后再打开。"
         )
     settings.current_playbook_version_id = version.id
-    version.status = "published"
     session.commit()
 
 
