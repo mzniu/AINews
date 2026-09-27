@@ -7,9 +7,11 @@ import yaml
 from services.ingestion.scoring_settings import (
     SCORING_BASE_PATH,
     SCORING_LOCAL_PATH,
+    get_auto_llm_review_settings,
     get_auto_publish_settings,
     get_media_pipeline_settings,
     load_merged_scoring_config,
+    save_auto_llm_review_settings,
     save_auto_publish_settings,
     save_media_pipeline_settings,
     save_scoring_criteria_settings,
@@ -51,6 +53,13 @@ SAVE_FIRST_CASES = [
         ("grades", "S"),
         90.0,
         id="scoring-criteria-settings",
+    ),
+    pytest.param(
+        save_auto_llm_review_settings,
+        {"enabled": False, "min_grade": "B"},
+        ("post_score_automation", "auto_llm", "enabled"),
+        False,
+        id="auto-llm-review-settings",
     ),
 ]
 

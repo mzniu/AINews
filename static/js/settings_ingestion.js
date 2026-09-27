@@ -41,6 +41,46 @@
         }
     }
 
+    function readBoolSelect(id, fallback = true) {
+        const el = $(id);
+        if (!el) return fallback;
+        return el.value === 'true';
+    }
+
+    function renderStoryCluster(defaults) {
+        const perf = defaults.ingest_performance || {};
+        const cluster = defaults.story_cluster || {};
+        const llm = cluster.llm || {};
+        const embedding = cluster.embedding || {};
+        if ($('storyClusterEnabled')) {
+            $('storyClusterEnabled').value = String(cluster.enabled !== false);
+        }
+        if ($('storyClusterLlmOnIngest')) {
+            $('storyClusterLlmOnIngest').value = String(perf.story_cluster_llm_on_ingest === true);
+        }
+        if ($('autoLlmForSaOnIngest')) {
+            $('autoLlmForSaOnIngest').value = String(perf.auto_llm_for_sa_on_ingest === true);
+        }
+        if ($('storyClusterTitleThreshold')) {
+            $('storyClusterTitleThreshold').value = Number(cluster.title_threshold ?? 0.72);
+        }
+        if ($('storyClusterGrayLow')) {
+            $('storyClusterGrayLow').value = Number(cluster.gray_low ?? 0.55);
+        }
+        if ($('storyClusterLlmMinConfidence')) {
+            $('storyClusterLlmMinConfidence').value = Number(llm.min_confidence ?? 0.7);
+        }
+        if ($('storyClusterHoursWindow')) {
+            $('storyClusterHoursWindow').value = Number(cluster.hours_window ?? 72);
+        }
+        if ($('storyClusterEmbeddingEnabled')) {
+            $('storyClusterEmbeddingEnabled').value = String(embedding.enabled !== false);
+        }
+        if ($('storyClusterEmbeddingMethod')) {
+            $('storyClusterEmbeddingMethod').value = embedding.method === 'api' ? 'api' : 'hashing';
+        }
+    }
+
     function renderDefaults(defaults) {
         $('defaultScheduleCron').value = defaults.schedule_cron || '0 * * * *';
         $('requestDelaySec').value = defaults.request_delay_sec ?? 2;
@@ -49,6 +89,7 @@
         $('stopAfterExisting').value = defaults.stop_after_existing ?? 5;
         $('maxImagesPerArticle').value = defaults.max_images_per_article ?? 20;
         $('downloadImages').value = String(defaults.download_images !== false);
+        renderStoryCluster(defaults);
     }
 
     function renderSources(sources) {
@@ -106,6 +147,24 @@
             stop_after_existing: Number($('stopAfterExisting').value),
             max_images_per_article: Number($('maxImagesPerArticle').value),
             download_images: $('downloadImages').value === 'true',
+            ingest_performance: {
+                story_cluster_llm_on_ingest: readBoolSelect('storyClusterLlmOnIngest', false),
+                auto_llm_for_sa_on_ingest: readBoolSelect('autoLlmForSaOnIngest', false),
+            },
+            story_cluster: {
+                enabled: readBoolSelect('storyClusterEnabled', true),
+                title_threshold: Number($('storyClusterTitleThreshold')?.value ?? 0.72),
+                gray_low: Number($('storyClusterGrayLow')?.value ?? 0.55),
+                hours_window: Number($('storyClusterHoursWindow')?.value ?? 72),
+                llm: {
+                    enabled: true,
+                    min_confidence: Number($('storyClusterLlmMinConfidence')?.value ?? 0.7),
+                },
+                embedding: {
+                    enabled: readBoolSelect('storyClusterEmbeddingEnabled', true),
+                    method: $('storyClusterEmbeddingMethod')?.value === 'api' ? 'api' : 'hashing',
+                },
+            },
         };
         const worker = {
             poll_interval_sec: Number($('pollIntervalSec').value) || 5,

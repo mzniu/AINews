@@ -87,6 +87,29 @@
         updateWeightSum();
     }
 
+    function renderAutoLlm(data) {
+        const auto = data.auto_llm || {};
+        const enabledEl = $('postScoreAutoLlmEnabled');
+        const gradeEl = $('postScoreAutoLlmMinGrade');
+        if (enabledEl) {
+            enabledEl.value = String(auto.enabled !== false);
+        }
+        if (gradeEl && auto.min_grade) {
+            gradeEl.value = auto.min_grade;
+        }
+        updateAutoLlmHint(auto);
+    }
+
+    function updateAutoLlmHint(auto) {
+        const hint = $('postScoreAutoLlmHint');
+        if (!hint) return;
+        const mg = auto.media_pipeline_min_grade || 'S';
+        const ms = auto.media_pipeline_min_score != null ? Math.round(Number(auto.media_pipeline_min_score)) : 80;
+        hint.textContent =
+            `自动出片门槛（爬取配置页）：等级 ${mg} 及以上或总分 ≥ ${ms}。` +
+            ' 启用评阅时，规则分先过上述门槛且规则等级 ≥ 所选等级，才会调用 LLM；评阅后仍过出片门槛才入队出片。';
+    }
+
     function renderGrades(data) {
         const grades = data.grades || {};
         $('gradeThresholdS').value = grades.S ?? 85;
@@ -135,6 +158,7 @@
         renderPresetOptions(data);
         renderWeights(data);
         renderGrades(data);
+        renderAutoLlm(data);
     }
 
     async function loadScoringSettings() {
@@ -188,9 +212,17 @@
         $(id)?.addEventListener('input', () => markDirty());
     });
 
+    ['postScoreAutoLlmEnabled', 'postScoreAutoLlmMinGrade'].forEach((id) => {
+        $(id)?.addEventListener('change', () => markDirty());
+    });
+
     $('saveScoringBtn')?.addEventListener('click', () => {
         const preset = $('scoringPresetSelect').value;
-        const payload = { grades: collectGrades() };
+        const payload = {
+            grades: collectGrades(),
+            auto_llm_enabled: $('postScoreAutoLlmEnabled')?.value === 'true',
+            auto_llm_min_grade: $('postScoreAutoLlmMinGrade')?.value || 'A',
+        };
         if (preset === 'custom') {
             payload.profile = 'custom';
             payload.weights = collectWeights();

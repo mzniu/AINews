@@ -3,6 +3,7 @@ import pytest
 
 from services.ingestion.settings import (
     build_local_from_public,
+    extract_defaults_for_local,
     merge_ingestion_config,
     public_ingestion_settings,
     save_ingestion_local,
@@ -83,3 +84,25 @@ sources:
     public = public_ingestion_settings()
     assert public["defaults"]["request_delay_sec"] == 4
     assert public["sources"][0]["enabled"] is False
+
+
+def test_extract_defaults_for_local_persists_story_cluster():
+    payload = {
+        "schedule_cron": "0 * * * *",
+        "ingest_performance": {
+            "story_cluster_llm_on_ingest": True,
+            "auto_llm_for_sa_on_ingest": False,
+        },
+        "story_cluster": {
+            "enabled": True,
+            "title_threshold": 0.68,
+            "hours_window": 96,
+            "gray_low": 0.52,
+            "llm": {"enabled": True, "min_confidence": 0.75},
+            "embedding": {"enabled": True, "method": "api"},
+        },
+    }
+    extracted = extract_defaults_for_local(payload)
+    assert extracted["ingest_performance"]["story_cluster_llm_on_ingest"] is True
+    assert extracted["story_cluster"]["title_threshold"] == 0.68
+    assert extracted["story_cluster"]["embedding"]["method"] == "api"

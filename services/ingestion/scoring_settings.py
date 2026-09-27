@@ -224,6 +224,45 @@ def save_media_pipeline_settings(
     return get_media_pipeline_settings()
 
 
+def get_auto_llm_review_settings() -> dict[str, Any]:
+    cfg = load_merged_scoring_config()
+    auto_llm = (cfg.get("post_score_automation") or {}).get("auto_llm") or {}
+    min_grade = str(auto_llm.get("min_grade", "A")).upper()
+    if min_grade not in VALID_GRADES:
+        min_grade = "A"
+    pipeline = get_media_pipeline_settings()
+    return {
+        "enabled": bool(auto_llm.get("enabled", True)),
+        "min_grade": min_grade,
+        "grade_options": ["S", "A", "B", "C"],
+        "media_pipeline_min_grade": pipeline.get("min_grade"),
+        "media_pipeline_min_score": pipeline.get("min_score"),
+        "local_config_path": str(SCORING_LOCAL_PATH),
+        "has_local_override": SCORING_LOCAL_PATH.exists(),
+    }
+
+
+def save_auto_llm_review_settings(
+    *,
+    enabled: bool | None = None,
+    min_grade: str | None = None,
+) -> dict[str, Any]:
+    local = _load_local_yaml()
+    post = local.setdefault("post_score_automation", {})
+    auto_llm = post.setdefault("auto_llm", {})
+    if enabled is not None:
+        auto_llm["enabled"] = bool(enabled)
+    if min_grade is not None:
+        normalized = str(min_grade).strip().upper()
+        if normalized not in VALID_GRADES:
+            raise ValueError(f"无效等级: {min_grade}，可选 S/A/B/C/D")
+        auto_llm["min_grade"] = normalized
+    SCORING_LOCAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(SCORING_LOCAL_PATH, "w", encoding="utf-8") as handle:
+        yaml.dump(local, handle, allow_unicode=True, sort_keys=False)
+    return get_auto_llm_review_settings()
+
+
 def get_scoring_criteria_settings() -> dict[str, Any]:
     from services.ingestion.scoring_presets import (
         DEFAULT_GRADES,
@@ -251,6 +290,7 @@ def get_scoring_criteria_settings() -> dict[str, Any]:
         "default_grades": dict(DEFAULT_GRADES),
         "local_config_path": str(SCORING_LOCAL_PATH),
         "has_local_override": SCORING_LOCAL_PATH.exists(),
+        "auto_llm": get_auto_llm_review_settings(),
     }
 
 
@@ -259,6 +299,8 @@ def save_scoring_criteria_settings(
     profile: str | None = None,
     weights: dict[str, Any] | None = None,
     grades: dict[str, Any] | None = None,
+    auto_llm_enabled: bool | None = None,
+    auto_llm_min_grade: str | None = None,
 ) -> dict[str, Any]:
     from services.ingestion.scoring_presets import (
         SCORING_PRESETS,
@@ -295,6 +337,16 @@ def save_scoring_criteria_settings(
 
     local["weights"] = next_weights
     local["grades"] = next_grades
+    if auto_llm_enabled is not None or auto_llm_min_grade is not None:
+        post = local.setdefault("post_score_automation", {})
+        auto_llm = post.setdefault("auto_llm", {})
+        if auto_llm_enabled is not None:
+            auto_llm["enabled"] = bool(auto_llm_enabled)
+        if auto_llm_min_grade is not None:
+            normalized = str(auto_llm_min_grade).strip().upper()
+            if normalized not in VALID_GRADES:
+                raise ValueError(f"无效等级: {auto_llm_min_grade}，可选 S/A/B/C/D")
+            auto_llm["min_grade"] = normalized
     SCORING_LOCAL_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(SCORING_LOCAL_PATH, "w", encoding="utf-8") as handle:
         yaml.dump(local, handle, allow_unicode=True, sort_keys=False)

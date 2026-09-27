@@ -35,8 +35,32 @@ DEFAULT_DEFAULTS = {
         "enabled": True,
         "title_threshold": 0.72,
         "hours_window": 72,
+        "gray_low": 0.55,
+        "embedding": {
+            "enabled": True,
+            "method": "hashing",
+            "rule_weight": 0.55,
+            "embedding_weight": 0.45,
+            "dimensions": 256,
+        },
+        "llm": {
+            "enabled": True,
+            "gray_low": 0.55,
+            "gray_high": 0.85,
+            "min_confidence": 0.7,
+        },
+        "review": {
+            "enabled": True,
+            "scan_limit": 30,
+            "merge_candidate_threshold": 0.62,
+        },
     },
 }
+
+
+def normalize_ingestion_defaults(defaults: dict[str, Any] | None) -> dict[str, Any]:
+    """Merge base defaults so settings API always returns full crawl + cluster shape."""
+    return _deep_merge(DEFAULT_DEFAULTS, defaults or {})
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -64,7 +88,7 @@ def load_ingestion_base() -> dict[str, Any]:
     data = _load_yaml(INGESTION_BASE_PATH)
     if not data:
         return {"version": 1, "defaults": dict(DEFAULT_DEFAULTS), "sources": []}
-    defaults = {**DEFAULT_DEFAULTS, **(data.get("defaults") or {})}
+    defaults = normalize_ingestion_defaults({**DEFAULT_DEFAULTS, **(data.get("defaults") or {})})
     data["defaults"] = defaults
     return data
 
@@ -149,11 +173,47 @@ def public_ingestion_settings() -> dict[str, Any]:
     return {
         "version": merged.get("version", 1),
         "worker": merged.get("worker") or dict(DEFAULT_WORKER),
-        "defaults": merged.get("defaults") or dict(DEFAULT_DEFAULTS),
+        "defaults": normalize_ingestion_defaults(merged.get("defaults")),
         "sources": sources_public,
         "base_config_path": str(INGESTION_BASE_PATH),
         "local_config_path": str(INGESTION_LOCAL_PATH),
         "has_local_file": INGESTION_LOCAL_PATH.exists(),
+    }
+
+
+def extract_defaults_for_local(payload_defaults: dict[str, Any] | None) -> dict[str, Any]:
+    """Persist only settings-page editable default fields into ingestion.local.yaml."""
+    src = normalize_ingestion_defaults(payload_defaults)
+    perf = src.get("ingest_performance") or {}
+    cluster = src.get("story_cluster") or {}
+    llm = cluster.get("llm") or {}
+    embedding = cluster.get("embedding") or {}
+    return {
+        "schedule_cron": src.get("schedule_cron"),
+        "request_delay_sec": src.get("request_delay_sec"),
+        "max_list_pages": src.get("max_list_pages"),
+        "max_new_articles_per_run": src.get("max_new_articles_per_run"),
+        "stop_after_existing": src.get("stop_after_existing"),
+        "max_images_per_article": src.get("max_images_per_article"),
+        "download_images": src.get("download_images"),
+        "ingest_performance": {
+            "auto_llm_for_sa_on_ingest": bool(perf.get("auto_llm_for_sa_on_ingest", False)),
+            "story_cluster_llm_on_ingest": bool(perf.get("story_cluster_llm_on_ingest", False)),
+        },
+        "story_cluster": {
+            "enabled": bool(cluster.get("enabled", True)),
+            "title_threshold": float(cluster.get("title_threshold", 0.72)),
+            "hours_window": int(cluster.get("hours_window", 72)),
+            "gray_low": float(cluster.get("gray_low", 0.55)),
+            "llm": {
+                "enabled": bool(llm.get("enabled", True)),
+                "min_confidence": float(llm.get("min_confidence", 0.7)),
+            },
+            "embedding": {
+                "enabled": bool(embedding.get("enabled", True)),
+                "method": str(embedding.get("method", "hashing")),
+            },
+        },
     }
 
 
@@ -177,6 +237,6 @@ def build_local_from_public(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "version": payload.get("version", 1),
         "worker": payload.get("worker") or dict(DEFAULT_WORKER),
-        "defaults": payload.get("defaults") or {},
+        "defaults": extract_defaults_for_local(payload.get("defaults")),
         "sources": source_overrides,
     }

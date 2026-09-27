@@ -175,6 +175,31 @@
             </div>
 
             <div class="card">
+                <h2>出片前 AI 评阅</h2>
+                <p class="section-desc">规则分达到<strong>爬取配置 → 自动出片</strong>中的等级/分数门槛后，先由 LLM 复核；评阅后仍达标才进入媒体流水线（配图、文案、出片）。与「入库时 S/A LLM 评阅」相互独立。</p>
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="postScoreAutoLlmEnabled">启用出片前 AI 评阅</label>
+                        <select id="postScoreAutoLlmEnabled" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="postScoreAutoLlmMinGrade">触发 LLM 的最低规则等级</label>
+                        <select id="postScoreAutoLlmMinGrade" class="form-control">
+                            <option value="S">S 级及以上</option>
+                            <option value="A">A 级及以上（S、A）</option>
+                            <option value="B">B 级及以上</option>
+                            <option value="C">C 级及以上</option>
+                        </select>
+                        <p class="hint">还须满足自动出片门槛（当前见下方说明）。</p>
+                    </div>
+                </div>
+                <p id="postScoreAutoLlmHint" class="hint">加载中…</p>
+            </div>
+
+            <div class="card">
                 <div class="footer-actions">
                     <button type="button" class="btn" id="saveScoringBtn">保存评分配置</button>
                     <button type="button" class="btn btn-outline" id="reloadScoringBtn">重新加载</button>
@@ -350,6 +375,67 @@
                 </div>
                 <p id="mediaPipelineHint" class="hint">加载中…</p>
                 <div id="mediaPipelineStatusBar" class="status-bar"></div>
+            </div>
+
+            <div class="card">
+                <h2>同题聚类</h2>
+                <p class="section-desc">入库时把多源报道归入同一 Story。混合分处于灰区时可调用语言模型复核（与模型设置中的 LLM 共用额度）。</p>
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="storyClusterEnabled">启用同题聚类</label>
+                        <select id="storyClusterEnabled" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterLlmOnIngest">入库时 LLM 灰区复核</label>
+                        <select id="storyClusterLlmOnIngest" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                        <p class="hint">规则+向量混合分在灰区下限～合并阈值之间时，由 LLM 判断是否同题。</p>
+                    </div>
+                    <div>
+                        <label class="field-label" for="autoLlmForSaOnIngest">入库时 S/A 规则分 LLM 评阅</label>
+                        <select id="autoLlmForSaOnIngest" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                        <p class="hint">仅影响评分评语/修正，与出片闸门的 <code>post_score_automation.auto_llm</code> 独立。</p>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterTitleThreshold">自动合并阈值（0–1）</label>
+                        <input id="storyClusterTitleThreshold" class="form-control" type="number" min="0.5" max="0.95" step="0.01" value="0.72">
+                        <p class="hint">混合分 ≥ 此值直接合并；漏并多时可略降低。</p>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterGrayLow">灰区下限（0–1）</label>
+                        <input id="storyClusterGrayLow" class="form-control" type="number" min="0.4" max="0.85" step="0.01" value="0.55">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterLlmMinConfidence">LLM 最低置信度</label>
+                        <input id="storyClusterLlmMinConfidence" class="form-control" type="number" min="0.5" max="0.95" step="0.05" value="0.7">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterHoursWindow">时间窗（小时）</label>
+                        <input id="storyClusterHoursWindow" class="form-control" type="number" min="24" max="168" step="1" value="72">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterEmbeddingEnabled">启用向量相似度</label>
+                        <select id="storyClusterEmbeddingEnabled" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterEmbeddingMethod">向量方法</label>
+                        <select id="storyClusterEmbeddingMethod" class="form-control">
+                            <option value="hashing">本地 hashing（无 API 费用）</option>
+                            <option value="api">Embedding API（更准，有费用）</option>
+                        </select>
+                    </div>
+                </div>
             </div>
 
             <div class="card">
@@ -537,11 +623,11 @@
     </div>
     <script src="/static/js/model_settings.js?v=20260813d"></script>
     <script src="/static/js/settings_content_prompts.js?v=20260815b"></script>
-    <script src="/static/js/settings_scoring.js?v=20260813e"></script>
+    <script src="/static/js/settings_scoring.js?v=20260927a"></script>
     <script src="/static/js/settings_image_scoring.js?v=20260814a"></script>
     <script src="/static/js/settings_render_templates.js?v=20260924a"></script>
     <script src="/static/js/settings_video_renderer.js?v=20260924d"></script>
-    <script src="/static/js/settings_ingestion.js?v=20260925b"></script>
+    <script src="/static/js/settings_ingestion.js?v=20260927a"></script>
     <script src="/static/js/settings_hot_radar.js?v=20260919a"></script>
     <script src="/static/js/settings_media_pipeline.js?v=20260813d"></script>
     <script src="/static/js/settings_token_usage.js?v=20260824a"></script>

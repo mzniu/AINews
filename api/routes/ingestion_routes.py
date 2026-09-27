@@ -186,13 +186,31 @@ def get_scoring_criteria_settings_route():
 def update_scoring_criteria_settings_route(body: dict):
     from services.ingestion.scoring_settings import save_scoring_criteria_settings
 
-    if not any(key in body for key in ("profile", "weights", "grades")):
-        raise HTTPException(status_code=400, detail="profile、weights 或 grades 至少提供一个")
+    if not any(
+        key in body
+        for key in (
+            "profile",
+            "weights",
+            "grades",
+            "auto_llm_enabled",
+            "auto_llm_min_grade",
+        )
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="profile、weights、grades、auto_llm_enabled 或 auto_llm_min_grade 至少提供一个",
+        )
     try:
         settings = save_scoring_criteria_settings(
             profile=body.get("profile") if "profile" in body else None,
             weights=body.get("weights") if "weights" in body else None,
             grades=body.get("grades") if "grades" in body else None,
+            auto_llm_enabled=body.get("auto_llm_enabled")
+            if "auto_llm_enabled" in body
+            else None,
+            auto_llm_min_grade=body.get("auto_llm_min_grade")
+            if "auto_llm_min_grade" in body
+            else None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
