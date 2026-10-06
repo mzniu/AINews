@@ -52,6 +52,45 @@ def test_qr_start_accepts_enabled_douyin(client):
     assert resp.json().get("session_id")
 
 
+def test_list_jobs_total_and_multi_status_filter(client):
+    from src.db.session import get_session_factory
+    from src.db.models.publishing import PublishJob, PublisherAccount
+
+    session = get_session_factory()()
+    session.add(
+        PublisherAccount(
+            id="acc1",
+            platform="douyin",
+            platform_uid="dy1",
+            session_path="data/publish/sessions/acc1.enc",
+        )
+    )
+    session.flush()
+    for idx, status in enumerate(
+        ["pending", "pending", "uploading", "published", "failed"], start=1
+    ):
+        session.add(
+            PublishJob(
+                id=f"job{idx}",
+                account_id="acc1",
+                video_path="data/videos/x.mp4",
+                title=f"t{idx}",
+                status=status,
+            )
+        )
+    session.commit()
+    session.close()
+
+    resp = client.get("/api/publishing/jobs?status=pending,uploading&limit=10")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total"] == 3
+    assert len(data["jobs"]) == 3
+
+    resp_pending = client.get("/api/publishing/jobs?status=pending&limit=10")
+    assert resp_pending.json()["total"] == 2
+
+
 def test_create_job_rejects_missing_video(client, tmp_path, monkeypatch):
     from src.utils.config import Config
 

@@ -13,7 +13,14 @@ ACTIVE_QR_STATUSES = ("pending", "processing", "waiting_scan", "scanned")
 
 def load_stale_job_minutes() -> int:
     defaults = load_publishing_yaml().get("defaults") or {}
-    return int(defaults.get("stale_job_minutes", 15))
+    configured = int(defaults.get("stale_job_minutes", 15))
+    try:
+        upload_sec = int(defaults.get("upload_timeout_sec", 600))
+    except (TypeError, ValueError):
+        upload_sec = 600
+    # Must exceed upload_timeout_sec + form/publish steps (Kuaishou often runs 20+ min).
+    floor_minutes = max(15, (upload_sec // 60) + 15)
+    return max(configured, floor_minutes)
 
 
 def load_publish_lock_timeout_sec() -> float:
@@ -46,6 +53,19 @@ def has_active_publish_job(session: Session) -> bool:
         .count()
         > 0
     )
+
+
+def recover_interrupted_publish_jobs(session: Session) -> int:
+    """Worker startup: prior process died mid-upload; re-queue instead of blocking the serial queue."""
+    updated = 0
+    for job in session.query(PublishJob).filter_by(status="uploading").all():
+        job.status = "pending"
+        job.started_at = None
+        job.finished_at = None
+        updated += 1
+    if updated:
+        session.commit()
+    return updated
 
 
 def recover_stale_publish_jobs(

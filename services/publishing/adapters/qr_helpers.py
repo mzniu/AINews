@@ -306,6 +306,9 @@ def _run_qr_login_loop(
             page.goto(login_url, wait_until="domcontentloaded")
         _login_page_pause(page, profile, kind="step")
         _prepare_login_page_for_qr(page, login_url)
+        early = _try_complete_login_if_ready(profile, page, context, qr_path)
+        if early is not None:
+            return early
         if profile.qr_switch_selector:
             try:
                 if profile.use_stealth_browser:
@@ -319,6 +322,9 @@ def _run_qr_login_loop(
                 logger.warning("QR switch click failed for %s: %s", profile.platform_id, exc)
         _capture_qr(page, qr_path, profile.qr_selector)
     except Exception as exc:
+        early = _try_complete_login_if_ready(profile, page, context, qr_path)
+        if early is not None:
+            return early
         return QrLoginResult(status="failed", error_message=str(exc))
 
     while time.time() < deadline:
@@ -402,6 +408,41 @@ def _wechat_oauth_load_failed(page) -> bool:
     return all(marker in body for marker in _WECHAT_OAUTH_LOAD_FAIL_MARKERS)
 
 
+def _try_complete_login_if_ready(
+    profile: QrLoginProfile,
+    page,
+    context,
+    qr_path: Path,
+) -> QrLoginResult | None:
+    """When login already succeeded (redirect off login.html), skip QR capture."""
+    if not is_login_success_url(page.url, profile.success_url_excludes):
+        return None
+    try:
+        storage = _capture_login_storage_state(context, page, profile)
+    except Exception as exc:
+        if _is_target_closed_error(exc):
+            return QrLoginResult(
+                status="failed",
+                error_message=(
+                    "登录已成功，但浏览器窗口在保存会话前被关闭。"
+                    "请重新打开扫码并在看到创作者页面前保持窗口打开。"
+                ),
+                qr_image_path=str(qr_path),
+            )
+        raise
+    if profile.required_session_cookies and not storage_state_has_session_cookies(
+        storage, profile.required_session_cookies
+    ):
+        return None
+    info = _resolve_account_info(page, profile)
+    return QrLoginResult(
+        status="confirmed",
+        qr_image_path=str(qr_path) if qr_path.is_file() else None,
+        account_info=info,
+        storage_state_json=json.dumps(storage).encode("utf-8"),
+    )
+
+
 def _raise_qr_capture_error(page, selector: str | None) -> None:
     url = page.url or ""
     if "channels.weixin.qq.com" in url and _is_wechat_mobile_login_url(url):
@@ -475,7 +516,40 @@ def _first_visible_locator(locator, *, timeout_ms: int = 4000):
     return None
 
 
+def _find_wechat_qr_in_frames(page) -> _QrCaptureTarget | None:
+    """Scan every frame (OAuth QR often sits in nested iframes)."""
+    frames = getattr(page, "frames", None) or ()
+    for img_sel in _WECHAT_QR_IMG_SELECTORS:
+        for frame in frames:
+            try:
+                loc = _first_visible_locator(frame.locator(img_sel), timeout_ms=1200)
+                if loc is not None:
+                    return _QrCaptureTarget(locator=loc, mode="img")
+            except Exception:
+                continue
+    return None
+
+
 def _find_wechat_qr_img_target(page) -> _QrCaptureTarget | None:
+    found = _find_wechat_qr_in_frames(page)
+    if found is not None:
+        return found
+
+    iframe_chains = (
+        (_WECHAT_QR_IFRAME,),
+        (_WECHAT_QR_IFRAME, "iframe"),
+    )
+    for chain in iframe_chains:
+        try:
+            outer = page.frame_locator(chain[0])
+            inner = outer.frame_locator(chain[1]) if len(chain) > 1 else outer
+            for img_sel in _WECHAT_QR_IMG_SELECTORS:
+                loc = _first_visible_locator(inner.locator(img_sel), timeout_ms=2500)
+                if loc is not None:
+                    return _QrCaptureTarget(locator=loc, mode="img")
+        except Exception:
+            continue
+
     try:
         iframe_visible = page.locator(_WECHAT_QR_IFRAME).first.is_visible(timeout=1500)
     except Exception:
@@ -561,8 +635,9 @@ def _download_qr_from_img(loc, page, qr_path: Path) -> bool:
         src = loc.evaluate(
             """(el) => {
                 if (!el || el.tagName !== 'IMG') return '';
-                try { return new URL(el.currentSrc || el.src, document.baseURI).href; }
-                catch { return el.src || ''; }
+                const raw = el.currentSrc || el.src || '';
+                try { return new URL(raw, document.baseURI).href; }
+                catch { return raw; }
             }"""
         )
     except Exception:
@@ -585,6 +660,9 @@ def _capture_qr(page, qr_path: Path, selector: str | None, *, prepare: bool = Tr
         _prepare_login_page_for_qr(page, page.url)
     selectors = _qr_selector_candidates(selector)
     target = _find_visible_qr_locator(page, selectors)
+    if target is None:
+        if _is_wechat_login_url(page.url):
+            target = _find_wechat_qr_in_frames(page)
     if target is None:
         _raise_qr_capture_error(page, selector)
 

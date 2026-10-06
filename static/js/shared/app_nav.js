@@ -23,6 +23,7 @@
             label: '内容',
             items: [
                 { href: '/ingestion-library', label: '资讯库', icon: 'library' },
+                { href: '/image-asset-library', label: '配图素材库', icon: 'images' },
                 { href: '/hot-radar', label: '热榜雷达', icon: 'radar' },
             ],
         },
@@ -73,7 +74,7 @@
 
     const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
     const NAV_COLLAPSE_KEY = 'ainews-nav-collapsed';
-    const APP_VERSION_FALLBACK = '1.0.18';
+    const APP_VERSION_FALLBACK = '1.0.19';
     let userMenuOpen = false;
     let userMenuDocListenerBound = false;
 

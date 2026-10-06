@@ -1,6 +1,7 @@
 """Human-like mouse/keyboard interactions and light browser stealth for publishing."""
 from __future__ import annotations
 
+import os
 import random
 from typing import TYPE_CHECKING
 
@@ -46,10 +47,26 @@ DEFAULT_PUBLISH_USER_AGENT = (
 
 
 def launch_publish_browser(playwright: Playwright, *, headless: bool = False) -> Browser:
-    return playwright.chromium.launch(
-        headless=headless,
-        args=list(STEALTH_CHROMIUM_ARGS),
-    )
+    try:
+        return playwright.chromium.launch(
+            headless=headless,
+            args=list(STEALTH_CHROMIUM_ARGS),
+        )
+    except Exception as exc:
+        msg = str(exc)
+        if "Executable doesn't exist" in msg or "BrowserType.launch" in msg:
+            browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "(未设置)"
+            raise RuntimeError(
+                "Playwright Chromium 未安装或无法找到浏览器可执行文件。"
+                f" PLAYWRIGHT_BROWSERS_PATH={browsers}。"
+                " 桌面版请完全退出后重新打开 AINews（登录后会自动下载 Chromium），"
+                "或在「设置」中执行运行环境初始化；"
+                "也可在 PowerShell 执行："
+                ' $env:PLAYWRIGHT_BROWSERS_PATH="$env:APPDATA\\AINews\\playwright-browsers";'
+                " python -m playwright install chromium"
+                f"（原始错误：{msg.splitlines()[0][:300]}）"
+            ) from exc
+        raise
 
 
 def create_publish_browser_context(

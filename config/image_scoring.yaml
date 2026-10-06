@@ -39,6 +39,19 @@ orientation:
   landscape_min_ratio: 1.25
   portrait_max_ratio: 1.0
 
+# 下载落库后的初筛（不入 VL；hard reject 可删文件）
+intake:
+  enabled: true
+  min_short_edge: 360
+  min_width: 320
+  min_height: 240
+  min_file_bytes: 10240
+  min_aspect_ratio: 0.25
+  max_aspect_ratio: 5.0
+  url_hint_hard_reject: true
+  on_hard_reject_delete_file: true
+  bad_url_hints: []  # 空则继承 prefilter.bad_url_hints
+
 prefilter:
   min_width: 220
   min_height: 140
@@ -88,10 +101,17 @@ vl:
 auto_select:
   min_grade: A
   fallback_grade: B
-  max_count: 4
+  max_count: 5
   min_count: 3
   preferred_count: 4
   supplement_grade: D
+
+# 短视频成片配图：优先本文/同题，素材库仅作补充
+video_selection:
+  min_own_story_images: 2
+  library_min_score: 68
+  library_search_in_url: false
+  library_min_token_hits: 2
 
 dedupe:
   by_content_description: true

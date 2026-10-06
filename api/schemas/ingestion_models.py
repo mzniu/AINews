@@ -242,6 +242,41 @@ class ScoreImagesResponse(BaseModel):
     summary: Dict[str, Any] = Field(default_factory=dict)
 
 
+class ImageAssetOut(BaseModel):
+    id: str
+    article_id: str
+    article_title: str
+    source_type: str
+    source_id: str
+    original_url: str
+    local_path: Optional[str] = None
+    relevance_score: Optional[float] = None
+    relevance_grade: Optional[str] = None
+    relevance_rank: Optional[int] = None
+    caption: Optional[str] = None
+    content_description: Optional[str] = None
+    verdict: Optional[str] = None
+    scored_at: Optional[datetime] = None
+    scorer_version: Optional[str] = None
+    cover_fit_score: Optional[float] = None
+    figure_prominence_score: Optional[float] = None
+    flash_fit_score: Optional[float] = None
+    orientation: Optional[str] = None
+    is_animated: Optional[bool] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    score_breakdown: Optional[Dict[str, Any]] = None
+
+
+class ImageAssetListResponse(BaseModel):
+    success: bool
+    total: int
+    summary: Dict[str, Any] = Field(default_factory=dict)
+    items: List[ImageAssetOut] = Field(default_factory=list)
+    search_mode: Optional[str] = None
+    total_is_approximate: bool = False
+
+
 class StoryOut(BaseModel):
     id: str
     canonical_title: str

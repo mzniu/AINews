@@ -1182,6 +1182,99 @@
         });
     }
 
+    const MEDIA_PIPELINE_STEP_LABELS = {
+        score_images: '评估配图',
+        generate_content: '生成文案',
+        prepare_video: '准备视频数据',
+        clean_watermarks: '去水印',
+        render_video: '渲染视频',
+        render_cover: '渲染封面',
+        prepend_cover_intro: '封面片头',
+    };
+
+    function formatPrepStepDetail(data) {
+        if (data == null) return { state: 'muted', detail: '—' };
+        if (typeof data !== 'object') return { state: 'muted', detail: String(data) };
+        if (data.error) return { state: 'danger', detail: String(data.error) };
+        if (data.skipped) {
+            const reason = data.reason ? String(data.reason) : '已跳过';
+            return { state: 'muted', detail: reason };
+        }
+        if (data.success === false) {
+            return { state: 'danger', detail: String(data.error || '失败') };
+        }
+        const parts = [];
+        if (data.video_path) parts.push('视频已生成');
+        if (data.cover_path) parts.push('封面已生成');
+        if (data.model) parts.push(`模型 ${data.model}`);
+        if (data.reused_existing_draft) parts.push('复用已有文案');
+        if (data.used_fallback_draft) parts.push('使用兜底文案');
+        if (data.success === true) parts.push('成功');
+        if (parts.length) return { state: 'ok', detail: parts.join(' · ') };
+        return { state: 'ok', detail: '完成' };
+    }
+
+    function renderMediaPipelineDiagnostics(article) {
+        const prep = article.video_prep_status;
+        const pipeStatus = article.media_pipeline_status || '';
+        const hasPrep = prep && typeof prep === 'object';
+        if (!hasPrep && !pipeStatus) return '';
+
+        const failed = pipeStatus === 'failed' || (hasPrep && prep.success === false && !prep.video_rendered);
+        const open = failed;
+
+        const errors = hasPrep && Array.isArray(prep.errors) ? prep.errors.filter(Boolean) : [];
+        const steps = hasPrep && prep.steps && typeof prep.steps === 'object' ? prep.steps : {};
+        const stepKeys = Object.keys(steps);
+
+        const meta = [];
+        if (hasPrep && prep.started_at) meta.push(`开始 ${formatBeijingDateTime(prep.started_at)}`);
+        if (hasPrep && prep.finished_at) meta.push(`结束 ${formatBeijingDateTime(prep.finished_at)}`);
+        if (prep?.render_template_id) meta.push(`模板 ${prep.render_template_id}`);
+        if (prep?.layout_kind) meta.push(`版式 ${prep.layout_kind}`);
+
+        let outcome;
+        if (pipeStatus === 'running') outcome = '出片中';
+        else if (pipeStatus === 'pending') outcome = '排队中';
+        else if (hasPrep && prep.video_rendered) outcome = '视频已渲染';
+        else if (failed) outcome = '出片失败';
+        else if (pipeStatus === 'succeeded') outcome = '已出片';
+        else outcome = pipeStatus || '—';
+
+        let errorsHtml = '';
+        if (errors.length) {
+            errorsHtml = `<ul class="media-pipeline-diag-errors">${errors.map((e) => `<li>${escapeHtml(e)}</li>`).join('')}</ul>`;
+        } else if (failed) {
+            errorsHtml = '<p class="small text-muted mb-2">暂无汇总错误列表，请查看下方各步骤或侧栏「系统日志」。</p>';
+        }
+
+        const stepsHtml = stepKeys.length
+            ? `<table class="media-pipeline-diag-steps"><thead><tr><th scope="col">步骤</th><th scope="col">结果</th></tr></thead><tbody>${stepKeys.map((key) => {
+                const { state, detail } = formatPrepStepDetail(steps[key]);
+                const label = MEDIA_PIPELINE_STEP_LABELS[key] || key;
+                return `<tr><td>${escapeHtml(label)}</td><td class="media-pipeline-diag-${state}">${escapeHtml(detail.slice(0, 800))}</td></tr>`;
+            }).join('')}</tbody></table>`
+            : '<p class="small text-muted mb-0">尚无步骤记录（可能尚未执行，或 ingestion worker 未运行）。</p>';
+
+        let autoPubHtml = '';
+        const autoPub = prep?.auto_publish;
+        if (autoPub && typeof autoPub === 'object' && (autoPub.success === false || autoPub.error)) {
+            autoPubHtml = `<div class="small text-warning mt-2">自动发布：${escapeHtml(autoPub.error || '未入队')}</div>`;
+        }
+
+        return `<details class="media-pipeline-diagnostics mb-3"${open ? ' open' : ''}>
+            <summary class="media-pipeline-diagnostics-summary">
+                <span class="media-pipeline-diagnostics-title">出片诊断</span>
+                <span class="media-pipeline-diagnostics-meta">${escapeHtml(outcome)}${meta.length ? ` · ${escapeHtml(meta.join(' · '))}` : ''}</span>
+            </summary>
+            <div class="media-pipeline-diagnostics-body">
+                ${errorsHtml}
+                ${stepsHtml}
+                ${autoPubHtml}
+            </div>
+        </details>`;
+    }
+
     function renderVideoDraftPanel(article) {
         const draft = article.video_draft;
         if (!draft && !article.generated_video_path && !article.generated_cover_path) return '';
@@ -1212,7 +1305,17 @@
                 return `<span class="small text-warning ml-2" title="自动出片时打法稿未通过事实核对，成片文案改回宪法提示词生成">打法未过闸，已用宪法版：${escapeHtml(reason)}</span>`;
             }
             if (vd.playbook_attribution === 'generation_fallback') {
-                return '<span class="small text-muted ml-2">打法生成失败，已用原有回退</span>';
+                const prep = article.video_prep_status;
+                const gcErr =
+                    (vd.generation_error || prep?.steps?.generate_content?.error || '').trim();
+                let msg = '打法生成失败，已用标题/摘要兜底（无口播、标签等）';
+                if (/Insufficient Balance|402/.test(gcErr)) {
+                    msg =
+                        '模型账户余额不足，完整文案未生成。请充值语言模型账户后，点「按推荐打法出稿」或「按当前打法重新出片」。';
+                } else if (gcErr) {
+                    msg += '：' + gcErr.slice(0, 160);
+                }
+                return `<span class="small text-warning ml-2" title="${escapeHtml(gcErr)}">${escapeHtml(msg)}</span>`;
             }
             return '';
         })();
@@ -1338,6 +1441,7 @@
             <h5>${escapeHtml(article.title)}</h5>
             <p class="small text-muted">${views || '浏览量未知'} · ${article.published_at ? formatBeijingDateTime(article.published_at) : '—'}</p>
             ${prepNote}
+            ${renderMediaPipelineDiagnostics(article)}
             ${renderVideoDraftPanel(article)}
             <p class="small"><a href="${article.canonical_url}" target="_blank">${article.canonical_url}</a></p>
             <p>${escapeHtml(article.summary || '')}</p>

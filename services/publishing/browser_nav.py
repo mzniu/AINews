@@ -23,7 +23,17 @@ def is_transient_network_error(exc: BaseException) -> bool:
     return any(marker in message for marker in NETWORK_ERROR_MARKERS)
 
 
+def _is_browser_closed_error(exc: BaseException) -> bool:
+    name = exc.__class__.__name__
+    return name == "TargetClosedError" or "has been closed" in str(exc).lower()
+
+
 def format_network_error_message(exc: BaseException, *, platform: str) -> str:
+    if _is_browser_closed_error(exc):
+        return (
+            f"{platform}自动化浏览器已关闭，发布中断。"
+            "上传过程中请勿手动关闭 Chrome 窗口；若刚更新或重启过 AINews，请在发布队列对该任务点「重试」。"
+        )
     if is_transient_network_error(exc):
         return (
             f"无法连接{platform}创作者中心（网络不可达或暂时中断）。"

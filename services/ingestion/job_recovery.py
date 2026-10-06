@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from services.ingestion.db_retry import run_with_sqlite_retry
 from src.db.models.ingestion import CrawlRun, IngestionJob, IngestionSource
 
 DEFAULT_STALE_MINUTES = 30
@@ -63,5 +64,5 @@ def recover_stale_jobs(session: Session, *, stale_minutes: int = DEFAULT_STALE_M
     updated += _recover_stale_crawl_runs(session, now=now, cutoff=cutoff)
 
     if updated:
-        session.commit()
+        run_with_sqlite_retry(lambda: session.commit())
     return updated

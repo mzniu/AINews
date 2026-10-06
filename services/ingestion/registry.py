@@ -45,13 +45,19 @@ def load_ingestion_yaml() -> dict:
 
 
 def merge_source_config(source: dict, defaults: dict) -> dict:
+    """Per-source config over defaults; explicit null in DB/YAML falls back to default."""
     merged = {**defaults, **source}
+    for key, default_val in defaults.items():
+        if merged.get(key) is None and default_val is not None:
+            merged[key] = default_val
     return merged
 
 
 def sync_sources_to_db(session) -> list[IngestionSource]:
+    from services.ingestion.settings import normalize_ingestion_defaults
+
     data = load_ingestion_yaml()
-    defaults = data.get("defaults") or {}
+    defaults = normalize_ingestion_defaults(data.get("defaults"))
     results: list[IngestionSource] = []
     active_ids: set[str] = set()
     for raw in data.get("sources") or []:
@@ -97,4 +103,9 @@ def build_adapter(source: IngestionSource):
 
 
 def get_source_config(source: IngestionSource) -> dict[str, Any]:
-    return json.loads(source.config_json or "{}")
+    from services.ingestion.settings import normalize_ingestion_defaults
+
+    cfg = json.loads(source.config_json or "{}")
+    data = load_ingestion_yaml()
+    defaults = normalize_ingestion_defaults(data.get("defaults"))
+    return merge_source_config(cfg, defaults)

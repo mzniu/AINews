@@ -4,6 +4,7 @@ import {ChronicleTemplate, Draft} from '../lib/types';
 import {hexToRgb} from '../lib/colors';
 import {mergeHighlightKeywords, splitHighlightSegments, wrapLine} from '../lib/text';
 import {fontStyles} from '../lib/fonts';
+import {MediaFontFace, typographyFontStyles} from '../lib/mediaFonts';
 import {
   partialSummaryLines,
   shouldDrawSummaryCursor,
@@ -30,6 +31,7 @@ type Props = {
   globalTSec?: number;
   summaryAnimCfg?: SummaryAnimationConfig;
   videoDurationSec?: number;
+  mediaFontFaces?: MediaFontFace[];
 };
 
 const pct = (value: number, total: number): number => Math.round(total * value);
@@ -51,6 +53,7 @@ export const ChronicleFrame: React.FC<Props> = ({
   globalTSec = 0,
   summaryAnimCfg,
   videoDurationSec,
+  mediaFontFaces,
 }) => {
   const canvas = template.canvas || {};
   const width = canvas.width || 1080;
@@ -59,6 +62,7 @@ export const ChronicleFrame: React.FC<Props> = ({
   const chrome = template.chrome || {};
   const typo = template.typography || {};
   const layout = template.layout || {};
+  const roleFonts = typographyFontStyles(typo, mediaFontFaces);
 
   const textColor = hexToRgb(String(typo.main_line1_color || palette.text), 'rgb(244, 247, 250)');
   const muted = hexToRgb(String(palette.text_muted), 'rgb(139, 150, 168)');
@@ -151,11 +155,11 @@ export const ChronicleFrame: React.FC<Props> = ({
     <AbsoluteFill>
       <TechBackdrop width={width} height={height} palette={palette} />
       <div style={{position: 'absolute', left: inset + 16, top: pct(0.038, height) + pct(Number(typo.top_pad_percent || 5) / 100, height), display: 'flex', alignItems: 'center', gap: 16}}>
-        <div style={{width: 64, height: 64, border: `2px solid ${accent}`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: textColor, fontSize: brandSize, ...fontStyles.title}}>
+        <div style={{width: 64, height: 64, border: `2px solid ${accent}`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: textColor, fontSize: brandSize, ...roleFonts.title}}>
           {String(chrome.mark_glyph || '牛')}
         </div>
         <div>
-          <div style={{color: textColor, fontSize: brandSize, ...fontStyles.title}}>{String(chrome.brand || 'AI 资讯')}</div>
+          <div style={{color: textColor, fontSize: brandSize, ...roleFonts.title}}>{String(chrome.brand || 'AI 资讯')}</div>
           {chrome.brand_sub ? (
             <div style={{color: muted, fontSize: brandSubSize, marginTop: 6, ...fontStyles.body}}>{String(chrome.brand_sub)}</div>
           ) : null}
@@ -180,12 +184,12 @@ export const ChronicleFrame: React.FC<Props> = ({
         <div style={{position: 'absolute', left: pct(0.045, width) + 18, top: titleTop, maxWidth: width - inset - 40, color: textColor}}>
           <div style={{position: 'absolute', left: -18, top: 0, width: 2, height: pct(0.14, height), background: accentDim}} />
           {titleLines.map((line, i) => (
-            <div key={i} style={{marginBottom: 8, ...(i < 2 ? fontStyles.title : fontStyles.body)}}>
+            <div key={i} style={{marginBottom: 8, ...(i < 2 ? roleFonts.title : roleFonts.subtitle)}}>
               {renderHighlighted(line, i < 2 ? titleSize : subSize, textColor, titleHi)}
             </div>
           ))}
-          {draft.sub_title ? <div style={{fontSize: subSize, marginTop: 4, ...fontStyles.body}}>{draft.sub_title}</div> : null}
-          {draft.sub_title2 ? <div style={{fontSize: subSize, marginTop: 4, color: hookColor, ...fontStyles.body}}>{draft.sub_title2}</div> : null}
+          {draft.sub_title ? <div style={{fontSize: subSize, marginTop: 4, ...roleFonts.subtitle}}>{draft.sub_title}</div> : null}
+          {draft.sub_title2 ? <div style={{fontSize: subSize, marginTop: 4, color: hookColor, ...roleFonts.subtitle}}>{draft.sub_title2}</div> : null}
         </div>
       ) : null}
 
@@ -237,7 +241,7 @@ export const ChronicleFrame: React.FC<Props> = ({
             top: summaryY,
             maxWidth: summaryAlign === 'center' ? undefined : width * summaryWidthPct,
             textAlign: summaryAlign,
-            ...fontStyles.body,
+            ...roleFonts.summary,
           }}
         >
           {displayLines.map((line, i) => (

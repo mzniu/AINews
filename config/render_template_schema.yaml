@@ -196,6 +196,30 @@ fields:
     min: 18
     max: 80
     affects: [video]
+  - path: typography.font_preset
+    group: typography
+    label: 字体组合预设
+    help: 选择后写入下方三个字体；也可仅作记录，出片时会用预设补全未填的字体 id
+    widget: font_preset
+    affects: [cover, video]
+  - path: typography.title_font_id
+    group: typography
+    label: 主标题字体
+    help: main_line1 / main_line2；Remotion 成片使用免授权 Noto/系统字体
+    widget: font_id
+    affects: [cover, video]
+  - path: typography.subtitle_font_id
+    group: typography
+    label: 副标题字体
+    help: sub_title / sub_title2 与快讯副标题条
+    widget: font_id
+    affects: [cover, video]
+  - path: typography.summary_font_id
+    group: typography
+    label: 摘要字体
+    help: 视频底部摘要或档案框页脚长文
+    widget: font_id
+    affects: [video]
   - path: typography.brand_sub_font_size
     group: typography
     label: 品牌副文字号

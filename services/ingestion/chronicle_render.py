@@ -289,7 +289,9 @@ def build_summary_layout(
     height: int,
 ) -> SummaryLayout:
     chrome = template.get("chrome") or {}
-    typo = template.get("typography") or {}
+    from services.ingestion.media_fonts import resolve_typography_fonts
+
+    typo = resolve_typography_fonts(template.get("typography") or {})
     palette = template.get("palette") or {}
     footer_size = int(typo.get("footer_font_size") or 40)
     footer = _strip_prefixes(
@@ -940,7 +942,9 @@ def render_chronicle_frame(
     height = int(canvas.get("height") or CANVAS_H)
     palette = template.get("palette") or {}
     chrome = template.get("chrome") or {}
-    typo = template.get("typography") or {}
+    from services.ingestion.media_fonts import resolve_typography_fonts
+
+    typo = resolve_typography_fonts(template.get("typography") or {})
 
     bg = _hex_rgb(palette.get("bg"), (7, 11, 16))
     glow = _hex_rgb(palette.get("bg_glow"), (14, 42, 68))
@@ -981,6 +985,10 @@ def render_chronicle_frame(
         None,
         title_size,
         subtitle_font_size=sub_size,
+        summary_font_size=int(typo.get("summary_font_size") or footer_size),
+        title_font_id=typo.get("title_font_id"),
+        subtitle_font_id=typo.get("subtitle_font_id"),
+        summary_font_id=typo.get("summary_font_id"),
     )
     brand_font = _truetype(int(typo.get("brand_font_size") or 43))
     brand_sub_font = _truetype(brand_sub_size)
@@ -1347,5 +1355,9 @@ def render_chronicle_video(
     out_path = out_dir / f"{article_id}_chronicle.mp4"
     with use_writable_workdir("videos"):
         video.write_videofile(str(out_path), fps=fps, codec="libx264", audio_codec="aac", logger=None)
+    try:
+        video.close()
+    except Exception:
+        pass
     rel = to_data_url_path(path_relative_to_data(out_path))
     return {"success": True, "video_path": rel, "duration": float(video.duration)}

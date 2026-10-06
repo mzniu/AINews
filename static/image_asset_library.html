@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AINews · 配图素材库</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20260917">
+    <link rel="stylesheet" href="/static/css/components/pipeline_bar.css?v=20260916">
+    <link rel="stylesheet" href="/static/css/image_asset_library.css?v=20261001">
+    <script src="/static/js/shared/datetime.js?v=20260813f"></script>
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20261001a" defer></script>
+    <script src="/static/js/shared/pipeline_stepper.js?v=20260916" defer></script>
+    <script src="/static/js/image_asset_library.js?v=20261001" defer></script>
+</head>
+<body class="app-page">
+    <div id="app-nav-root"></div>
+
+    <div class="image-asset-shell">
+        <div id="pipeline-bar-root"></div>
+        <header class="image-asset-header">
+            <div>
+                <h1>配图素材库</h1>
+                <p class="image-asset-lead">已评估配图 · 按相关度与描述搜索 · 跳转资讯库查看原文</p>
+            </div>
+            <div class="toolbar-actions">
+                <a class="btn btn-soft" href="/ingestion-library">资讯库</a>
+                <button class="btn btn-primary" id="refreshBtn" type="button">刷新</button>
+            </div>
+        </header>
+
+        <section class="soft-card image-asset-meta" id="summaryCard">
+            <div class="meta-grid">
+                <div><span class="meta-label">已评估配图</span><span id="statTotal">—</span></div>
+                <div><span class="meta-label">涉及文章</span><span id="statArticles">—</span></div>
+                <div><span class="meta-label">A 级</span><span id="statGradeA">—</span></div>
+                <div><span class="meta-label">B 级</span><span id="statGradeB">—</span></div>
+                <div><span class="meta-label">C 级</span><span id="statGradeC">—</span></div>
+                <div><span class="meta-label">D 级</span><span id="statGradeD">—</span></div>
+            </div>
+        </section>
+
+        <section class="soft-card image-asset-toolbar">
+            <div class="toolbar-grid">
+                <div class="toolbar-field toolbar-field-grow">
+                    <label class="field-label" for="searchInput">搜索</label>
+                    <input id="searchInput" class="form-control" type="search" placeholder="文章标题、配图描述、建议、URL…" autocomplete="off">
+                </div>
+                <div class="toolbar-field">
+                    <label class="field-label" for="gradeFilter">等级</label>
+                    <select id="gradeFilter" class="form-control">
+                        <option value="">全部等级</option>
+                        <option value="A">A</option>
+                        <option value="B">B</option>
+                        <option value="C">C</option>
+                        <option value="D">D</option>
+                    </select>
+                </div>
+                <div class="toolbar-field">
+                    <label class="field-label" for="minScoreFilter">最低分</label>
+                    <input id="minScoreFilter" class="form-control" type="number" min="0" max="100" step="1" placeholder="不限">
+                </div>
+                <div class="toolbar-field">
+                    <label class="field-label" for="sortSelect">排序</label>
+                    <select id="sortSelect" class="form-control">
+                        <option value="score_desc">相关度分数 ↓</option>
+                        <option value="scored_at_desc">评估时间 ↓</option>
+                        <option value="rank_asc">文章内排名 ↑</option>
+                    </select>
+                </div>
+            </div>
+            <p class="image-asset-result-hint" id="resultHint"></p>
+        </section>
+
+        <div id="assetGrid" class="image-asset-grid" role="list"></div>
+        <div class="image-asset-pagination">
+            <button type="button" class="btn btn-soft" id="prevPageBtn" disabled>上一页</button>
+            <span id="pageLabel" class="small text-muted">第 1 页</span>
+            <button type="button" class="btn btn-soft" id="nextPageBtn" disabled>下一页</button>
+        </div>
+    </div>
+
+    <div id="imagePreviewModal" class="image-preview-modal" hidden>
+        <div class="image-preview-backdrop" data-close-image-preview="1"></div>
+        <div class="image-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="imagePreviewTitle">
+            <button type="button" class="image-preview-close" data-close-image-preview="1" aria-label="关闭">×</button>
+            <div class="image-preview-layout">
+                <div class="image-preview-media">
+                    <img id="imagePreviewPhoto" alt="配图大图">
+                </div>
+                <div class="image-preview-meta">
+                    <h3 id="imagePreviewTitle">配图评估</h3>
+                    <p class="image-preview-article-link" id="imagePreviewArticle"></p>
+                    <div id="imagePreviewBody"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

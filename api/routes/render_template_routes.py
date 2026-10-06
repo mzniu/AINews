@@ -13,6 +13,24 @@ def list_render_templates_route():
     return {"success": True, **list_render_templates()}
 
 
+@router.get("/media-fonts")
+def list_media_fonts_route():
+    from services.ingestion.media_fonts import (
+        load_media_font_catalog,
+        media_font_presets_for_api,
+        media_fonts_for_api,
+    )
+
+    catalog = load_media_font_catalog()
+    defaults = catalog.get("defaults") or {}
+    return {
+        "success": True,
+        "defaults": defaults,
+        "presets": media_font_presets_for_api(),
+        "fonts": media_fonts_for_api(),
+    }
+
+
 @router.post("/render-templates/preview-cover")
 def preview_render_template_cover_route(body: dict):
     from services.ingestion.template_preview import preview_cover_from_yaml

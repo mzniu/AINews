@@ -35,6 +35,11 @@ class PublishBrowserSession:
     profile_key: str
     session_enc_path: Path | None = None
     _browser: object | None = None
+    network_capture: object | None = None
+
+    def mark(self, label: str, **extra) -> None:
+        if self.network_capture is not None:
+            self.network_capture.mark(label, **extra)
 
     def close(self) -> None:
         cfg = load_browser_profile_config()
@@ -205,12 +210,33 @@ def open_adapter_browser(
                 headless=headless,
                 session_enc_path=session_path,
             ) as session:
-                yield session
+                with _publish_network_capture(session, mode=mode):
+                    yield session
             return
         with open_legacy_stealth_session(
             session_path,
             headless=_default_headless(mode, headless),
         ) as session:
-            yield session
+            with _publish_network_capture(session, mode=mode):
+                yield session
     finally:
         set_publish_persona_account(None)
+
+
+@contextmanager
+def _publish_network_capture(
+    session: PublishBrowserSession, *, mode: PublishSessionMode
+) -> Iterator[None]:
+    if mode != "publish":
+        yield
+        return
+    from services.publishing.publish_network_capture import start_publish_network_capture
+
+    session.network_capture = start_publish_network_capture(
+        session.context, profile_key=session.profile_key
+    )
+    try:
+        yield
+    finally:
+        if session.network_capture is not None:
+            session.network_capture.flush()

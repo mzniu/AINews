@@ -125,7 +125,7 @@
                 <button type="button" class="btn btn-small action-skip" data-action="skip" data-id="${esc(row.id)}">跳过</button>`
             : '<span class="text-muted">—</span>';
         tr.innerHTML = `
-            <td title="${esc(row.title)}">${esc(row.title)}</td>
+            <td><button type="button" class="link-title" data-preview-kind="candidate" data-preview-id="${esc(row.id)}" title="${esc(row.title)}">${esc(row.title)}</button></td>
             <td><span class="platform-chip">${esc(platformName(row.platform))}</span></td>
             <td><span class="${actionClass(row.recommended_action)}">${esc(row.recommended_action)}</span></td>
             <td><span class="${statusClass(row.status)}">${esc(row.status)}</span></td>
@@ -259,6 +259,16 @@
         });
 
         document.getElementById('candidateTableBody').addEventListener('click', async (e) => {
+            const previewBtn = e.target.closest('[data-preview-kind]');
+            if (previewBtn) {
+                if (typeof openPublishPreview === 'function') {
+                    openPublishPreview({
+                        kind: previewBtn.dataset.previewKind,
+                        id: previewBtn.dataset.previewId,
+                    });
+                }
+                return;
+            }
             const btn = e.target.closest('[data-action]');
             if (!btn) return;
             const id = btn.dataset.id;
@@ -274,5 +284,6 @@
         });
 
         loadCandidates();
+        bindPublishPreviewTitles(document.getElementById('candidateTableBody'));
     });
 })();

@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from services.ingestion.asset_downloader import get_ingested_root, download_image
+from services.ingestion.image_intake import process_post_download_intake
 from services.ingestion.db_retry import run_with_sqlite_retry, serialized_sqlite_write
 from services.ingestion.registry import build_adapter, get_source_config
 from services.ingestion.score_service import apply_score_to_article
@@ -272,15 +273,22 @@ class IngestionOrchestrator:
                         max_bytes=max_bytes,
                         referer=url,
                     )
-                    downloaded_images.append(
-                        {
-                            "original_url": image_url,
-                            "sort_order": idx,
-                            "origin": "cover" if idx == 1 else "article_body",
-                            "download_status": "ok" if result.get("success") else "failed",
-                            "local_path": result.get("local_path"),
-                        }
-                    )
+                    image_record = {
+                        "original_url": image_url,
+                        "sort_order": idx,
+                        "origin": "cover" if idx == 1 else "article_body",
+                        "download_status": "ok" if result.get("success") else "failed",
+                        "local_path": result.get("local_path"),
+                    }
+                    if image_record["download_status"] == "ok":
+                        image_record.update(
+                            process_post_download_intake(
+                                original_url=image_record["original_url"],
+                                download_status=image_record["download_status"],
+                                local_path=image_record["local_path"],
+                            )
+                        )
+                    downloaded_images.append(image_record)
 
             article.title = (detail.title if detail else article.title) or article.title
             article.summary = (detail.summary if detail else None) or article.summary
@@ -317,6 +325,11 @@ class IngestionOrchestrator:
                         origin=image["origin"],
                         download_status=image["download_status"],
                         local_path=image["local_path"],
+                        width=image.get("width"),
+                        height=image.get("height"),
+                        byte_size=image.get("byte_size"),
+                        screen_status=image.get("screen_status"),
+                        screen_reason=image.get("screen_reason"),
                     )
                 )
 
@@ -491,15 +504,22 @@ class IngestionOrchestrator:
                     max_bytes=max_bytes,
                     referer=url,
                 )
-                downloaded_images.append(
-                    {
-                        "original_url": image_url,
-                        "sort_order": idx,
-                        "origin": "cover" if idx == 1 else "article_body",
-                        "download_status": "ok" if result.get("success") else "failed",
-                        "local_path": result.get("local_path"),
-                    }
-                )
+                image_record = {
+                    "original_url": image_url,
+                    "sort_order": idx,
+                    "origin": "cover" if idx == 1 else "article_body",
+                    "download_status": "ok" if result.get("success") else "failed",
+                    "local_path": result.get("local_path"),
+                }
+                if image_record["download_status"] == "ok":
+                    image_record.update(
+                        process_post_download_intake(
+                            original_url=image_record["original_url"],
+                            download_status=image_record["download_status"],
+                            local_path=image_record["local_path"],
+                        )
+                    )
+                downloaded_images.append(image_record)
 
         from services.industry.profile import get_active_industry_id
 
@@ -539,6 +559,11 @@ class IngestionOrchestrator:
                     origin=image["origin"],
                     download_status=image["download_status"],
                     local_path=image["local_path"],
+                    width=image.get("width"),
+                    height=image.get("height"),
+                    byte_size=image.get("byte_size"),
+                    screen_status=image.get("screen_status"),
+                    screen_reason=image.get("screen_reason"),
                 )
             )
         serialized_sqlite_write(lambda: self.session.commit())

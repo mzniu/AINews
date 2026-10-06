@@ -1,0 +1,181 @@
+# 成片模板 typography.*_font_id 可选值；自备字体见 static/fonts/media/README.md
+defaults:
+  title_font_id: noto_sans_sc_bold
+  subtitle_font_id: noto_sans_sc_bold
+  summary_font_id: noto_sans_sc
+
+presets:
+  - id: flash_noto
+    label: 快讯标准（Noto 粗标题 + 黑体摘要）
+    title_font_id: noto_sans_sc_bold
+    subtitle_font_id: noto_sans_sc_bold
+    summary_font_id: noto_sans_sc
+  - id: archive_serif
+    label: 档案叙事（黑标题 + 宋体副标题）
+    title_font_id: noto_sans_sc_bold
+    subtitle_font_id: noto_serif_sc
+    summary_font_id: noto_sans_sc
+  - id: siyuan_serif
+    label: 思源宋体（随项目分发，OFL）
+    title_font_id: source_han_serif_sc_bold
+    subtitle_font_id: source_han_serif_sc_medium
+    summary_font_id: source_han_serif_sc
+  - id: system_yahei
+    label: 系统雅黑（依赖 Windows 字体）
+    title_font_id: msyhbd
+    subtitle_font_id: msyhbd
+    summary_font_id: msyh
+  - id: wenkai_literary
+    label: 霞鹜文楷（需放置 bundled 字体文件）
+    title_font_id: lxgw_wenkai_bold
+    subtitle_font_id: lxgw_wenkai
+    summary_font_id: noto_sans_sc
+  - id: jinling_title
+    label: 金陵体标题（需授权 + 放置字体文件）
+    title_font_id: jinling_sc
+    subtitle_font_id: noto_sans_sc_bold
+    summary_font_id: noto_sans_sc
+  - id: jianghu_langti_title
+    label: 平方赖江湖琅琊体（标题，随项目分发）
+    title_font_id: pingfang_lai_jianghu_langti
+    subtitle_font_id: noto_sans_sc_bold
+    summary_font_id: noto_sans_sc
+
+fonts:
+  - id: noto_sans_sc
+    label: Noto Sans SC 常规（思源黑体，OFL）
+    license: SIL Open Font License
+    roles: [subtitle, summary]
+    remotion:
+      family: "Noto Sans SC"
+      weight: 400
+    bundled_files: []
+    system_files: []
+
+  - id: noto_sans_sc_bold
+    label: Noto Sans SC 粗体（标题推荐，OFL）
+    license: SIL Open Font License
+    roles: [title, subtitle]
+    remotion:
+      family: "Noto Sans SC"
+      weight: 700
+    bundled_files: []
+    system_files: []
+
+  - id: noto_serif_sc
+    label: Noto Serif SC 中等（副标题/摘要，OFL）
+    license: SIL Open Font License
+    roles: [subtitle, summary]
+    remotion:
+      family: "Noto Serif SC"
+      weight: 500
+    bundled_files: []
+    system_files: []
+
+  - id: msyh
+    label: 微软雅黑（系统）
+    license: system
+    roles: [subtitle, summary]
+    remotion:
+      family: "Microsoft YaHei"
+      weight: 400
+    bundled_files: []
+    system_files: [msyh.ttc]
+
+  - id: msyhbd
+    label: 微软雅黑 粗体（系统）
+    license: system
+    roles: [title, subtitle]
+    remotion:
+      family: "Microsoft YaHei"
+      weight: 700
+    bundled_files: []
+    system_files: [msyhbd.ttc]
+
+  - id: simhei
+    label: 黑体 SimHei（系统）
+    license: system
+    roles: [title, subtitle, summary]
+    remotion:
+      family: "SimHei"
+      weight: 400
+    bundled_files: []
+    system_files: [simhei.ttf, simhei.ttc]
+
+  - id: lxgw_wenkai
+    label: 霞鹜文楷 常规（OFL，放 static/fonts/media/）
+    license: SIL Open Font License
+    roles: [subtitle, summary]
+    remotion:
+      weight: 400
+    bundled_files:
+      - static/fonts/media/LXGWWenKai-Regular.ttf
+
+  - id: lxgw_wenkai_bold
+    label: 霞鹜文楷 粗（OFL，放 static/fonts/media/）
+    license: SIL Open Font License
+    roles: [title, subtitle]
+    remotion:
+      weight: 700
+    bundled_files:
+      - static/fonts/media/LXGWWenKai-Bold.ttf
+
+  - id: jinling_sc
+    label: 金陵体（自备授权字体）
+    license: commercial — user provided
+    roles: [title]
+    remotion:
+      weight: 700
+    bundled_files:
+      - static/fonts/media/JinLing.ttf
+      - static/fonts/media/JinLing.otf
+
+  - id: source_han_serif_sc
+    label: 思源宋体 常规（Source Han Serif CN，OFL）
+    license: SIL Open Font License
+    roles: [subtitle, summary]
+    remotion:
+      family: "Source Han Serif CN"
+      weight: 400
+    bundled_files:
+      - static/fonts/media/SourceHanSerifCN-Regular.otf
+
+  - id: source_han_serif_sc_medium
+    label: 思源宋体 中等（副标题推荐，OFL）
+    license: SIL Open Font License
+    roles: [subtitle, summary]
+    remotion:
+      family: "Source Han Serif CN"
+      weight: 500
+    bundled_files:
+      - static/fonts/media/SourceHanSerifCN-Medium.otf
+
+  - id: source_han_serif_sc_semibold
+    label: 思源宋体 半粗（OFL）
+    license: SIL Open Font License
+    roles: [subtitle]
+    remotion:
+      family: "Source Han Serif CN"
+      weight: 600
+    bundled_files:
+      - static/fonts/media/SourceHanSerifCN-SemiBold.otf
+
+  - id: source_han_serif_sc_bold
+    label: 思源宋体 粗体（标题推荐，OFL）
+    license: SIL Open Font License
+    roles: [title, subtitle]
+    remotion:
+      family: "Source Han Serif CN"
+      weight: 700
+    bundled_files:
+      - static/fonts/media/SourceHanSerifCN-Bold.otf
+
+  - id: pingfang_lai_jianghu_langti
+    label: 平方赖江湖琅琊体（标题装饰，可商用）
+    license: commercial — bundled with project
+    roles: [title]
+    remotion:
+      family: "平方赖江湖琅琊体"
+      weight: 400
+    bundled_files:
+      - static/fonts/media/PingFangLaiJiangHuLangTi.ttf

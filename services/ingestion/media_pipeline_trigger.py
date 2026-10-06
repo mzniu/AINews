@@ -103,9 +103,8 @@ def load_media_pipeline_config(cfg: dict[str, Any] | None = None) -> dict[str, A
         "include_story_images": pipeline.get(
             "include_story_images", auto.get("include_story_images", True)
         ),
-        "max_selected_images": int(
-            pipeline.get("max_selected_images") or video.get("max_selected_images") or 4
-        ),
+        "min_selected_images": int(pipeline.get("min_selected_images") or 3),
+        "max_selected_images": int(pipeline.get("max_selected_images") or 5),
         "random_bgm": pipeline.get("random_bgm", video.get("random_bgm", True)),
         "bgm_dir": pipeline.get("bgm_dir") or video.get("bgm_dir") or "static/music",
         "background_image": (

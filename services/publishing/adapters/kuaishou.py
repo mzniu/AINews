@@ -94,7 +94,9 @@ class KuaishouAdapter(CreatorCenterAdapter):
                     logger.warning("快手自定义封面上传尚未实现，将使用平台默认封面")
 
                 pause_publish_step(page, "点击发布")
+                sess.mark("click_publish", title=payload.title)
                 published = click_kuaishou_publish(page, timeout_ms=min(timeout_ms, 90_000))
+                sess.mark("publish_result", success=bool(published), url=page.url)
                 if not published:
                     try:
                         page.screenshot(path=str(screenshot_path))

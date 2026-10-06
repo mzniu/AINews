@@ -4,7 +4,8 @@ defaults:
   qr_timeout_sec: 120
   qr_lock_timeout_sec: 90
   upload_timeout_sec: 600
-  stale_job_minutes: 15
+  # At least upload_timeout_sec/60 + 15 (see load_stale_job_minutes); 30 avoids false stale during KS upload.
+  stale_job_minutes: 30
   stale_qr_minutes: 5
   # 发布自动化操作节奏：步骤间随机等待，模拟真人操作（可用环境变量覆盖 multiplier）
   human_pacing:
@@ -30,6 +31,12 @@ defaults:
     probe_on_open: false
     fingerprint_shim:
       enabled: true
+  # 发布会话被动记录平台接口 JSON 响应（用于确认发布接口返回的真实作品 ID），落盘 data/publish/network_capture/
+  publish_network_capture:
+    enabled: true
+    max_body_chars: 200000
+    max_entries: 600
+    keep_files: 60
   publish_warmup:
     enabled: true
     idle_moves: [2, 4]
@@ -85,7 +92,9 @@ platforms:
       success_url_excludes: ["login"]
       qr_selector: >-
         iframe:#wx-oauth-container iframe|img.js_qrcode_img.web_qrcode_img,
+        iframe:#wx-oauth-container iframe|iframe|img.js_qrcode_img.web_qrcode_img,
         img.js_qrcode_img.web_qrcode_img,
+        img.js_qrcode_img,
         .qrcode-wrap
       post_login_url: https://channels.weixin.qq.com/platform/post/create
       post_login_wait_ms: 6000

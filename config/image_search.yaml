@@ -1,0 +1,14 @@
+# 配图语义检索（桌面内置 PG + pgvector）
+embedding:
+  enabled: true
+  provider: api
+  model: text-embedding-3-small
+  dimensions: 1536
+  batch_size: 32
+  max_requests_per_minute: 120
+  query_cache_ttl_sec: 300
+
+search:
+  knn_limit: 80
+  min_cosine: 0.72
+  index_min_embedded_ratio: 0.8

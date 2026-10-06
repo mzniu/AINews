@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from datetime import datetime
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -12,7 +13,7 @@ from loguru import logger
 from sqlalchemy import case
 from sqlalchemy.orm import Session
 
-from services.ingestion.db_retry import run_with_sqlite_retry
+from services.ingestion.db_retry import run_with_sqlite_retry, serialized_sqlite_write
 from services.ingestion.job_recovery import recover_stale_jobs
 from services.ingestion.orchestrator import IngestionOrchestrator
 from services.ingestion.registry import sync_sources_to_db
@@ -51,6 +52,7 @@ class IngestionWorker:
             init_db()
         self.session_factory = get_session_factory()
         self._poll_lock = threading.Lock()
+        self._last_stale_recover_at = 0.0
         scheduler_cls = BackgroundScheduler if embedded else BlockingScheduler
         self.scheduler = scheduler_cls(timezone="Asia/Shanghai")
 
@@ -213,13 +215,21 @@ class IngestionWorker:
 
         threading.Thread(target=_run, daemon=True, name="ingestion-poll").start()
 
+    def _maybe_recover_stale_jobs(self, session: Session) -> None:
+        """Avoid stale recovery writes on every poll tick (reduces SQLite lock storms)."""
+        now = time.monotonic()
+        if now - self._last_stale_recover_at < 30.0:
+            return
+        recover_stale_jobs(session)
+        self._last_stale_recover_at = now
+
     def _process_next_ingestion_job(self) -> None:
         job_id: str | None = None
         source_id: str | None = None
 
         def claim_job() -> tuple[str, str, str, str] | None:
             with self.session_factory() as session:
-                recover_stale_jobs(session)
+                self._maybe_recover_stale_jobs(session)
                 job = (
                     session.query(IngestionJob)
                     .filter_by(status="pending")
@@ -239,7 +249,7 @@ class IngestionWorker:
                 session.commit()
                 return job.id, job.source_id, job.job_type, job.payload_json
 
-        claimed = run_with_sqlite_retry(claim_job)
+        claimed = serialized_sqlite_write(claim_job)
         if not claimed:
             return
         job_id, source_id, job_type, payload_json = claimed

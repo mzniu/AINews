@@ -10,6 +10,7 @@ import {
 import {parseSummaryAnimationConfig} from '../lib/summaryTypewriter';
 import {ChronicleClip} from './ChronicleClip';
 import {CoverIntro} from './CoverIntro';
+import {useMediaFontFaces} from '../lib/useMediaFontFaces';
 
 const resolveAudio = (path?: string): string | undefined => {
   if (!path) {
@@ -30,8 +31,10 @@ export const ChronicleVideo: React.FC<ChronicleVideoProps> = ({
   seed,
   coverImagePath,
   coverIntroDurationSec = 0,
+  mediaFontFaces,
 }) => {
   const {fps} = useVideoConfig();
+  useMediaFontFaces(mediaFontFaces);
   const videoCfg = template.video || {};
   const motionCfg = videoCfg.card_motion || {};
   const motionEnabled = motionCfg.enabled ?? true;
@@ -87,6 +90,7 @@ export const ChronicleVideo: React.FC<ChronicleVideoProps> = ({
               clipGlobalStartSec={clipStartSec}
               summaryAnimCfg={useTypewriter ? summaryAnimCfg : undefined}
               videoDurationSec={useTypewriter ? videoDurationSec : undefined}
+              mediaFontFaces={mediaFontFaces}
             />
           </Sequence>
         );

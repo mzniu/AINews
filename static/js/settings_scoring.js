@@ -1,6 +1,8 @@
 (function () {
     let scoringState = { dimensions: [], presets: [], weights: {}, grades: {} };
     let dirty = false;
+    let scoringLoaded = false;
+    let scoringLoadSeq = 0;
 
     const $ = (id) => document.getElementById(id);
 
@@ -161,12 +163,24 @@
         renderAutoLlm(data);
     }
 
-    async function loadScoringSettings() {
+    async function loadScoringSettings(force = false) {
+        if (dirty && !force) {
+            setStatus('有未保存的修改（切换标签不会丢弃；点保存或重新加载）', '');
+            return;
+        }
+        if (scoringLoaded && !force) {
+            return;
+        }
+        const seq = ++scoringLoadSeq;
         setStatus('加载中…');
         const resp = await fetch('/api/ingestion/scoring/settings');
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
+        if (seq !== scoringLoadSeq || (dirty && !force)) {
+            return;
+        }
         applyConfig(data);
+        scoringLoaded = true;
         setStatus(data.has_local_override ? '已加载评分配置' : '使用默认评分模板（尚未保存本地覆盖）', 'ok');
     }
 
@@ -195,6 +209,7 @@
     }
 
     window.loadScoringSettings = loadScoringSettings;
+    window.scoringSettingsDirty = () => dirty;
 
     $('scoringPresetSelect')?.addEventListener('change', (event) => {
         const presetId = event.target.value;
@@ -234,6 +249,7 @@
 
     $('reloadScoringBtn')?.addEventListener('click', () => {
         if (dirty && !window.confirm('有未保存的修改，确定重新加载？')) return;
-        loadScoringSettings().catch((e) => setStatus(e.message, 'error'));
+        scoringLoaded = false;
+        loadScoringSettings(true).catch((e) => setStatus(e.message, 'error'));
     });
 })();

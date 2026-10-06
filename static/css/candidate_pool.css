@@ -86,6 +86,29 @@
     width: 100%;
     border-collapse: collapse;
     font-size: 14px;
+    table-layout: fixed;
+}
+
+.candidate-table th:nth-child(1),
+.candidate-table td:nth-child(1) {
+    width: 32%;
+    min-width: 140px;
+}
+
+.candidate-table th:nth-child(6),
+.candidate-table td:nth-child(6) {
+    width: 18%;
+}
+
+.candidate-table .link-title {
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    overflow: visible;
+    text-overflow: unset;
+    display: block;
+    width: 100%;
+    line-height: 1.45;
 }
 
 .candidate-table th,

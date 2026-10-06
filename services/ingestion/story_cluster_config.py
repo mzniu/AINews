@@ -49,15 +49,23 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 def load_story_cluster_config(override: dict[str, Any] | None = None) -> dict[str, Any]:
     active = dict(_DEFAULTS)
-    if _CONFIG_PATH.exists():
-        try:
-            raw = yaml.safe_load(_CONFIG_PATH.read_text(encoding="utf-8")) or {}
-            defaults = raw.get("defaults") or {}
-            story_cfg = defaults.get("story_cluster") or {}
-            if isinstance(story_cfg, dict):
-                active = _deep_merge(active, story_cfg)
-        except (OSError, yaml.YAMLError):
-            pass
+    try:
+        from services.ingestion.settings import load_merged_ingestion_config
+
+        merged_defaults = load_merged_ingestion_config().get("defaults") or {}
+        story_cfg = merged_defaults.get("story_cluster") or {}
+        if isinstance(story_cfg, dict):
+            active = _deep_merge(active, story_cfg)
+    except Exception:
+        if _CONFIG_PATH.exists():
+            try:
+                raw = yaml.safe_load(_CONFIG_PATH.read_text(encoding="utf-8")) or {}
+                defaults = raw.get("defaults") or {}
+                story_cfg = defaults.get("story_cluster") or {}
+                if isinstance(story_cfg, dict):
+                    active = _deep_merge(active, story_cfg)
+            except (OSError, yaml.YAMLError):
+                pass
     if override:
         active = _deep_merge(active, override)
     return active

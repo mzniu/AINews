@@ -1,6 +1,6 @@
 [package]
 name = "ainews-desktop"
-version = "1.0.18"
+version = "1.0.36"
 description = "AINews desktop shell"
 authors = ["AINews"]
 edition = "2021"
@@ -10,8 +10,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "devtools"] }
+tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+semver = "1"
 reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls"], default-features = false }
 dirs = "5"
 single-instance = "0.3"
@@ -22,6 +24,8 @@ base64 = "0.22"
 log = "0.4"
 ed25519-dalek = { version = "2", features = ["pkcs8"] }
 sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+url = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
@@ -36,6 +40,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [[bin]]
 name = "ainews-desktop"
 path = "src/main.rs"
+
+[dev-dependencies]
+mockito = "1.7"
 
 [features]
 default = ["custom-protocol"]

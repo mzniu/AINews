@@ -369,6 +369,13 @@ def test_dashboard_metrics_summary_reads_totals_view_count():
     assert "summary.totals" in js
 
 
+def test_dashboard_metrics_align_with_candidate_pool_and_queue():
+    js = _read(STATIC / "js" / "dashboard.js")
+    assert "candidates?status=pending" in js
+    assert "jobs?status=pending,uploading" in js
+    assert "jobs.total" in js
+
+
 def test_light_contrast_stylesheet_is_imported_by_app_shell():
     shell = _read(STATIC / "css" / "app_shell.css")
     contrast = _read(STATIC / "css" / "design-system" / "light-contrast.css")

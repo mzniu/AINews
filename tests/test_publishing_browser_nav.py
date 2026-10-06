@@ -27,6 +27,16 @@ def test_format_network_error_message():
     assert "网络" in msg
 
 
+def test_format_network_error_message_browser_closed():
+    msg = format_network_error_message(
+        RuntimeError("Page.wait_for_timeout: Target page, context or browser has been closed"),
+        platform="快手",
+    )
+    assert "快手" in msg
+    assert "关闭" in msg
+    assert "重试" in msg
+
+
 def test_goto_with_retry_retries_transient_errors(monkeypatch):
     page = MagicMock()
     calls = {"count": 0}

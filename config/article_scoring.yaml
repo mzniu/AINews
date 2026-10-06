@@ -485,7 +485,7 @@ post_score_automation:
     generate_content: true
     prepare_video: true
     render_video: true
-    max_selected_images: 4
+    max_selected_images: 5
     random_bgm: true
     bgm_dir: static/music
     background_image: static/imgs/bg.png

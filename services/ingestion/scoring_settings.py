@@ -77,6 +77,9 @@ def load_merged_scoring_config() -> dict[str, Any]:
     effective = scoring_from_effective_cache()
     if effective:
         merged = _deep_merge(merged, effective)
+    # User edits in article_scoring.local.yaml win over stale effective cache snapshots.
+    if local:
+        merged = _deep_merge(merged, local)
     return merged
 
 

@@ -73,6 +73,8 @@ def _load_yaml(path: Path) -> dict[str, Any]:
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     merged = copy.deepcopy(base)
     for key, value in override.items():
+        if value is None:
+            continue
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key] = _deep_merge(merged[key], value)
         else:
@@ -118,6 +120,7 @@ def load_merged_ingestion_config() -> dict[str, Any]:
     base = load_ingestion_base()
     local = load_ingestion_local()
     merged = merge_ingestion_config(base, local)
+    local_defaults = local.get("defaults") if isinstance(local.get("defaults"), dict) else {}
     from services.industry.config_loader import ingestion_from_effective_cache
 
     effective = ingestion_from_effective_cache()
@@ -128,6 +131,9 @@ def load_merged_ingestion_config() -> dict[str, Any]:
             )
         if effective.get("sources"):
             merged["sources"] = copy.deepcopy(effective["sources"])
+    # User edits in ingestion.local.yaml must win over stale effective cache snapshots.
+    if local_defaults:
+        merged["defaults"] = _deep_merge(merged.get("defaults") or {}, local_defaults)
     return merged
 
 
@@ -149,24 +155,28 @@ def public_ingestion_settings() -> dict[str, Any]:
     merged = load_merged_ingestion_config()
     local = load_ingestion_local()
     source_overrides = local.get("sources") or {}
+    from services.ingestion.registry import merge_source_config
+
+    norm_defaults = normalize_ingestion_defaults(merged.get("defaults"))
     sources_public = []
     for src in merged.get("sources") or []:
         sid = src.get("id")
+        resolved = merge_source_config(src, norm_defaults)
         sources_public.append(
             {
                 "id": sid,
                 "display_name": src.get("display_name", sid),
                 "enabled": bool(src.get("enabled", True)),
-                "schedule_cron": src.get("schedule_cron"),
+                "schedule_cron": resolved.get("schedule_cron"),
                 "adapter": src.get("adapter"),
                 "base_url": src.get("base_url"),
                 "list_url": src.get("list_url"),
-                "max_list_pages": src.get("max_list_pages"),
-                "max_new_articles_per_run": src.get("max_new_articles_per_run"),
-                "request_delay_sec": src.get("request_delay_sec"),
-                "download_images": src.get("download_images"),
-                "max_images_per_article": src.get("max_images_per_article"),
-                "stop_after_existing": src.get("stop_after_existing"),
+                "max_list_pages": resolved.get("max_list_pages"),
+                "max_new_articles_per_run": resolved.get("max_new_articles_per_run"),
+                "request_delay_sec": resolved.get("request_delay_sec"),
+                "download_images": resolved.get("download_images"),
+                "max_images_per_article": resolved.get("max_images_per_article"),
+                "stop_after_existing": resolved.get("stop_after_existing"),
                 "has_local_override": sid in source_overrides,
             }
         )
@@ -182,25 +192,33 @@ def public_ingestion_settings() -> dict[str, Any]:
 
 
 def extract_defaults_for_local(payload_defaults: dict[str, Any] | None) -> dict[str, Any]:
-    """Persist only settings-page editable default fields into ingestion.local.yaml."""
-    src = normalize_ingestion_defaults(payload_defaults)
-    perf = src.get("ingest_performance") or {}
-    cluster = src.get("story_cluster") or {}
-    llm = cluster.get("llm") or {}
-    embedding = cluster.get("embedding") or {}
-    return {
-        "schedule_cron": src.get("schedule_cron"),
-        "request_delay_sec": src.get("request_delay_sec"),
-        "max_list_pages": src.get("max_list_pages"),
-        "max_new_articles_per_run": src.get("max_new_articles_per_run"),
-        "stop_after_existing": src.get("stop_after_existing"),
-        "max_images_per_article": src.get("max_images_per_article"),
-        "download_images": src.get("download_images"),
-        "ingest_performance": {
+    """Persist settings-page fields from PUT body. Omit blocks absent from payload (avoid resetting on partial clients)."""
+    incoming = payload_defaults if isinstance(payload_defaults, dict) else {}
+    out: dict[str, Any] = {}
+    for key in (
+        "schedule_cron",
+        "request_delay_sec",
+        "max_list_pages",
+        "max_new_articles_per_run",
+        "stop_after_existing",
+        "max_images_per_article",
+        "download_images",
+    ):
+        if key in incoming and incoming[key] is not None:
+            out[key] = incoming[key]
+
+    if "ingest_performance" in incoming and isinstance(incoming["ingest_performance"], dict):
+        perf = incoming["ingest_performance"]
+        out["ingest_performance"] = {
             "auto_llm_for_sa_on_ingest": bool(perf.get("auto_llm_for_sa_on_ingest", False)),
             "story_cluster_llm_on_ingest": bool(perf.get("story_cluster_llm_on_ingest", False)),
-        },
-        "story_cluster": {
+        }
+
+    if "story_cluster" in incoming and isinstance(incoming["story_cluster"], dict):
+        cluster = incoming["story_cluster"]
+        llm = cluster.get("llm") if isinstance(cluster.get("llm"), dict) else {}
+        embedding = cluster.get("embedding") if isinstance(cluster.get("embedding"), dict) else {}
+        out["story_cluster"] = {
             "enabled": bool(cluster.get("enabled", True)),
             "title_threshold": float(cluster.get("title_threshold", 0.72)),
             "hours_window": int(cluster.get("hours_window", 72)),
@@ -213,8 +231,8 @@ def extract_defaults_for_local(payload_defaults: dict[str, Any] | None) -> dict[
                 "enabled": bool(embedding.get("enabled", True)),
                 "method": str(embedding.get("method", "hashing")),
             },
-        },
-    }
+        }
+    return out
 
 
 def build_local_from_public(payload: dict[str, Any]) -> dict[str, Any]:
@@ -224,7 +242,7 @@ def build_local_from_public(payload: dict[str, Any]) -> dict[str, Any]:
         sid = src.get("id")
         if not sid:
             continue
-        source_overrides[sid] = {
+        row = {
             "enabled": bool(src.get("enabled", True)),
             "schedule_cron": src.get("schedule_cron"),
             "max_list_pages": src.get("max_list_pages"),
@@ -234,9 +252,15 @@ def build_local_from_public(payload: dict[str, Any]) -> dict[str, Any]:
             "max_images_per_article": src.get("max_images_per_article"),
             "stop_after_existing": src.get("stop_after_existing"),
         }
+        source_overrides[sid] = {k: v for k, v in row.items() if v is not None}
+    existing = load_ingestion_local()
+    patch_defaults = extract_defaults_for_local(payload.get("defaults"))
+    merged_defaults = _deep_merge(existing.get("defaults") or {}, patch_defaults)
+    existing_sources = existing.get("sources") if isinstance(existing.get("sources"), dict) else {}
+    merged_sources = {**existing_sources, **source_overrides} if source_overrides else existing_sources
     return {
         "version": payload.get("version", 1),
         "worker": payload.get("worker") or dict(DEFAULT_WORKER),
-        "defaults": extract_defaults_for_local(payload.get("defaults")),
-        "sources": source_overrides,
+        "defaults": merged_defaults,
+        "sources": merged_sources,
     }

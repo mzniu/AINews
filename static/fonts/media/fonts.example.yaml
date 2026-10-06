@@ -1,0 +1,6 @@
+# 将字体文件放到本目录后，在 config/media_fonts.yaml 的 bundled_files 中登记路径。
+# 示例（霞鹜文楷，OFL）：
+#   LXGWWenKai-Regular.ttf
+#   LXGWWenKai-Bold.ttf
+# 示例（金陵体等商用字体需自行确认授权）：
+#   JinLing.ttf

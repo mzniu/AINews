@@ -164,7 +164,12 @@
 
     async function deleteAccount(id) {
         if (!confirm('确定删除该账号？')) return;
-        await fetch(`/api/publishing/accounts/${id}`, { method: 'DELETE' });
+        const resp = await fetch(`/api/publishing/accounts/${id}`, { method: 'DELETE' });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+            alert(data.detail || data.message || `删除失败 (${resp.status})`);
+            return;
+        }
         loadAccounts();
     }
 

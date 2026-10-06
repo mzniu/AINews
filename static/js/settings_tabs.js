@@ -14,7 +14,9 @@
                 window.loadHotRadarSettings?.();
             }
             if (tab === 'scoring') {
-                window.loadScoringSettings?.();
+                if (!window.scoringSettingsDirty?.()) {
+                    window.loadScoringSettings?.();
+                }
             }
             if (tab === 'image-scoring') {
                 window.loadImageScoringSettings?.();
@@ -33,6 +35,9 @@
             }
             if (tab === 'industry') {
                 window.loadIndustrySettings?.();
+            }
+            if (tab === 'about') {
+                window.loadAppUpdateSettings?.();
             }
         });
     });

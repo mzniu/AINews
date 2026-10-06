@@ -484,20 +484,23 @@ def prepare_video_metadata(
     image_paths = dedupe_image_entries(image_paths, config=load_image_scoring_config())
 
     auto_selected_images: list[dict] = []
-    if auto_select and evaluations:
+    image_selection: dict | None = None
+    if auto_select:
+        from services.ingestion.video_image_selection import select_video_flash_images
+
         cfg = load_image_scoring_config()
-        picked = pick_auto_selected(_image_entries_to_results(image_paths), config=cfg)
-        lookup = {
-            (item.get("source_type"), item.get("source_id")): item
-            for item in image_paths
-        }
-        for pick in picked:
-            key = (pick.source_type, pick.source_id)
-            item = lookup.get(key)
-            if item is None:
-                continue
-            item["auto_selected"] = True
-            auto_selected_images.append(item)
+        auto_cfg = cfg.get("auto_select") or {}
+        max_n = int(auto_cfg.get("max_count", 5))
+        min_n = int(auto_cfg.get("min_count", 3))
+        selection = select_video_flash_images(
+            session,
+            article,
+            max_count=max_n,
+            min_count=min(min_n, max_n),
+            include_story_images=include_story_images,
+        )
+        image_selection = selection.as_dict()
+        auto_selected_images = selection.images if selection.ok else []
 
     if sort_by_relevance and evaluations:
         image_paths = _sort_images_by_relevance(image_paths)
@@ -527,6 +530,7 @@ def prepare_video_metadata(
         if article.images_scored_at
         else None,
         "image_scores_available": bool(evaluations),
+        "image_selection": image_selection,
         "video_draft": video_draft,
         "video_draft_generated_at": article.video_draft_generated_at.isoformat()
         if article.video_draft_generated_at

@@ -4,9 +4,10 @@ from __future__ import annotations
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import Engine, URL, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from services.industry.constants import DEFAULT_INDUSTRY_ID
@@ -33,14 +34,31 @@ def _database_url() -> str:
     return f"sqlite:///{db_path.as_posix()}"
 
 
-def create_app_engine(database_url: str | None = None):
-    url = database_url or _database_url()
-    engine = create_engine(
-        url,
-        connect_args={"check_same_thread": False, "timeout": 60},
-        pool_pre_ping=True,
-    )
+def is_sqlite_url(url: str | URL) -> bool:
+    parsed = make_url(url) if isinstance(url, str) else url
+    return parsed.drivername.startswith("sqlite")
 
+
+def build_connect_args(url: str | URL) -> dict[str, Any]:
+    if is_sqlite_url(url):
+        return {"check_same_thread": False, "timeout": 60}
+    timeout = int(os.getenv("DATABASE_CONNECT_TIMEOUT", "30"))
+    return {"connect_timeout": timeout}
+
+
+def _engine_kwargs(url: str | URL) -> dict[str, Any]:
+    parsed = make_url(url) if isinstance(url, str) else url
+    kwargs: dict[str, Any] = {
+        "connect_args": build_connect_args(parsed),
+        "pool_pre_ping": True,
+    }
+    if not is_sqlite_url(parsed):
+        kwargs["pool_size"] = int(os.getenv("DATABASE_POOL_SIZE", "5"))
+        kwargs["max_overflow"] = int(os.getenv("DATABASE_MAX_OVERFLOW", "10"))
+    return kwargs
+
+
+def _attach_sqlite_pragmas(engine: Engine) -> None:
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
         cursor = dbapi_connection.cursor()
@@ -50,6 +68,12 @@ def create_app_engine(database_url: str | None = None):
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
+
+def create_app_engine(database_url: str | None = None):
+    url = database_url or _database_url()
+    engine = create_engine(url, **_engine_kwargs(url))
+    if is_sqlite_url(url):
+        _attach_sqlite_pragmas(engine)
     return engine
 
 
@@ -71,7 +95,7 @@ def get_session_factory():
 
 
 def _ensure_sqlite_columns(engine) -> None:
-    if not str(engine.url).startswith("sqlite"):
+    if not is_sqlite_url(engine.url):
         return
     with engine.begin() as conn:
         rows = conn.execute(text("PRAGMA table_info(ingested_articles)")).fetchall()
@@ -146,6 +170,19 @@ def _ensure_sqlite_columns(engine) -> None:
             conn.execute(
                 text("ALTER TABLE image_relevance_evaluations ADD COLUMN content_description TEXT")
             )
+
+        img_rows = conn.execute(text("PRAGMA table_info(article_images)")).fetchall()
+        img_columns = {row[1] for row in img_rows}
+        img_migrations = {
+            "width": "INTEGER",
+            "height": "INTEGER",
+            "byte_size": "INTEGER",
+            "screen_status": "VARCHAR(16)",
+            "screen_reason": "VARCHAR(64)",
+        }
+        for name, col_type in img_migrations.items():
+            if img_columns and name not in img_columns:
+                conn.execute(text(f"ALTER TABLE article_images ADD COLUMN {name} {col_type}"))
 
         snap_rows = conn.execute(text("PRAGMA table_info(publish_post_metric_snapshots)")).fetchall()
         snap_columns = {row[1] for row in snap_rows}
@@ -278,6 +315,9 @@ def init_db(database_url: str | None = None) -> None:
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False)
     Base.metadata.create_all(_engine)
     _ensure_sqlite_columns(_engine)
+    from src.db.image_search_schema import ensure_image_search_columns
+
+    ensure_image_search_columns(_engine)
 
 
 @contextmanager

@@ -4,6 +4,32 @@ AINews Web Server - 模块化架构版本
 import sys
 import os
 
+
+def _confine_packaged_sys_path() -> None:
+    """Nuitka builds bake the build machine's site-packages into sys.path; drop them when packaged."""
+    raw = os.environ.get("NUITKA_PYTHONPATH", "").strip()
+    if not raw:
+        return
+    roots = [p for p in raw.split(os.pathsep) if p]
+    roots += [os.environ.get("PYTHONHOME", ""), os.environ.get("AINEWS_RESOURCE_DIR", "")]
+    roots = [os.path.normcase(os.path.abspath(r)) for r in roots if r]
+    kept, dropped = [], []
+    for entry in sys.path:
+        norm = os.path.normcase(os.path.abspath(entry)) if entry else ""
+        if not entry or any(norm == r or norm.startswith(r + os.sep) for r in roots):
+            kept.append(entry)
+        else:
+            dropped.append(entry)
+    for root in raw.split(os.pathsep):
+        if root and root not in kept:
+            kept.append(root)
+    sys.path[:] = kept
+    if dropped:
+        print(f"[startup] dropped non-bundled sys.path entries: {dropped}", file=sys.stderr)
+
+
+_confine_packaged_sys_path()
+
 # 修复Windows控制台GBK编码无法输出emoji/中文的问题
 if sys.platform == 'win32':
     os.environ.setdefault('PYTHONIOENCODING', 'utf-8')
@@ -155,6 +181,12 @@ def on_startup():
     from services.publishing.worker import PublishWorker, get_publish_worker_mode
 
     init_db()
+    try:
+        from services.ingestion.image_search import initialize_image_search
+
+        initialize_image_search()
+    except Exception as exc:
+        logger.warning("Image search initialization skipped: {}", exc)
     with get_session_factory()() as session:
         sync_sources_to_db(session)
         from services.copy_agent.curate import fail_orphaned_curate_jobs

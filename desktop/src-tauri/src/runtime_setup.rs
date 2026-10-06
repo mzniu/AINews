@@ -122,15 +122,14 @@ pub fn status(python: &Path, install_dir: &Path, data_dir: &Path, _app_dir: &Pat
 }
 
 fn emit_progress(app: &AppHandle, step: &str, label: &str, percent: u8, done: bool) {
-    let _ = app.emit(
-        "ainews:setup-progress",
-        RuntimeSetupProgressDto {
-            step: step.to_string(),
-            label: label.to_string(),
-            percent,
-            done,
-        },
-    );
+    let dto = RuntimeSetupProgressDto {
+        step: step.to_string(),
+        label: label.to_string(),
+        percent,
+        done,
+    };
+    let _ = app.emit("ainews:setup-progress", &dto);
+    crate::startup_progress::emit(Some(app), "runtime", label, percent, done);
 }
 
 fn run_pip_install_with_progress(

@@ -45,6 +45,14 @@ export type ChronicleTemplate = {
   };
 };
 
+export type MediaFontFace = {
+  id: string;
+  family: string;
+  src: string;
+  weight?: number;
+  style?: string;
+};
+
 export type ChronicleVideoProps = {
   articleId: string;
   draft: Draft;
@@ -54,6 +62,7 @@ export type ChronicleVideoProps = {
   seed?: string;
   coverImagePath?: string;
   coverIntroDurationSec?: number;
+  mediaFontFaces?: MediaFontFace[];
 };
 
 export type ClassicOverlayProps = {
@@ -69,6 +78,11 @@ export type ClassicOverlayProps = {
   summaryHighlightKeywords?: string[];
   showSummary?: boolean;
   titleFontSize?: number;
+  subtitleFontSize?: number;
+  summaryFontSize?: number;
+  titleFontId?: string;
+  subtitleFontId?: string;
+  summaryFontId?: string;
   titleYPercent?: number;
   mainLine1Color?: string;
   mainLine2Color?: string;
@@ -76,4 +90,5 @@ export type ClassicOverlayProps = {
   subtitleTextColor?: string;
   coverImagePath?: string;
   coverIntroDurationSec?: number;
+  mediaFontFaces?: MediaFontFace[];
 };

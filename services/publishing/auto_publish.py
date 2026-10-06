@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
 from loguru import logger
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from services.ingestion.article_scorer import VALID_GRADES, grade_meets_minimum, load_scoring_config
 from services.ingestion.story_primary import check_story_media_pipeline_gate
-from services.publishing.compliance import validate_publish_payload
+from services.publishing.compliance import PublishComplianceResult, validate_publish_payload
 from services.publishing.metadata_bridge import draft_from_video_draft, draft_to_publish_fields
 from services.publishing.path_guard import PathGuardError, resolve_cover_path, resolve_video_path, to_relative_posix
 from services.publishing.playbook_stamp import playbook_source_from_draft, stamp_playbook
@@ -102,6 +103,19 @@ def _build_fields_for_platform(article: IngestedArticle, platform_id: str) -> di
     )
 
 
+def build_publish_fields_for_platform(article: IngestedArticle, platform_id: str) -> dict[str, Any]:
+    """Public seam shared by enqueue and content preview."""
+    return _build_fields_for_platform(article, platform_id)
+
+
+def parse_video_draft_dict(article: IngestedArticle) -> dict[str, Any]:
+    return _parse_video_draft(article)
+
+
+def resolve_ingestion_media_relative_paths(article: IngestedArticle) -> tuple[str, str | None]:
+    return _resolve_media_paths(article)
+
+
 def _resolve_media_paths(article: IngestedArticle) -> tuple[str, str | None]:
     video = resolve_video_path(article.generated_video_path or "")
     cover_rel: str | None = None
@@ -109,6 +123,82 @@ def _resolve_media_paths(article: IngestedArticle) -> tuple[str, str | None]:
         cover = resolve_cover_path(article.generated_cover_path)
         cover_rel = to_relative_posix(cover) if cover else None
     return to_relative_posix(video), cover_rel
+
+
+def _resolve_video_relative(article: IngestedArticle) -> str:
+    video = resolve_video_path(article.generated_video_path or "")
+    return to_relative_posix(video)
+
+
+def _resolve_cover_relative(article: IngestedArticle) -> tuple[str | None, str | None]:
+    """Return cover path and optional note when cover cannot be resolved."""
+    if not article.generated_cover_path:
+        return None, None
+    try:
+        cover = resolve_cover_path(article.generated_cover_path)
+        return (to_relative_posix(cover) if cover else None), None
+    except PathGuardError:
+        return None, "封面路径无效或不在允许目录，无法展示。"
+
+
+@dataclass(frozen=True)
+class IngestionPublishPlan:
+    title: str
+    description: str | None
+    tags: list[str]
+    first_comment: str | None
+    video_path: str
+    job_cover_path: str | None
+    preview_cover_path: str | None
+    cover_notes: tuple[str, ...]
+    compliance: PublishComplianceResult
+
+    def violations_payload(self) -> list[dict[str, str]]:
+        return [item.to_dict() for item in self.compliance.violations]
+
+
+def plan_ingestion_publish_job(
+    article: IngestedArticle,
+    platform_id: str,
+    *,
+    media_paths: tuple[str, str | None] | None = None,
+    strict_media: bool = False,
+) -> IngestionPublishPlan:
+    """Single planning step shared by enqueue and live preview."""
+    cover_notes: list[str] = []
+    if media_paths is not None:
+        video_path, resolved_cover = media_paths
+    elif strict_media:
+        video_path, resolved_cover = _resolve_media_paths(article)
+    else:
+        video_path = _resolve_video_relative(article)
+        resolved_cover, cover_note = _resolve_cover_relative(article)
+        if cover_note:
+            cover_notes.append(cover_note)
+
+    active_draft = draft_from_video_draft(_parse_video_draft(article))
+    fields = _build_fields_for_platform(article, platform_id)
+    title = (fields.get("title") or "").strip()
+    description = (fields.get("description") or "").strip() or None
+    tags = list(fields.get("tags") or [])
+    compliance = validate_publish_payload(title, description, tags)
+
+    preview_cover_path = resolved_cover
+    job_cover_path = None if platform_id == "douyin" else resolved_cover
+    if platform_id == "douyin":
+        cover_notes.append("抖音发布任务通常不使用静态封面；此处展示文章封面仅供参考。")
+
+    return IngestionPublishPlan(
+        title=title,
+        description=description,
+        tags=tags,
+        first_comment=(active_draft.first_comment or "").strip() or None,
+        video_path=video_path,
+        job_cover_path=job_cover_path,
+        preview_cover_path=preview_cover_path,
+        cover_notes=tuple(cover_notes),
+        compliance=compliance,
+    )
 
 
 class PublishPayloadError(ValueError):
@@ -129,28 +219,27 @@ def create_ingestion_publish_job(
     draft=None,
 ) -> PublishJob:
     """Build and flush one ingestion-backed job after all validation passes."""
-    video_path, cover_path = media_paths or _resolve_media_paths(article)
-    active_draft = draft or draft_from_video_draft(_parse_video_draft(article))
-    fields = _build_fields_for_platform(article, account.platform)
-    title = (fields.get("title") or "").strip()
-    description = (fields.get("description") or "").strip() or None
-    tags = fields.get("tags") or []
-    compliance = validate_publish_payload(title, description, tags)
-    if not compliance.ok:
+    plan = plan_ingestion_publish_job(
+        article,
+        account.platform,
+        media_paths=media_paths,
+        strict_media=media_paths is None,
+    )
+    if not plan.compliance.ok:
         raise PublishPayloadError("compliance_violation")
 
     job = PublishJob(
         account_id=account.id,
-        video_path=video_path,
-        title=title,
-        description=description,
-        tags_json=json.dumps(tags, ensure_ascii=False),
-        cover_path=None if account.platform == "douyin" else cover_path,
+        video_path=plan.video_path,
+        title=plan.title,
+        description=plan.description,
+        tags_json=json.dumps(plan.tags, ensure_ascii=False),
+        cover_path=plan.job_cover_path,
         source_type=SOURCE_TYPE,
         source_id=article.id,
         status="pending",
         scheduled_at=scheduled_at,
-        first_comment_text=(active_draft.first_comment or "").strip() or None,
+        first_comment_text=plan.first_comment,
         comment_status="none",
     )
     stamp_playbook(job, playbook_source_from_draft(_parse_video_draft(article)))

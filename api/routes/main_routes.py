@@ -74,6 +74,13 @@ async def hot_radar_page():
     """热榜雷达：新浪 AI 热榜快照与文章命中详情"""
     return _read_static_html("hot_radar.html")
 
+
+@router.get("/image-asset-library", response_class=HTMLResponse)
+async def image_asset_library_page():
+    """配图素材库：浏览与搜索已评估配图"""
+    return _read_static_html("image_asset_library.html")
+
+
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page():
     """系统配置：模型 + 爬取设定"""

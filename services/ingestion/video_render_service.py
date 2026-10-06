@@ -76,6 +76,13 @@ def _duration_table_lookup(table: dict[Any, Any], count: int) -> list[float] | N
     return [float(item) for item in raw]
 
 
+_FLASH_CLIP_DURATIONS_BY_COUNT: dict[int, list[float]] = {
+    3: [3.0, 3.0, 3.0],
+    4: [2.5, 2.5, 2.5, 2.5],
+    5: [2.0, 2.0, 2.0, 2.0, 2.0],
+}
+
+
 def resolve_ingested_clip_durations(
     image_count: int,
     template: dict[str, Any] | None = None,
@@ -83,6 +90,9 @@ def resolve_ingested_clip_durations(
     """Per-image clip duration for ingested slideshow videos."""
     if image_count <= 0:
         return []
+    standard = _FLASH_CLIP_DURATIONS_BY_COUNT.get(image_count)
+    if standard is not None:
+        return standard
     spec = template
     if spec is None:
         try:

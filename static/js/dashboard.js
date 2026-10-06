@@ -43,15 +43,19 @@
         }
 
         try {
-            const jobs = await fetchJson('/api/publishing/jobs?status=pending&limit=200');
-            const list = jobs.items || jobs.jobs || [];
-            pending = String(Array.isArray(list) ? list.length : (jobs.total ?? '—'));
+            const jobs = await fetchJson('/api/publishing/jobs?status=pending,uploading&limit=1');
+            if (typeof jobs.total === 'number') {
+                pending = String(jobs.total);
+            } else {
+                const list = jobs.items || jobs.jobs || [];
+                pending = String(Array.isArray(list) ? list.length : '—');
+            }
         } catch (err) {
             console.warn('publish jobs', err);
         }
 
         try {
-            const pool = await fetchJson('/api/publishing/candidates?limit=1');
+            const pool = await fetchJson('/api/publishing/candidates?status=pending&per_page=1');
             candidates = String(pool.total ?? (pool.items || []).length ?? '—');
         } catch (err) {
             console.warn('candidates', err);

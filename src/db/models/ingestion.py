@@ -130,6 +130,11 @@ class ArticleImage(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     download_status: Mapped[str] = mapped_column(String(32), default="pending")
     origin: Mapped[str] = mapped_column(String(32), default="article_body")
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    byte_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    screen_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    screen_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     article: Mapped[IngestedArticle] = relationship(back_populates="images")
 
@@ -194,6 +199,10 @@ class ImageRelevanceEvaluation(Base):
     scorer_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
     scored_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    search_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    embedded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    embedding_last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class HotRadarSnapshot(Base):

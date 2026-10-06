@@ -552,6 +552,96 @@
     box-shadow: var(--app-shadow-inset);
 }
 
+.app-page .media-pipeline-diagnostics {
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-lg);
+    background: var(--app-card-solid);
+    box-shadow: var(--app-shadow-inset);
+}
+
+.app-page .media-pipeline-diagnostics-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 12px 14px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--app-text);
+}
+
+.app-page .media-pipeline-diagnostics-summary::-webkit-details-marker {
+    display: none;
+}
+
+.app-page .media-pipeline-diagnostics-summary::before {
+    content: '▸';
+    display: inline-block;
+    margin-right: 8px;
+    color: var(--app-muted);
+    transition: transform 0.15s ease;
+}
+
+.app-page .media-pipeline-diagnostics[open] .media-pipeline-diagnostics-summary::before {
+    transform: rotate(90deg);
+}
+
+.app-page .media-pipeline-diagnostics-meta {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--app-text-soft);
+}
+
+.app-page .media-pipeline-diagnostics-body {
+    padding: 0 14px 14px;
+    border-top: 1px solid var(--app-border);
+}
+
+.app-page .media-pipeline-diag-errors {
+    margin: 12px 0;
+    padding-left: 1.2rem;
+    font-size: 13px;
+    color: var(--app-danger, #dc3545);
+}
+
+.app-page .media-pipeline-diag-steps {
+    width: 100%;
+    margin-top: 12px;
+    font-size: 13px;
+    border-collapse: collapse;
+}
+
+.app-page .media-pipeline-diag-steps th,
+.app-page .media-pipeline-diag-steps td {
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--app-border);
+}
+
+.app-page .media-pipeline-diag-steps th {
+    font-weight: 600;
+    color: var(--app-muted);
+    width: 28%;
+}
+
+.app-page .media-pipeline-diag-ok {
+    color: var(--app-success, #198754);
+}
+
+.app-page .media-pipeline-diag-danger {
+    color: var(--app-danger, #dc3545);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.app-page .media-pipeline-diag-muted {
+    color: var(--app-text-soft);
+}
+
 .app-page .score-dual-badges,
 .app-page .article-item-actions {
     display: flex;

@@ -1,6 +1,9 @@
 """Attach generated cover image as a short intro clip on rendered videos."""
 from __future__ import annotations
 
+import gc
+import os
+import time
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +14,25 @@ from src.utils.config import Config
 from src.utils.paths import path_relative_to_data, resolve_local_asset_path, to_data_url_path, use_writable_workdir
 
 DEFAULT_INTRO_DURATION_SEC = 1.0 / 24
+
+
+def _commit_temp_video(temp_output: Path, video_file: Path) -> None:
+    """Replace ``video_file`` with ``temp_output`` after MoviePy has closed all handles."""
+    last: OSError | None = None
+    for attempt in range(12):
+        try:
+            os.replace(temp_output, video_file)
+            return
+        except OSError as exc:
+            last = exc
+            winerr = getattr(exc, "winerror", None)
+            retryable = winerr in (5, 32) or exc.errno in (13, 16, 32)
+            if not retryable or attempt >= 11:
+                raise
+            time.sleep(0.12 * (attempt + 1))
+            gc.collect()
+    if last is not None:
+        raise last
 
 
 def _audio_sample_fps(audio) -> int:
@@ -225,13 +247,23 @@ def prepend_cover_intro_to_video(
                 remove_temp=True,
                 logger=None,
             )
-        temp_output.replace(video_file)
     finally:
-        for clip in (intro, video, final):
+        for clip in (final, intro, video):
             try:
                 clip.close()
             except Exception:
                 pass
+        gc.collect()
+
+    if not temp_output.is_file():
+        return {"success": False, "error": "intro_render_missing_output"}
+
+    try:
+        _commit_temp_video(temp_output, video_file)
+    except OSError as exc:
+        temp_output.unlink(missing_ok=True)
+        logger.warning(f"prepend cover intro replace failed: {exc}")
+        return {"success": False, "error": str(exc)}
 
     rel = to_data_url_path(path_relative_to_data(video_file))
     logger.info(f"Prepended cover intro to video: {rel} ({intro_duration}s)")

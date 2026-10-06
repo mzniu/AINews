@@ -144,6 +144,36 @@ def test_raise_qr_capture_error_wechat_oauth_load_failed():
         _raise_qr_capture_error(FakePage(), "img.qr")
 
 
+def test_find_wechat_qr_in_frames_nested():
+    from services.publishing.adapters.qr_helpers import _find_wechat_qr_in_frames
+
+    class FakeItem:
+        def is_visible(self, **kwargs):
+            return True
+
+    class FakeLocator:
+        def __init__(self, hit: bool):
+            self.hit = hit
+
+        def count(self):
+            return 1 if self.hit else 0
+
+        def nth(self, index):
+            return FakeItem() if self.hit else None
+
+    class FakeFrame:
+        def __init__(self, hit: bool):
+            self.hit = hit
+
+        def locator(self, selector):
+            return FakeLocator(self.hit and "js_qrcode_img" in selector)
+
+    page = type("P", (), {"frames": [FakeFrame(False), FakeFrame(True)]})()
+    target = _find_wechat_qr_in_frames(page)
+    assert target is not None
+    assert target.mode == "img"
+
+
 def test_capture_qr_downloads_img_src(monkeypatch, tmp_path):
     from services.publishing.adapters.qr_helpers import _capture_qr
 

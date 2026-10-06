@@ -53,22 +53,28 @@ try {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
+    & (Join-Path $PSScriptRoot "import-tauri-signing-env.ps1") | Out-Null
+
     Write-Host "==> cargo tauri bundle --bundles nsis..."
-    cargo tauri bundle --bundles nsis
-    if ($LASTEXITCODE -ne 0) { throw "cargo tauri bundle failed" }
+    cargo tauri bundle --bundles nsis 2>&1 | Out-Host
+    $bundleExit = $LASTEXITCODE
 } finally {
     Pop-Location
 }
 
 $Installer = Join-Path $TauriDir "target\release\bundle\nsis\AINews_${AppVersion}_x64-setup.exe"
 if (Test-Path $Installer) {
+    if ($bundleExit -ne 0) {
+        Write-Warning "cargo tauri bundle exited with $bundleExit but NSIS installer exists."
+    }
     New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
     $DistInstaller = Join-Path $DistDir "AINews_${AppVersion}_x64-setup.exe"
     Copy-Item $Installer $DistInstaller -Force
+    $Sig = "$Installer.sig"
+    if (Test-Path $Sig) { Copy-Item $Sig "$DistInstaller.sig" -Force }
     Write-Host "==> OK: $DistInstaller"
     Write-Host "    Size GB: $([math]::Round((Get-Item $DistInstaller).Length / 1GB, 2))"
     exit 0
 }
 
-Write-Warning "NSIS failed (bundle-resources likely >2GB uncompressed). Building 7z SFX setup.exe..."
-& (Join-Path $PSScriptRoot "build-setup-sfx.ps1") -AppVersion $AppVersion -SkipPortableBuild
+throw "Standard NSIS installer missing. Shrink bundle-resources (<2GB uncompressed) or see desktop/README.md — SFX fallback is disabled."

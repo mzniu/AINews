@@ -284,3 +284,79 @@ class PurgeCandidatesResponse(BaseModel):
     deleted: int = 0
     older_than_days: int
 
+
+class PublishContentPreviewMedia(BaseModel):
+    video_url: Optional[str] = None
+    cover_url: Optional[str] = None
+    cover_note: Optional[str] = None
+
+
+class PublishContentPreviewPublish(BaseModel):
+    title: str = ""
+    description: str = ""
+    tags: List[str] = Field(default_factory=list)
+    first_comment: Optional[str] = None
+
+
+class PublishContentPreviewDraftExtras(BaseModel):
+    main_line1: str = ""
+    main_line2: str = ""
+    short_title: str = ""
+    sub_title: str = ""
+    sub_title2: str = ""
+    summary: str = ""
+    tags_text: str = ""
+    pattern_name: str = ""
+    playbook_attribution: str = ""
+    generation_warning: Optional[str] = None
+
+
+class PublishContentPreviewMeta(BaseModel):
+    article_title: str = ""
+    media_pipeline_status: str = ""
+    evaluated_at: Optional[datetime] = None
+    scheduled_at: Optional[datetime] = None
+    job_status: Optional[str] = None
+    priority: Optional[float] = None
+    recommended_action: Optional[str] = None
+    reasons: List[str] = Field(default_factory=list)
+
+
+class PublishContentPreviewLinks(BaseModel):
+    ingestion_article: Optional[str] = None
+
+
+class PublishCompliancePreview(BaseModel):
+    ok: bool = True
+    violations: List[dict] = Field(default_factory=list)
+
+
+class PublishPreviewPlatformOption(BaseModel):
+    job_id: str
+    platform: str
+    platform_display_name: str = ""
+
+
+class PublishContentPreview(BaseModel):
+    context: str
+    context_id: str
+    article_id: Optional[str] = None
+    platform: str = ""
+    platform_display_name: str = ""
+    source_label: str
+    source_label_hint: str
+    publish: PublishContentPreviewPublish
+    draft_extras: Optional[PublishContentPreviewDraftExtras] = None
+    draft_extras_label: Optional[str] = None
+    live_draft_extras: Optional[PublishContentPreviewDraftExtras] = None
+    platform_switch_options: List[PublishPreviewPlatformOption] = Field(default_factory=list)
+    media: PublishContentPreviewMedia
+    meta: PublishContentPreviewMeta
+    links: PublishContentPreviewLinks = Field(default_factory=PublishContentPreviewLinks)
+    compliance: Optional[PublishCompliancePreview] = None
+
+
+class PublishContentPreviewResponse(BaseModel):
+    success: bool = True
+    preview: PublishContentPreview
+

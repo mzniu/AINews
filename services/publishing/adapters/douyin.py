@@ -124,7 +124,9 @@ class DouyinAdapter(CreatorCenterAdapter):
 
                 pause_publish_step(page, "点击发布")
                 logger.info("抖音：点击发布")
+                sess.mark("click_publish", title=title_text)
                 published = click_douyin_publish(page, timeout_ms=min(timeout_ms, 60_000))
+                sess.mark("publish_result", success=bool(published), url=page.url)
                 if not published:
                     try:
                         page.screenshot(path=str(screenshot_path))

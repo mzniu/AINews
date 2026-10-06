@@ -15,11 +15,13 @@ from typing import List, Optional, Tuple
 
 from loguru import logger
 
+from src.utils.paths import get_data_dir, get_resource_dir
+
 # pydub 不在此处导入：避免 uvicorn 子进程与终端 pip 使用不同 Python 时误报「未安装」。
 # IndexTTS 使用其项目内置 Python 子进程运行，避免将 torch/checkpoints 绑定到 AINews 当前解释器。
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
-_LOCAL_INDEXTTS_PROJECT_DIR = _PROJECT_ROOT / "data" / "indextts_runtime" / "tts-2"
+_PROJECT_ROOT = get_resource_dir()
+_LOCAL_INDEXTTS_PROJECT_DIR = get_data_dir() / "indextts_runtime" / "tts-2"
 _DEFAULT_INDEXTTS_PROJECT_DIR = Path(
     os.getenv(
         "INDEXTTS_PROJECT_DIR",

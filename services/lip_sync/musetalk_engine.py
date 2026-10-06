@@ -25,7 +25,9 @@ from typing import Any
 
 from loguru import logger
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+from src.utils.paths import get_resource_dir
+
+PROJECT_ROOT = get_resource_dir()
 MUSETALK_ROOT = PROJECT_ROOT / "third_party" / "MuseTalk"
 INFERENCE_SCRIPT = MUSETALK_ROOT / "scripts" / "inference.py"
 

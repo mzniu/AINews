@@ -1,8 +1,11 @@
 mod auth;
 mod backend;
 mod commands;
+mod embedded_postgres;
 mod remotion_setup;
 mod runtime_setup;
+mod startup_progress;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -39,6 +42,7 @@ pub struct StartupDiagnosticsDto {
 
 pub struct AppState {
     backend: Mutex<Option<BackendProcess>>,
+    embedded_pg: Mutex<Option<embedded_postgres::EmbeddedPostgresGuard>>,
     port: u16,
     python: PathBuf,
     app_dir: PathBuf,
@@ -91,20 +95,49 @@ impl AppState {
     pub fn ensure_backend_running(
         &self,
         auth: Option<&AuthService>,
+        progress_app: Option<&tauri::AppHandle>,
     ) -> Result<String, String> {
         let cloud_token = auth.and_then(|a| a.cloud_access_token_for_backend());
         let mut guard = self.backend.lock().unwrap();
         if guard.is_none() {
+            startup_progress::emit(
+                progress_app,
+                "backend",
+                "正在检查本地服务…",
+                58,
+                false,
+            );
             let log_path = backend::backend_log_path(&self.user_data);
             if backend::probe_backend_health(self.port) {
                 *guard = Some(backend::BackendProcess::adopted(log_path));
                 self.clear_startup_error();
+                startup_progress::emit(
+                    progress_app,
+                    "backend",
+                    "本地服务已在运行",
+                    88,
+                    false,
+                );
                 return Ok(format!("http://127.0.0.1:{}", self.port));
             }
+            startup_progress::emit(
+                progress_app,
+                "backend",
+                "正在清理残留端口占用…",
+                60,
+                false,
+            );
             backend::reclaim_stale_backend_port(self.port);
             if backend::probe_backend_health(self.port) {
                 *guard = Some(backend::BackendProcess::adopted(log_path));
                 self.clear_startup_error();
+                startup_progress::emit(
+                    progress_app,
+                    "backend",
+                    "已连接本地服务",
+                    88,
+                    false,
+                );
                 return Ok(format!("http://127.0.0.1:{}", self.port));
             }
             if !backend::probe_backend_health(self.port) {
@@ -122,6 +155,14 @@ impl AppState {
                     return Err(msg);
                 }
             }
+            let ingestion_db_url = self.ensure_embedded_postgres(progress_app)?;
+            startup_progress::emit(
+                progress_app,
+                "backend",
+                "正在启动 Python 后端…",
+                68,
+                false,
+            );
             let mut backend = backend::spawn_backend(
                 &self.python,
                 &self.app_dir,
@@ -130,6 +171,7 @@ impl AppState {
                 self.port,
                 cloud_token.as_deref(),
                 &self.app_version,
+                ingestion_db_url.as_deref(),
             )
             .map_err(|e| {
                 let msg = format!(
@@ -140,7 +182,12 @@ impl AppState {
                 self.set_startup_error(&msg);
                 msg
             })?;
-            backend::wait_for_health(self.port, Duration::from_secs(90), &mut backend)
+            backend::wait_for_health(
+                self.port,
+                Duration::from_secs(90),
+                &mut backend,
+                progress_app,
+            )
                 .map_err(|e| {
                     let msg = format!(
                         "{e}\nPython: {}\n数据目录: {}",
@@ -152,6 +199,13 @@ impl AppState {
                 })?;
             *guard = Some(backend);
             self.clear_startup_error();
+            startup_progress::emit(
+                progress_app,
+                "backend",
+                "本地服务已就绪",
+                90,
+                false,
+            );
         }
         Ok(format!("http://127.0.0.1:{}", self.port))
     }
@@ -162,14 +216,71 @@ impl AppState {
                 proc.shutdown();
             }
         }
+        if let Ok(mut pg) = self.embedded_pg.lock() {
+            pg.take();
+        }
+        update::stop_hosted_services_for_upgrade(&self.install_dir, &self.user_data);
+    }
+
+    fn ensure_embedded_postgres(
+        &self,
+        progress_app: Option<&tauri::AppHandle>,
+    ) -> Result<Option<String>, String> {
+        startup_progress::emit(
+            progress_app,
+            "database",
+            "正在检查本地数据库…",
+            42,
+            false,
+        );
+        let mut slot = self.embedded_pg.lock().unwrap();
+        if slot.is_some() {
+            if embedded_postgres::managed_cluster_healthy(&self.install_dir, &self.user_data) {
+                startup_progress::emit(
+                    progress_app,
+                    "database",
+                    "数据库连接正常",
+                    55,
+                    false,
+                );
+                return Ok(read_ingestion_url_from_data_env(&self.user_data));
+            }
+            slot.take();
+        }
+        match embedded_postgres::ensure_embedded_postgres(
+            &self.install_dir,
+            &self.user_data,
+            progress_app,
+        )? {
+            embedded_postgres::EmbeddedOutcome::Skipped => Ok(None),
+            embedded_postgres::EmbeddedOutcome::Ready { guard, database_url } => {
+                *slot = Some(guard);
+                Ok(Some(database_url))
+            }
+        }
     }
 
     /// Restart Python backend so new process env (e.g. Remotion paths) takes effect.
     pub fn restart_backend(&self, auth: Option<&AuthService>) -> Result<String, String> {
         self.shutdown_backend();
         backend::stop_backend_on_port(self.port);
-        self.ensure_backend_running(auth)
+        self.ensure_backend_running(auth, None)
     }
+}
+
+fn read_ingestion_url_from_data_env(data_dir: &std::path::Path) -> Option<String> {
+    let path = data_dir.join(".env");
+    let text = std::fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(val) = line.strip_prefix("INGESTION_DATABASE_URL=") {
+            let v = val.trim();
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn ensure_single_instance() -> Result<(), String> {
@@ -199,7 +310,7 @@ fn data_dir() -> PathBuf {
         .join("AINews")
 }
 
-fn dev_mode_enabled() -> bool {
+pub(crate) fn dev_mode_enabled() -> bool {
     std::env::var("AINES_DEV_MODE")
         .ok()
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
@@ -221,14 +332,28 @@ fn navigate_main_window_app(app: &tauri::AppHandle, path: &str) -> Result<(), St
     navigate_main_window(app, &format!("http://tauri.localhost/{}", path.trim_start_matches('/')))
 }
 
-fn main_entry_url(state: &AppState, auth: Option<&AuthService>) -> Result<String, String> {
-    let base = state.ensure_backend_running(auth)?;
+fn main_entry_url(
+    state: &AppState,
+    auth: Option<&AuthService>,
+    progress_app: Option<&tauri::AppHandle>,
+) -> Result<String, String> {
+    let base = state.ensure_backend_running(auth, progress_app)?;
     if dev_mode_enabled() {
+        startup_progress::emit(progress_app, "ready", "正在打开主界面…", 100, true);
         return Ok(base);
     }
+    startup_progress::emit(
+        progress_app,
+        "ready",
+        "正在加载用户配置…",
+        94,
+        false,
+    );
     if backend::fetch_needs_industry_onboarding(state.port) {
+        startup_progress::emit(progress_app, "ready", "正在打开引导页…", 100, true);
         Ok(format!("{}/onboarding.html", base.trim_end_matches('/')))
     } else {
+        startup_progress::emit(progress_app, "ready", "正在打开主界面…", 100, true);
         Ok(base)
     }
 }
@@ -254,7 +379,7 @@ fn finish_authorized_startup(app: &tauri::AppHandle, state: &AppState, auth: &Au
         let _ = show_auth_page(app);
         return;
     }
-    match main_entry_url(state, Some(auth)) {
+    match main_entry_url(state, Some(auth), Some(app)) {
         Ok(url) => {
             if let Err(err) = navigate_main_window(app, &url) {
                 eprintln!("打开主界面失败: {err}");
@@ -274,8 +399,38 @@ fn finish_authorized_startup(app: &tauri::AppHandle, state: &AppState, auth: &Au
     }
 }
 
+async fn startup_after_update_gate(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    auth: &AuthService,
+) {
+    match update::run_update_gate(
+        &state.user_data,
+        &state.install_dir,
+        &state.app_version,
+        dev_mode_enabled(),
+    )
+    .await
+    {
+        Ok(verdict) if verdict.allows_backend_start() => {
+            finish_authorized_startup(app, state, auth);
+        }
+        Ok(verdict) => {
+            let dto = update::gate_status_dto(&verdict, &state.install_dir, &state.app_version);
+            let _ = app.emit("update://gate", &dto);
+            let _ = show_auth_page(app);
+        }
+        Err(message) => {
+            let verdict = update::GateVerdict::BlockBadRequest(message);
+            let dto = update::gate_status_dto(&verdict, &state.install_dir, &state.app_version);
+            let _ = app.emit("update://gate", &dto);
+            let _ = show_auth_page(app);
+        }
+    }
+}
+
 #[tauri::command]
-fn auth_start_app(
+async fn auth_start_app(
     auth: State<'_, AuthService>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -283,9 +438,31 @@ fn auth_start_app(
     if !auth.is_authorized() {
         return Err("未授权".to_string());
     }
+    let gate = update::run_update_gate(
+        &state.user_data,
+        &state.install_dir,
+        &state.app_version,
+        dev_mode_enabled(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if gate.blocks_entry() {
+        let dto = update::gate_status_dto(&gate, &state.install_dir, &state.app_version);
+        return Err(
+            dto.message
+                .unwrap_or_else(|| "需要完成更新检查后才能进入应用".to_string()),
+        );
+    }
+    startup_progress::emit(
+        Some(&app),
+        "services",
+        "正在启动后台同步服务…",
+        36,
+        false,
+    );
     auth.start_post_auth_services(&app)
         .map_err(|e| e.to_string())?;
-    let url = main_entry_url(&state, Some(&auth))?;
+    let url = main_entry_url(&state, Some(&auth), Some(&app))?;
     state.clear_startup_error();
     navigate_main_window(&app, &url)?;
     let _ = app.emit("ainews:backend-ready", &url);
@@ -299,6 +476,11 @@ fn ainews_show_login(
 ) -> Result<(), String> {
     state.shutdown_backend();
     show_auth_page(&app)
+}
+
+#[tauri::command]
+fn ainews_exit(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 pub fn run() {
@@ -341,6 +523,7 @@ pub fn run() {
 
     let app_state = AppState {
         backend: Mutex::new(None),
+        embedded_pg: Mutex::new(None),
         port,
         python,
         app_dir,
@@ -351,7 +534,7 @@ pub fn run() {
     };
 
     let initial_url = if skip_auth {
-        match main_entry_url(&app_state, None) {
+        match main_entry_url(&app_state, None, None) {
             Ok(url) => WebviewUrl::External(url.parse().expect("backend url")),
             Err(err) => {
                 eprintln!("{err}");
@@ -363,6 +546,7 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state)
         .setup(move |app| {
             let auth = AuthService::new(user_data.clone()).map_err(|e| e.to_string())?;
@@ -379,11 +563,13 @@ pub fn run() {
             window.show()?;
             let _ = window.maximize();
 
+            let check_item =
+                MenuItem::with_id(app, "check_update", "检查更新…", true, None::<&str>)?;
             let show_item = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
             let data_item =
                 MenuItem::with_id(app, "data_dir", "打开数据目录", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_item, &data_item, &quit_item])?;
+            let tray_menu = Menu::with_items(app, &[&show_item, &check_item, &data_item, &quit_item])?;
 
             let data_path = user_data.clone();
             let _tray = TrayIconBuilder::new()
@@ -396,6 +582,35 @@ pub fn run() {
                             let _ = win.show();
                             let _ = win.set_focus();
                         }
+                    }
+                    "check_update" => {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let Some(state) = app.try_state::<AppState>() else {
+                                return;
+                            };
+                            let verdict = match update::run_update_gate(
+                                &state.user_data,
+                                &state.install_dir,
+                                &state.app_version,
+                                dev_mode_enabled(),
+                            )
+                            .await
+                            {
+                                Ok(v) => v,
+                                Err(msg) => update::GateVerdict::BlockBadRequest(msg),
+                            };
+                            let dto = update::gate_status_dto(
+                                &verdict,
+                                &state.install_dir,
+                                &state.app_version,
+                            );
+                            let _ = app.emit("update://gate", &dto);
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        });
                     }
                     "data_dir" => {
                         #[cfg(windows)]
@@ -438,7 +653,11 @@ pub fn run() {
                         return;
                     };
                     match auth.bootstrap().await {
-                        Ok(true) => finish_authorized_startup(&app_handle, &state, &auth),
+                        Ok(true) => {
+                            // 已登录：启动流程统一由 auth.html 的 enterApp() 执行
+                            // （update → runtime → auth_start_app）。此处不再调用
+                            // finish_authorized_startup，否则会与 JS 并行/串行各跑一遍相同步骤。
+                        }
                         Ok(false) => {
                             // Window already opened on auth.html; avoid re-navigating
                             // to tauri.localhost with the wrong scheme (https).
@@ -482,11 +701,15 @@ pub fn run() {
             commands::remotion_setup_run,
             auth_start_app,
             ainews_show_login,
+            ainews_exit,
             commands::desktop_window_minimize,
             commands::desktop_window_toggle_maximize,
             commands::desktop_window_close,
             commands::desktop_window_is_maximized,
             commands::ainews_open_devtools,
+            commands::update_run_gate,
+            commands::update_download_install,
+            commands::update_app_info,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

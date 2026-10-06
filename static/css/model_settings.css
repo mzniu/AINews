@@ -114,6 +114,29 @@
     color: var(--btn-danger-text, #ffffff);
 }
 
+.app-update-progress {
+    margin-top: 12px;
+}
+.app-update-progress[hidden] {
+    display: none !important;
+}
+.app-update-progress-track {
+    height: 8px;
+    border-radius: 4px;
+    background: rgba(148, 163, 184, 0.25);
+    overflow: hidden;
+}
+.app-update-progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #3b82f6, #6366f1);
+    transition: width 0.25s ease;
+}
+.app-update-progress-label {
+    margin: 8px 0 0;
+}
+
 .status-bar {
     margin-top: 12px;
     font-size: 13px;

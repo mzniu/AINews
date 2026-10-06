@@ -1,8 +1,10 @@
 (function () {
     const ACTIVE_STATUSES = new Set(['pending', 'uploading']);
+    const PUBLISH_RETRY_MAX = 3;
     const STATUS_LABEL = {
         pending: '等待中',
         uploading: '上传中',
+        failed: '失败',
     };
 
     let scheduleJobId = null;
@@ -154,7 +156,7 @@
                     : '';
                 return `
                 <tr>
-                    <td>${esc(job.title)}</td>
+                    <td><button type="button" class="link-title" data-preview-kind="job" data-preview-id="${esc(job.id)}" title="${esc(job.title)}">${esc(job.title)}</button></td>
                     <td>${platform}${account}</td>
                     <td><span class="${statusClass(job.status)}">${esc(statusLabel(job.status))}</span></td>
                     <td>${esc(formatSchedule(job))}</td>
@@ -183,8 +185,7 @@
             return `
             <tr data-article-group="${esc(row.sourceId)}" data-job-ids="${esc(row.jobs.map((job) => job.id).join(','))}">
                 <td>
-                    ${esc(row.title)}
-                    <div class="article-tag">自动发布 · 本篇 ${row.jobs.length} 个平台</div>
+                    <button type="button" class="link-title" data-preview-kind="job" data-preview-id="${esc(row.representativeJobId)}" title="${esc(row.title)}">${esc(row.title)}</button>
                 </td>
                 <td><div class="platform-chips">${renderPlatformChips(row.jobs)}</div></td>
                 <td><span class="${statusClass(groupStatus)}">${esc(statusLabel(groupStatus))}</span></td>
@@ -251,6 +252,22 @@
         return map[status] || status || '—';
     }
 
+    async function retryPublishJob(jobId, { force = false } = {}) {
+        const qs = force ? '?force=true' : '';
+        const resp = await fetch(`/api/publishing/jobs/${jobId}/retry${qs}`, { method: 'POST' });
+        const data = await resp.json();
+        if (!resp.ok) {
+            const detail = data.detail || data.message || '重试失败';
+            if (!force && String(detail).includes('最大重试')) {
+                if (confirm(`${detail}\n\n是否仍要强制重新入队？`)) {
+                    return retryPublishJob(jobId, { force: true });
+                }
+            }
+            throw new Error(detail);
+        }
+        return data;
+    }
+
     async function retryComment(jobId) {
         const resp = await fetch(`/api/publishing/jobs/${jobId}/retry-comment`, { method: 'POST' });
         const data = await resp.json();
@@ -259,6 +276,48 @@
         }
         if (!data.success) {
             throw new Error(data.error || '首评仍未成功');
+        }
+    }
+
+    function formatRetryCount(job) {
+        const count = Number(job.retry_count) || 0;
+        if (count <= 0) return '0';
+        return count >= PUBLISH_RETRY_MAX ? `${count}（已达上限，可强制）` : String(count);
+    }
+
+    async function loadFailedJobs() {
+        const tbody = document.getElementById('failedJobsTableBody');
+        const hint = document.getElementById('failedJobsHint');
+        if (!tbody) return;
+        try {
+            const resp = await fetch('/api/publishing/jobs?status=failed&limit=50');
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || '加载失败');
+            const jobs = data.jobs || [];
+            if (hint) {
+                hint.textContent = jobs.length
+                    ? `最近 ${jobs.length} 条失败任务（最多显示 50 条）`
+                    : '最近没有发布失败的任务';
+            }
+            if (!jobs.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">暂无失败任务</td></tr>';
+                return;
+            }
+            tbody.innerHTML = jobs.map((job) => {
+                const err = (job.error_message || '未知错误').trim();
+                return `
+                <tr>
+                    <td><button type="button" class="link-title" data-preview-kind="job" data-preview-id="${esc(job.id)}" title="${esc(job.title)}">${esc(job.title)}</button></td>
+                    <td>${esc(job.platform_display_name || job.platform || '—')}</td>
+                    <td class="failed-error-cell" title="${esc(err)}">${esc(err)}</td>
+                    <td>${job.finished_at ? esc(formatBeijingDateTime(job.finished_at)) : '—'}</td>
+                    <td>${esc(formatRetryCount(job))}</td>
+                    <td><button type="button" class="btn btn-soft btn-sm" data-action="retry-publish" data-job-id="${esc(job.id)}">重新入队</button></td>
+                </tr>`;
+            }).join('');
+            bindPublishPreviewTitles(tbody);
+        } catch (err) {
+            tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">加载失败：${esc(err.message)}</td></tr>`;
         }
     }
 
@@ -276,7 +335,7 @@
             }
             tbody.innerHTML = jobs.map((job) => `
                 <tr>
-                    <td>${esc(job.title)}</td>
+                    <td><button type="button" class="link-title" data-preview-kind="job" data-preview-id="${esc(job.id)}" title="${esc(job.title)}">${esc(job.title)}</button></td>
                     <td>${esc(job.platform_display_name || job.platform || '—')}</td>
                     <td>${esc(commentStatusLabel(job.comment_status))}</td>
                     <td>${esc(String(job.comment_retry_count || 0))}</td>
@@ -291,18 +350,25 @@
     async function loadQueue() {
         const tbody = document.getElementById('queueTableBody');
         try {
-            const resp = await fetch('/api/publishing/jobs?limit=200');
+            const resp = await fetch('/api/publishing/jobs?status=pending,uploading&limit=200');
             const data = await resp.json();
             if (!resp.ok) throw new Error(data.detail || '加载失败');
 
-            const activeJobs = (data.jobs || []).filter((job) => ACTIVE_STATUSES.has(job.status));
-            const rows = groupQueueJobs(data.jobs || []);
+            const activeJobs = data.jobs || [];
+            const rows = groupQueueJobs(activeJobs);
             updateSummary(activeJobs);
             tbody.innerHTML = renderQueueRows(rows);
+            loadFailedJobs();
             loadCommentRetries();
         } catch (err) {
             tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">加载失败：${esc(err.message)}</td></tr>`;
         }
+    }
+
+    function refreshQueueIfIdle() {
+        if (window.publishPreviewOpen) return;
+        loadQueue();
+        checkHealth();
     }
 
     function openReschedule(jobId, title, scheduledAt, isArticleGroup) {
@@ -541,6 +607,13 @@
                     loadQueue();
                 })
                 .catch((err) => alert('首评重试失败: ' + err.message));
+            return;
+        }
+
+        if (action === 'retry-publish' && jobId) {
+            retryPublishJob(jobId)
+                .then(() => loadQueue())
+                .catch((err) => alert('重新入队失败: ' + err.message));
         }
     }
 
@@ -551,6 +624,7 @@
         });
         document.getElementById('queueTableBody')?.addEventListener('click', handleTableClick);
         document.getElementById('commentRetryTableBody')?.addEventListener('click', handleTableClick);
+        document.getElementById('failedJobsTableBody')?.addEventListener('click', handleTableClick);
         document.getElementById('scheduleCancelBtn')?.addEventListener('click', closeRescheduleModal);
         document.getElementById('scheduleSaveBtn')?.addEventListener('click', () => {
             saveReschedule().catch((err) => alert('改期失败: ' + err.message));
@@ -577,12 +651,12 @@
 
     function init() {
         bindEvents();
+        bindPublishPreviewTitles(document.getElementById('queueTableBody'));
+        bindPublishPreviewTitles(document.getElementById('commentRetryTableBody'));
+        bindPublishPreviewTitles(document.getElementById('failedJobsTableBody'));
         checkHealth();
         loadQueue();
-        refreshTimer = window.setInterval(() => {
-            loadQueue();
-            checkHealth();
-        }, 5000);
+        refreshTimer = window.setInterval(refreshQueueIfIdle, 5000);
         window.addEventListener('beforeunload', () => {
             if (refreshTimer) window.clearInterval(refreshTimer);
         });

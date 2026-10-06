@@ -1,7 +1,7 @@
 import React from 'react';
 import {useCurrentFrame, useVideoConfig} from 'remotion';
 import {SummaryAnimationConfig} from '../lib/summaryTypewriter';
-import {ChronicleTemplate, Draft} from '../lib/types';
+import {ChronicleTemplate, Draft, MediaFontFace} from '../lib/types';
 import {ChronicleFrame} from './ChronicleFrame';
 
 type Props = {
@@ -15,6 +15,7 @@ type Props = {
   clipGlobalStartSec?: number;
   summaryAnimCfg?: SummaryAnimationConfig;
   videoDurationSec?: number;
+  mediaFontFaces?: MediaFontFace[];
 };
 
 export const ChronicleClip: React.FC<Props> = ({
@@ -28,6 +29,7 @@ export const ChronicleClip: React.FC<Props> = ({
   clipGlobalStartSec = 0,
   summaryAnimCfg,
   videoDurationSec,
+  mediaFontFaces,
 }) => {
   const frame = useCurrentFrame();
   const {fps, durationInFrames} = useVideoConfig();
@@ -49,6 +51,7 @@ export const ChronicleClip: React.FC<Props> = ({
       globalTSec={globalTSec}
       summaryAnimCfg={summaryAnimCfg}
       videoDurationSec={videoDurationSec}
+      mediaFontFaces={mediaFontFaces}
     />
   );
 };

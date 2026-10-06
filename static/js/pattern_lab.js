@@ -4,6 +4,7 @@
     let currentVersionId = '';
     let pollTimer = null;
     let logFollowTail = true;
+    let patternLibraryCache = { patterns: [], current_playbook_version_id: '' };
 
     function setCurateBusy(busy) {
         const btn = document.getElementById('curateBtn');
@@ -293,6 +294,7 @@
         if (ok) {
             message.textContent = '已将该版本设为回退打法。';
             loadVersions();
+            loadPatterns();
         }
     }
 
@@ -432,45 +434,184 @@
         renderVersionDetail(detail, container);
     }
 
+    function escapeHtml(text) {
+        return String(text || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function formatPassRate(rate) {
+        if (rate == null || Number.isNaN(Number(rate))) return '—';
+        return Math.round(Number(rate) * 100) + '%';
+    }
+
+    function versionOptionLabel(version) {
+        const parts = [version.id];
+        if (version.body_preview) parts.push(version.body_preview);
+        if (version.status !== 'published') parts.push('（' + version.status + '）');
+        return parts.join(' · ');
+    }
+
+    function resolveFallbackLabel(data) {
+        const currentId = data.current_playbook_version_id || '';
+        if (!currentId) return '尚未设置（请在表格中选择已发布版本）';
+        for (const row of data.patterns || []) {
+            for (const ver of row.versions || []) {
+                if (ver.id === currentId) {
+                    const name = row.pattern_name || ver.pattern_name || '';
+                    const preview = ver.body_preview || '';
+                    return name ? '「' + name + '」· ' + currentId + ' · ' + preview : currentId + ' · ' + preview;
+                }
+            }
+        }
+        return currentId;
+    }
+
+    function patternRowSearchText(row) {
+        return [
+            row.pattern_name,
+            row.genre_label,
+            row.genre,
+            row.motives_primary,
+            row.hook_archetype,
+            row.cluster_key,
+        ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+    }
+
+    function renderPatternsTable(data) {
+        const tbody = document.getElementById('patternsTableBody');
+        const wrap = document.getElementById('patternsTableWrap');
+        const filterEmpty = document.getElementById('patternsFilterEmpty');
+        const summary = document.getElementById('patternFallbackSummary');
+        if (!tbody || !wrap) return;
+
+        if (summary) {
+            summary.innerHTML =
+                '回退打法：<strong>' + escapeHtml(resolveFallbackLabel(data)) + '</strong>';
+        }
+
+        const query = (document.getElementById('patternFilterSearch')?.value || '').trim().toLowerCase();
+        const rows = (data.patterns || []).filter((row) => {
+            if (!query) return true;
+            return patternRowSearchText(row).includes(query);
+        });
+
+        tbody.innerHTML = '';
+        if (!rows.length) {
+            wrap.hidden = !!(data.patterns || []).length;
+            if (filterEmpty) filterEmpty.hidden = !(data.patterns || []).length;
+            return;
+        }
+        wrap.hidden = false;
+        if (filterEmpty) filterEmpty.hidden = true;
+
+        const currentId = data.current_playbook_version_id || '';
+        rows.forEach((row) => {
+            const tr = document.createElement('tr');
+            const rowHasCurrent = (row.versions || []).some((v) => v.id === currentId);
+            if (rowHasCurrent) tr.classList.add('is-fallback-row');
+
+            const published = (row.versions || []).filter((v) => v.status === 'published');
+            const defaultSelectId = 'patternVer_' + (row.cluster_key || row.pattern_name).replace(/[^\w-]+/g, '_');
+            let defaultCell = '<span class="muted">无已发布打法</span>';
+            if (published.length) {
+                const options = published
+                    .map((ver) => {
+                        const selected = ver.is_current ? ' selected' : '';
+                        return (
+                            '<option value="' +
+                            escapeHtml(ver.id) +
+                            '"' +
+                            selected +
+                            '>' +
+                            escapeHtml(versionOptionLabel(ver)) +
+                            '</option>'
+                        );
+                    })
+                    .join('');
+                defaultCell =
+                    '<div class="pattern-default-cell">' +
+                    '<select id="' +
+                    escapeHtml(defaultSelectId) +
+                    '" class="form-control" aria-label="选择打法版本">' +
+                    options +
+                    '</select>' +
+                    '<button type="button" class="btn btn-outline btn-sm pattern-set-fallback" data-version-select="' +
+                    escapeHtml(defaultSelectId) +
+                    '">设为回退打法</button>' +
+                    '</div>';
+            }
+
+            const badge = rowHasCurrent
+                ? ' <span class="pattern-badge is-current">当前回退</span>'
+                : '';
+
+            tr.innerHTML =
+                '<td><span class="pattern-name">' +
+                escapeHtml(row.pattern_name) +
+                '</span>' +
+                badge +
+                '</td>' +
+                '<td>' +
+                escapeHtml(row.genre_label || row.genre || '—') +
+                '</td>' +
+                '<td class="muted">' +
+                escapeHtml(row.hook_archetype || '—') +
+                '</td>' +
+                '<td class="muted">' +
+                escapeHtml(row.motives_primary || '—') +
+                '</td>' +
+                '<td class="stat-num">' +
+                escapeHtml(String(row.count ?? 0)) +
+                '</td>' +
+                '<td class="stat-num">' +
+                escapeHtml(row.selection_count_7d != null ? String(row.selection_count_7d) : '—') +
+                '</td>' +
+                '<td class="stat-num">' +
+                escapeHtml(formatPassRate(row.selection_pass_rate_7d)) +
+                '</td>' +
+                '<td>' +
+                defaultCell +
+                '</td>';
+            tbody.appendChild(tr);
+        });
+
+        tbody.querySelectorAll('.pattern-set-fallback').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const selectId = btn.getAttribute('data-version-select');
+                const select = selectId ? document.getElementById(selectId) : null;
+                const versionId = select?.value;
+                if (!versionId) return;
+                setVersionCurrent(versionId, btn);
+            });
+        });
+    }
+
     async function loadPatterns() {
         const box = document.getElementById('patternsBox');
-        const list = document.getElementById('patternsList');
         const empty = document.getElementById('patternsEmpty');
-        if (!box || !list) return;
+        if (!box) return;
         try {
             const res = await fetch('/api/copy-agent/patterns');
             const data = await res.json();
             const rows = data.patterns || [];
+            patternLibraryCache = data;
             box.style.display = 'block';
-            list.innerHTML = '';
             if (!rows.length) {
+                document.getElementById('patternsTableWrap').hidden = true;
                 if (empty) empty.hidden = false;
                 return;
             }
             if (empty) empty.hidden = true;
-            rows.forEach((row) => {
-                const p = document.createElement('p');
-                p.style.margin = '0 0 6px';
-                const sel7 = row.selection_count_7d != null ? '7日选型 ' + row.selection_count_7d : '';
-                const pass7 =
-                    row.selection_pass_rate_7d != null
-                        ? '过闸率 ' + Math.round(row.selection_pass_rate_7d * 100) + '%'
-                        : '';
-                p.textContent = [
-                    row.pattern_name,
-                    row.genre_label || row.genre,
-                    row.count + ' 个版本',
-                    sel7,
-                    pass7,
-                    row.motives_primary || '',
-                    row.hook_archetype || '',
-                ]
-                    .filter(Boolean)
-                    .join(' · ');
-                list.appendChild(p);
-            });
+            renderPatternsTable(data);
         } catch (err) {
             box.style.display = 'block';
+            document.getElementById('patternsTableWrap').hidden = true;
             if (empty) {
                 empty.hidden = false;
                 empty.textContent = '模式库加载失败';
@@ -666,6 +807,14 @@
     document.getElementById('learnAgainBtn').onclick = () => {
         document.getElementById('materialText').focus();
     };
+    const patternFilter = document.getElementById('patternFilterSearch');
+    if (patternFilter) {
+        patternFilter.addEventListener('input', () => {
+            if (patternLibraryCache.patterns?.length) {
+                renderPatternsTable(patternLibraryCache);
+            }
+        });
+    }
     loadHarness();
     loadRankingSettings();
     loadReport();

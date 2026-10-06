@@ -14,9 +14,10 @@ from typing import Any
 from loguru import logger
 
 from services.lip_sync.model_downloader import resolve_existing_model_path
+from src.utils.paths import get_resource_dir
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = get_resource_dir()
 WAV2LIP_ROOT = PROJECT_ROOT / "third_party" / "Wav2Lip"
 INFERENCE_SCRIPT = WAV2LIP_ROOT / "inference.py"
 

@@ -4,13 +4,13 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from services.copy_agent.card_schema import GENRES, card_from_json, is_v2_card
+from services.copy_agent.settings_store import get_settings
 from services.copy_agent.versions import labels_for_playbook_versions
 from src.db.models.playbook import CopyAgentJob, PatternCard, PlaybookVersion
 
@@ -73,7 +73,54 @@ def list_pattern_library(session: Session) -> dict[str, Any]:
         key=lambda row: (-int(row["count"]), row["pattern_name"]),
     )
     _attach_selection_stats(session, patterns, days=7)
-    return {"patterns": patterns, "total": len(patterns)}
+    settings = get_settings(session)
+    current_id = settings.current_playbook_version_id
+    _attach_version_summaries(session, patterns, current_id)
+    return {
+        "patterns": patterns,
+        "total": len(patterns),
+        "current_playbook_version_id": current_id,
+    }
+
+
+def _attach_version_summaries(
+    session: Session, patterns: list[dict[str, Any]], current_id: str | None
+) -> None:
+    all_ids: set[str] = set()
+    for row in patterns:
+        for vid in row.get("version_ids") or []:
+            if vid:
+                all_ids.add(str(vid))
+    labels = labels_for_playbook_versions(session, all_ids)
+    for row in patterns:
+        genre = str(row.get("genre") or "").strip() or "unknown"
+        name = str(row.get("pattern_name") or "").strip() or "未命名模式"
+        row["cluster_key"] = cluster_key_for(genre, name)
+        summaries: list[dict[str, Any]] = []
+        for vid in row.get("version_ids") or []:
+            vid = str(vid)
+            pv = session.get(PlaybookVersion, vid)
+            body = (pv.body or "").strip() if pv else ""
+            preview = body if len(body) <= 72 else body[:72] + "…"
+            meta = labels.get(vid, {})
+            summaries.append(
+                {
+                    "id": vid,
+                    "status": pv.status if pv else "missing",
+                    "trap_passed": bool(pv.trap_passed) if pv else False,
+                    "is_current": vid == current_id,
+                    "body_preview": preview,
+                    "pattern_name": str(meta.get("pattern_name") or ""),
+                }
+            )
+        summaries.sort(
+            key=lambda item: (
+                not item["is_current"],
+                item["status"] != "published",
+                item["id"],
+            )
+        )
+        row["versions"] = summaries
 
 
 def _attach_selection_stats(session: Session, patterns: list[dict[str, Any]], *, days: int) -> None:

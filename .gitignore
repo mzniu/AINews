@@ -66,7 +66,16 @@ config/render_templates.local.yaml
 config/content_prompts.local.yaml
 config/hot_radar.local.yaml
 config/desktop_runtime.local.yaml
+desktop/scripts/oss-upload.local.env
+desktop/scripts/tools/ossutil-upload.ini
 config/publishing_platforms.local.yaml
+
+# 成片自定义字体（不提交 TTF/OTF，仅保留说明）
+static/fonts/media/*
+!static/fonts/media/README.md
+!static/fonts/media/fonts.example.yaml
+!static/fonts/media/SourceHanSerifCN-*.otf
+!static/fonts/media/PingFangLaiJiangHuLangTi.ttf
 
 # 本地 UI 清理/迁移临时目录
 .tmp_purge_ui_data/

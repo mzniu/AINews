@@ -229,4 +229,5 @@ def test_model_error_marks_generation_fallback(db_session, monkeypatch):
     saved = json.loads(article.video_draft_json)
     assert saved["playbook_attribution"] == "generation_fallback"
     assert saved["playbook_version_id"] is None
+    assert saved.get("generation_error") == "model down"
     assert saved["main_line1"] == "旧稿"

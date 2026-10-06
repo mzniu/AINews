@@ -10,6 +10,9 @@ import {
 import {ClassicOverlayProps} from '../lib/types';
 import {hexToRgb} from '../lib/colors';
 import {fontStyles} from '../lib/fonts';
+import {fontStyleForId} from '../lib/mediaFonts';
+import type {MediaFontFace} from '../lib/types';
+import {useMediaFontFaces} from '../lib/useMediaFontFaces';
 import {mergeHighlightKeywords, splitHighlightSegments} from '../lib/text';
 import {
   ANIM_TYPES,
@@ -33,6 +36,8 @@ type ClipProps = {
   summaryKeywords: string[];
   titleBlock: React.ReactNode;
   backgroundImagePath: string;
+  summaryFontSize: number;
+  summaryFontStyle: React.CSSProperties;
 };
 
 const ClassicClip: React.FC<ClipProps> = ({
@@ -46,6 +51,8 @@ const ClassicClip: React.FC<ClipProps> = ({
   summaryKeywords,
   titleBlock,
   backgroundImagePath,
+  summaryFontSize,
+  summaryFontStyle,
 }) => {
   const frame = useCurrentFrame();
   const {fps, width, height} = useVideoConfig();
@@ -112,11 +119,11 @@ const ClassicClip: React.FC<ClipProps> = ({
             bottom: height * 0.1,
             opacity: summaryAlpha,
             color: '#FFFFFF',
-            fontSize: 34,
+            fontSize: summaryFontSize,
             lineHeight: 1.35,
             textAlign: 'center',
             textShadow: '0 2px 8px rgba(0,0,0,0.5)',
-            ...fontStyles.body,
+            ...summaryFontStyle,
           }}
         >
           {summaryLines.map((line, i) => {
@@ -148,6 +155,11 @@ export const ClassicOverlayVideo: React.FC<ClassicOverlayProps> = ({
   summaryHighlightKeywords = [],
   showSummary = true,
   titleFontSize = 60,
+  subtitleFontSize,
+  summaryFontSize = 34,
+  titleFontId,
+  subtitleFontId,
+  summaryFontId,
   titleYPercent = 12,
   mainLine1Color = '#FFFFFF',
   mainLine2Color = '#FFFFFF',
@@ -155,8 +167,15 @@ export const ClassicOverlayVideo: React.FC<ClassicOverlayProps> = ({
   subtitleTextColor = '#000000',
   coverImagePath,
   coverIntroDurationSec = 0,
+  mediaFontFaces,
 }) => {
   const {fps} = useVideoConfig();
+  useMediaFontFaces(mediaFontFaces);
+  const titleFont = fontStyleForId(titleFontId, 'title', mediaFontFaces);
+  const subtitleFont = fontStyleForId(subtitleFontId, 'subtitle', mediaFontFaces);
+  const summaryFont = fontStyleForId(summaryFontId, 'summary', mediaFontFaces);
+  const subSize = subtitleFontSize ?? Math.round(titleFontSize * 0.7);
+  const sumSize = summaryFontSize ?? 34;
   const keywords = mergeHighlightKeywords(summaryHighlightKeywords, tags);
   const introFrames =
     coverImagePath && coverIntroDurationSec > 0
@@ -171,7 +190,7 @@ export const ClassicOverlayVideo: React.FC<ClassicOverlayProps> = ({
         left: '8%',
         right: '8%',
         top: `${titleYPercent}%`,
-        ...fontStyles.title,
+        ...titleFont,
         fontSize: titleFontSize,
         lineHeight: 1.2,
         textShadow: '0 2px 8px rgba(0,0,0,0.45)',
@@ -183,13 +202,13 @@ export const ClassicOverlayVideo: React.FC<ClassicOverlayProps> = ({
         <div
           style={{
             marginTop: 12,
-            fontSize: Math.round(titleFontSize * 0.7),
+            fontSize: subSize,
             background: hexToRgb(subtitleBarColor, '#FFEB3B'),
             color: hexToRgb(subtitleTextColor, '#111111'),
             display: 'inline-block',
             padding: '4px 12px',
             borderRadius: 8,
-            fontWeight: 700,
+            ...subtitleFont,
           }}
         >
           {subtitle}
@@ -199,13 +218,13 @@ export const ClassicOverlayVideo: React.FC<ClassicOverlayProps> = ({
         <div
           style={{
             marginTop: 8,
-            fontSize: Math.round(titleFontSize * 0.63),
+            fontSize: Math.round(subSize * 0.9),
             background: hexToRgb(subtitleBarColor, '#FFEB3B'),
             color: hexToRgb(subtitleTextColor, '#111111'),
             display: 'inline-block',
             padding: '4px 12px',
             borderRadius: 8,
-            fontWeight: 700,
+            ...subtitleFont,
           }}
         >
           {subtitle2}
@@ -255,6 +274,8 @@ export const ClassicOverlayVideo: React.FC<ClassicOverlayProps> = ({
               summaryKeywords={keywords}
               titleBlock={titleBlock}
               backgroundImagePath={backgroundImagePath}
+              summaryFontSize={sumSize}
+              summaryFontStyle={summaryFont}
             />
           </Sequence>
         );

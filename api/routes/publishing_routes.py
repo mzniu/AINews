@@ -10,9 +10,12 @@ from typing import Optional
 
 import cv2
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from loguru import logger
 from fastapi.responses import Response
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from services.ingestion.db_retry import is_sqlite_locked, serialized_sqlite_write
 from api.schemas.publishing_models import (
     AccountStatusResponse,
     BindPublishedPostRequest,
@@ -20,6 +23,7 @@ from api.schemas.publishing_models import (
     CandidateListResponse,
     PurgeCandidatesRequest,
     PurgeCandidatesResponse,
+    PublishContentPreviewResponse,
     CandidateListItem,
     CreatePublishJobRequest,
     ExtractCoverRequest,
@@ -203,6 +207,10 @@ async def delete_account(account_id: str, db: Session = Depends(get_db)):
         if "不存在" in message:
             raise HTTPException(status_code=404, detail=message) from exc
         raise HTTPException(status_code=409, detail=message) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.exception("delete publisher account failed account_id={}", account_id)
+        raise HTTPException(status_code=500, detail=f"删除账号失败: {exc}") from exc
     return {"success": True, **summary}
 
 
@@ -343,6 +351,18 @@ async def create_job(body: CreatePublishJobRequest, db: Session = Depends(get_db
     return {"success": True, "job_id": job.id, "status": job.status}
 
 
+def _apply_publish_job_status_filter(query, status: Optional[str]):
+    if not status:
+        return query
+    raw = status.strip()
+    if "," in raw:
+        parts = [part.strip() for part in raw.split(",") if part.strip()]
+        if parts:
+            return query.filter(PublishJob.status.in_(parts))
+        return query
+    return query.filter(PublishJob.status == raw)
+
+
 @router.get("/jobs")
 async def list_jobs(
     status: Optional[str] = Query(None),
@@ -353,10 +373,10 @@ async def list_jobs(
 ):
     recover_stale_publish_jobs(db)
     query = db.query(PublishJob).order_by(PublishJob.created_at.desc())
-    if status:
-        query = query.filter_by(status=status)
+    query = _apply_publish_job_status_filter(query, status)
     if comment_status:
         query = query.filter(PublishJob.comment_status == comment_status)
+    total = query.count()
     rows = query.offset(offset).limit(limit).all()
     account_map: dict[str, PublisherAccount] = {}
     if rows:
@@ -370,6 +390,7 @@ async def list_jobs(
     return {
         "success": True,
         "jobs": [_job_to_response(row, account_map.get(row.account_id)) for row in rows],
+        "total": total,
     }
 
 
@@ -1038,6 +1059,36 @@ async def publishing_health(request: Request, db: Session = Depends(get_db)):
     )
 
 
+@router.get("/preview/candidate/{candidate_id}", response_model=PublishContentPreviewResponse)
+def preview_candidate_route(candidate_id: str, db: Session = Depends(get_db)):
+    from services.publishing.content_preview import (
+        ContentPreviewError,
+        preview_for_candidate,
+        raise_preview_http_error,
+    )
+
+    try:
+        payload = preview_for_candidate(db, candidate_id)
+    except ContentPreviewError as exc:
+        raise_preview_http_error(exc)
+    return PublishContentPreviewResponse(success=True, preview=payload)
+
+
+@router.get("/preview/job/{job_id}", response_model=PublishContentPreviewResponse)
+def preview_job_route(job_id: str, db: Session = Depends(get_db)):
+    from services.publishing.content_preview import (
+        ContentPreviewError,
+        preview_for_job,
+        raise_preview_http_error,
+    )
+
+    try:
+        payload = preview_for_job(db, job_id)
+    except ContentPreviewError as exc:
+        raise_preview_http_error(exc)
+    return PublishContentPreviewResponse(success=True, preview=payload)
+
+
 @router.get("/candidates", response_model=CandidateListResponse)
 def list_candidates_route(
     page: int = Query(1, ge=1),
@@ -1124,10 +1175,24 @@ def purge_candidates_route(body: PurgeCandidatesRequest, db: Session = Depends(g
 def skip_candidate_route(candidate_id: str, db: Session = Depends(get_db)):
     from services.publishing.candidate_queue import skip_candidate as skip_candidate_service
     try:
-        candidate = skip_candidate_service(db, candidate_id)
-        db.commit()
+
+        def _write() -> object:
+            candidate = skip_candidate_service(db, candidate_id)
+            db.commit()
+            return candidate
+
+        candidate = serialized_sqlite_write(_write)
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except OperationalError as exc:
+        db.rollback()
+        if is_sqlite_locked(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="database busy, retry shortly",
+            ) from exc
+        raise
     return CandidateActionResponse(success=True, candidate_id=candidate_id, status=candidate.status)
 
 
@@ -1137,11 +1202,25 @@ def enqueue_candidate_route(candidate_id: str, db: Session = Depends(get_db)):
     from services.ingestion.article_scorer import load_scoring_config
     try:
         config = load_scoring_config()
-        candidate = enqueue_candidate_service(db, candidate_id, config=config)
-        db.commit()
+
+        def _write() -> object:
+            candidate = enqueue_candidate_service(db, candidate_id, config=config)
+            db.commit()
+            return candidate
+
+        candidate = serialized_sqlite_write(_write)
     except ValueError as exc:
+        db.rollback()
         status = 404 if "not found" in str(exc).lower() else 400
         raise HTTPException(status_code=status, detail=str(exc)) from exc
+    except OperationalError as exc:
+        db.rollback()
+        if is_sqlite_locked(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="database busy, retry shortly",
+            ) from exc
+        raise
     return CandidateActionResponse(
         success=True,
         candidate_id=candidate_id,

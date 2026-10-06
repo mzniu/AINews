@@ -1,0 +1,8 @@
+[[permission]]
+identifier = "allow-update-commands"
+description = "AINews UpdateService gate and installer"
+commands.allow = [
+  "update_run_gate",
+  "update_download_install",
+  "update_app_info",
+]

@@ -27,7 +27,9 @@ from typing import Any
 
 from loguru import logger
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+from src.utils.paths import get_resource_dir
+
+PROJECT_ROOT = get_resource_dir()
 ECHOMIMIC_ROOT = PROJECT_ROOT / "third_party" / "echomimic_v2"
 INFER_SCRIPT = ECHOMIMIC_ROOT / "infer_acc.py"
 WEIGHTS_DIR = ECHOMIMIC_ROOT / "pretrained_weights"

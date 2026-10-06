@@ -1,5 +1,8 @@
 (function () {
     let ingestionState = { defaults: {}, worker: {}, sources: [] };
+    let ingestionDirty = false;
+    let ingestionLoaded = false;
+    let ingestionLoadSeq = 0;
 
     const $ = (id) => document.getElementById(id);
 
@@ -47,6 +50,11 @@
         return el.value === 'true';
     }
 
+    function markIngestionDirty() {
+        ingestionDirty = true;
+        setStatus('有未保存的修改', '');
+    }
+
     function renderStoryCluster(defaults) {
         const perf = defaults.ingest_performance || {};
         const cluster = defaults.story_cluster || {};
@@ -90,6 +98,16 @@
         $('maxImagesPerArticle').value = defaults.max_images_per_article ?? 20;
         $('downloadImages').value = String(defaults.download_images !== false);
         renderStoryCluster(defaults);
+    }
+
+    function escapeHtml(s) {
+        return String(s || '').replace(/[&<>"']/g, (c) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+        })[c]);
+    }
+
+    function escapeAttr(s) {
+        return escapeHtml(s).replace(/"/g, '&quot;');
     }
 
     function renderSources(sources) {
@@ -192,16 +210,32 @@
 
     function applyConfig(data) {
         ingestionState = data;
+        ingestionDirty = false;
         $('pollIntervalSec').value = (data.worker || {}).poll_interval_sec ?? 5;
         renderDefaults(data.defaults || {});
         renderSources(data.sources || []);
     }
 
-    async function loadIngestionSettings() {
+    async function loadIngestionSettings(force = false) {
+        if (ingestionDirty && !force) {
+            setStatus('有未保存的修改（切换标签不会丢弃；点保存或重新加载）', '');
+            return;
+        }
+        if (ingestionLoaded && !force) {
+            return;
+        }
+        const seq = ++ingestionLoadSeq;
         setStatus('加载中…');
         await loadWorkerHealth();
+        if (seq !== ingestionLoadSeq) {
+            return;
+        }
         const data = await api('/api/ingestion/settings');
+        if (seq !== ingestionLoadSeq || (ingestionDirty && !force)) {
+            return;
+        }
         applyConfig(data);
+        ingestionLoaded = true;
         setStatus(data.has_local_file ? '已加载爬取配置' : '使用默认模板（尚未保存本地覆盖）', 'ok');
     }
 
@@ -217,18 +251,41 @@
         setStatus(data.message || '爬取配置已保存', 'ok');
     }
 
-    function escapeHtml(s) {
-        return String(s || '').replace(/[&<>"']/g, (c) => ({
-            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-        })[c]);
+    function bindIngestionDirtyEvents() {
+        const mark = () => markIngestionDirty();
+        [
+            'defaultScheduleCron',
+            'pollIntervalSec',
+            'requestDelaySec',
+            'maxListPages',
+            'maxNewPerRun',
+            'stopAfterExisting',
+            'maxImagesPerArticle',
+            'downloadImages',
+            'storyClusterEnabled',
+            'storyClusterLlmOnIngest',
+            'autoLlmForSaOnIngest',
+            'storyClusterTitleThreshold',
+            'storyClusterGrayLow',
+            'storyClusterLlmMinConfidence',
+            'storyClusterHoursWindow',
+            'storyClusterEmbeddingEnabled',
+            'storyClusterEmbeddingMethod',
+        ].forEach((id) => {
+            $(id)?.addEventListener('change', mark);
+            $(id)?.addEventListener('input', mark);
+        });
     }
 
-    function escapeAttr(s) {
-        return escapeHtml(s).replace(/"/g, '&quot;');
-    }
+    bindIngestionDirtyEvents();
 
     window.loadIngestionSettings = loadIngestionSettings;
+    window.ingestionSettingsDirty = () => ingestionDirty;
 
     $('saveIngestionBtn')?.addEventListener('click', () => saveIngestionSettings().catch((e) => setStatus(e.message, 'error')));
-    $('reloadIngestionBtn')?.addEventListener('click', () => loadIngestionSettings().catch((e) => setStatus(e.message, 'error')));
+    $('reloadIngestionBtn')?.addEventListener('click', () => {
+        if (ingestionDirty && !window.confirm('有未保存的修改，确定重新加载？')) return;
+        ingestionLoaded = false;
+        loadIngestionSettings(true).catch((e) => setStatus(e.message, 'error'));
+    });
 })();

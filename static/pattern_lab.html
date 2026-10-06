@@ -6,6 +6,7 @@
     <title>AINews · 打法学习</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20260920a">
+    <link rel="stylesheet" href="/static/css/pattern_lab.css?v=20260927a">
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20260926a" defer></script>
 </head>
@@ -86,10 +87,32 @@
         <div id="patternsBox" class="card" style="padding:16px;margin-bottom:16px;display:none;">
             <h2>模式库</h2>
             <p style="font-size:13px;color:var(--text-muted,#64748b);margin:0 0 12px;">
-                按体裁与模式名合并历史拆卡结果。新拆卡时会写入 pattern_library.md 供智能体参考同类模式。
+                按体裁与模式名合并历史拆卡。Ranking 会从这里推荐打法；推荐不明显时使用下方配置的<strong>回退打法</strong>（全局默认）。
             </p>
-            <div id="patternsList"></div>
+            <div class="pattern-library-toolbar">
+                <p id="patternFallbackSummary" class="pattern-fallback-chip">回退打法：加载中…</p>
+                <input type="search" id="patternFilterSearch" class="form-control pattern-library-filter" placeholder="筛选模式名、体裁、钩子…" autocomplete="off">
+            </div>
+            <div id="patternsTableWrap" class="pattern-table-wrap" hidden>
+                <table class="pattern-table" aria-label="模式库">
+                    <thead>
+                        <tr>
+                            <th scope="col">模式</th>
+                            <th scope="col">体裁</th>
+                            <th scope="col">钩子</th>
+                            <th scope="col">传播动机</th>
+                            <th scope="col">卡片</th>
+                            <th scope="col">7 日选型</th>
+                            <th scope="col">过闸率</th>
+                            <th scope="col">回退打法</th>
+                        </tr>
+                    </thead>
+                    <tbody id="patternsTableBody"></tbody>
+                </table>
+            </div>
+            <div id="patternsList" hidden></div>
             <p id="patternsEmpty" hidden style="color:var(--text-muted,#64748b);">还没有 v2 模式卡，先完成一次拆卡。</p>
+            <p id="patternsFilterEmpty" hidden class="pattern-table-empty">没有匹配的模式，请调整筛选词。</p>
         </div>
         <div id="versionsBox" class="card" style="padding:16px;margin-bottom:16px;display:none;">
             <h2>打法版本</h2>
@@ -107,6 +130,6 @@
             <button type="button" id="learnAgainBtn" hidden>带着这些结果再学</button>
         </div>
     </div>
-    <script src="/static/js/pattern_lab.js?v=20260925b"></script>
+    <script src="/static/js/pattern_lab.js?v=20260927a"></script>
 </body>
 </html>

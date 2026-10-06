@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
@@ -32,6 +32,7 @@
             <button type="button" class="settings-tab" data-tab="ingestion">🕷️ 爬取设定</button>
             <button type="button" class="settings-tab" data-tab="hot-radar">📡 热榜雷达</button>
             <button type="button" class="settings-tab" data-tab="industry">🎯 我的垂类</button>
+            <button type="button" class="settings-tab" data-tab="about">ℹ️ 关于与更新</button>
         </nav>
 
         <div class="settings-content">
@@ -619,19 +620,44 @@
                 <div id="industryStatusBar" class="status-bar"></div>
             </div>
         </div>
+
+        <div id="panel-about" class="settings-panel" hidden>
+            <div class="card">
+                <h2>ℹ️ 关于 AINews</h2>
+                <p class="section-desc">版本与更新由桌面客户端连接 UpdateService；需联网登录后使用。</p>
+                <div class="form-grid">
+                    <div><strong>当前版本</strong><br><span id="appUpdateVersion">—</span></div>
+                    <div><strong>更新通道</strong><br><code id="appUpdateChannel">stable</code></div>
+                </div>
+                <p class="hint" id="appUpdateInstallHint"></p>
+                <pre id="appUpdateNotes" class="form-control" hidden style="white-space:pre-wrap;max-height:200px;overflow:auto;margin-top:12px;"></pre>
+                <div class="footer-actions" style="margin-top:1rem;">
+                    <button type="button" class="btn btn-outline" id="appUpdateCheckBtn">检查更新</button>
+                    <button type="button" class="btn" id="appUpdateInstallBtn" disabled title="请先检查更新">安装最新版</button>
+                </div>
+                <div id="appUpdateProgress" class="app-update-progress" hidden>
+                    <div class="app-update-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                        <div id="appUpdateProgressBar" class="app-update-progress-fill"></div>
+                    </div>
+                    <p id="appUpdateProgressLabel" class="hint app-update-progress-label"></p>
+                </div>
+                <div id="appUpdateStatusBar" class="status-bar"></div>
+            </div>
+        </div>
         </div>
     </div>
     <script src="/static/js/model_settings.js?v=20260813d"></script>
     <script src="/static/js/settings_content_prompts.js?v=20260815b"></script>
-    <script src="/static/js/settings_scoring.js?v=20260927a"></script>
+    <script src="/static/js/settings_scoring.js?v=20260927c"></script>
     <script src="/static/js/settings_image_scoring.js?v=20260814a"></script>
     <script src="/static/js/settings_render_templates.js?v=20260924a"></script>
     <script src="/static/js/settings_video_renderer.js?v=20260924d"></script>
-    <script src="/static/js/settings_ingestion.js?v=20260927a"></script>
+    <script src="/static/js/settings_ingestion.js?v=20260927c"></script>
     <script src="/static/js/settings_hot_radar.js?v=20260919a"></script>
     <script src="/static/js/settings_media_pipeline.js?v=20260813d"></script>
     <script src="/static/js/settings_token_usage.js?v=20260824a"></script>
     <script src="/static/js/settings_industry.js?v=20260919"></script>
-    <script src="/static/js/settings_tabs.js?v=20260924a"></script>
+    <script src="/static/js/settings_app_update.js?v=20261003b"></script>
+    <script src="/static/js/settings_tabs.js?v=20261001"></script>
 </body>
 </html>

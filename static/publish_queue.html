@@ -6,12 +6,14 @@
     <title>AINews · 发布队列</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20260917">
-    <link rel="stylesheet" href="/static/css/publish_queue.css?v=20260828a">
+    <link rel="stylesheet" href="/static/css/publish_queue.css?v=20261003a">
+    <link rel="stylesheet" href="/static/css/publish_content_preview.css?v=20260930c">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
+    <script src="/static/js/shared/publish_content_preview.js?v=20260930c"></script>
     <script src="/static/js/shared/embed.js?v=20260917b"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20260926a" defer></script>
-    <script src="/static/js/publish_queue.js?v=20260828a" defer></script>
+    <script src="/static/js/publish_queue.js?v=20261006a" defer></script>
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -58,6 +60,30 @@
                         </tr>
                     </thead>
                     <tbody id="queueTableBody">
+                        <tr><td colspan="6" class="empty-cell">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="soft-card">
+            <div class="panel-head">
+                <h2 class="panel-title">发布失败</h2>
+                <span class="small text-muted" id="failedJobsHint">最近失败的任务，可在此重试</span>
+            </div>
+            <div class="table-wrap">
+                <table class="queue-table">
+                    <thead>
+                        <tr>
+                            <th>标题</th>
+                            <th>平台</th>
+                            <th>失败原因</th>
+                            <th>失败时间</th>
+                            <th>重试</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="failedJobsTableBody">
                         <tr><td colspan="6" class="empty-cell">加载中…</td></tr>
                     </tbody>
                 </table>

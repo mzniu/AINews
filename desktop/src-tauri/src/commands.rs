@@ -1,11 +1,14 @@
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use crate::update::{read_or_create_device_id, UpdateConfig};
+use url::Url;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::auth::{AuthHealthDto, AuthService, AuthStatusDto};
 use crate::remotion_setup;
 use crate::remotion_setup::RemotionSetupStatusDto;
 use crate::runtime_setup;
 use crate::runtime_setup::RuntimeSetupStatusDto;
-use crate::{AppState, StartupDiagnosticsDto};
+use crate::{AppState, StartupDiagnosticsDto, dev_mode_enabled};
 
 fn emit_auth_status_changed(app: &AppHandle) {
     let _ = app.emit("auth://status-changed", ());
@@ -302,4 +305,128 @@ pub fn desktop_window_is_maximized(window: WebviewWindow) -> Result<bool, String
 #[tauri::command]
 pub fn ainews_open_devtools(window: WebviewWindow) {
     window.open_devtools();
+}
+
+#[tauri::command]
+pub fn update_app_info(state: State<'_, AppState>) -> crate::update::UpdateAppInfoDto {
+    use crate::update::{allows_auto_install, detect_install_kind, UpdateConfig};
+    crate::update::UpdateAppInfoDto {
+        version: state.app_version.clone(),
+        can_auto_install: allows_auto_install(detect_install_kind(&state.install_dir)),
+        update_channel: UpdateConfig::from_env().channel,
+    }
+}
+
+#[tauri::command]
+pub async fn update_run_gate(state: State<'_, AppState>) -> Result<crate::update::UpdateGateStatusDto, String> {
+    let verdict = crate::update::run_update_gate(
+        &state.user_data,
+        &state.install_dir,
+        &state.app_version,
+        dev_mode_enabled(),
+    )
+    .await?;
+    Ok(crate::update::gate_status_dto(
+        &verdict,
+        &state.install_dir,
+        &state.app_version,
+    ))
+}
+
+#[tauri::command]
+pub async fn update_download_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if !crate::update::allows_auto_install(crate::update::detect_install_kind(
+        &state.install_dir,
+    )) {
+        return Err("当前为便携安装，请从官网下载完整安装包进行升级".to_string());
+    }
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    crate::update::emit_update_progress(&app, "prepare", "正在准备更新…", 5, false);
+    state.shutdown_backend();
+
+    let device_id = read_or_create_device_id(&state.user_data)?;
+    let check_url = UpdateConfig::from_env().check_url(&state.app_version);
+    let endpoint = Url::parse(&check_url).map_err(|e| format!("更新地址无效: {e}"))?;
+    crate::update::emit_update_progress(&app, "check", "正在确认更新信息…", 10, false);
+    let updater = app
+        .updater_builder()
+        .endpoints(vec![endpoint])
+        .map_err(|e| e.to_string())?
+        .header("X-Device-Id", device_id)
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| format!("检查更新失败: {e}"))?;
+    let Some(update) = update else {
+        return Err("没有可用更新".to_string());
+    };
+    let target_version = update.version.clone();
+    crate::update::emit_update_progress(
+        &app,
+        "download",
+        format!("开始下载 {}…", target_version),
+        12,
+        false,
+    );
+    let app_dl = app.clone();
+    let install_dir = state.install_dir.clone();
+    let user_data = state.user_data.clone();
+    let last_emit = AtomicU8::new(255);
+    update
+        .download_and_install(
+            |chunk, total| {
+                let overall = match total {
+                    Some(t) if t > 0 => {
+                        let ratio = chunk as f64 / t as f64;
+                        (12.0 + ratio * 76.0).round() as u8
+                    }
+                    _ => 15,
+                };
+                let prev = last_emit.load(Ordering::Relaxed);
+                if overall <= prev && overall < 88 {
+                    return;
+                }
+                last_emit.store(overall, Ordering::Relaxed);
+                let label = match total {
+                    Some(t) if t > 0 => {
+                        let dl_pct = (chunk as f64 / t as f64 * 100.0).round() as u32;
+                        format!("正在下载 {}（约 {}%）…", target_version, dl_pct.min(100))
+                    }
+                    _ => format!("正在下载 {}…", target_version),
+                };
+                crate::update::emit_update_progress(&app_dl, "download", &label, overall, false);
+            },
+            || {
+                let st = app_dl.state::<AppState>();
+                st.shutdown_backend();
+                crate::update::stop_hosted_services_for_upgrade(&install_dir, &user_data);
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                crate::update::emit_update_progress(
+                    &app_dl,
+                    "install",
+                    "正在校验签名并安装，请勿关闭窗口…",
+                    92,
+                    false,
+                );
+            },
+        )
+        .await
+        .map_err(|e| format!("安装更新失败: {e}"))?;
+    crate::update::emit_update_progress(
+        &app,
+        "restart",
+        "安装完成，应用即将重启…",
+        100,
+        true,
+    );
+    app.restart();
+    #[allow(unreachable_code)]
+    Ok(())
 }

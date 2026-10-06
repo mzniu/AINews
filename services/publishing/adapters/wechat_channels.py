@@ -183,10 +183,12 @@ class WechatChannelsAdapter(CreatorCenterAdapter):
                         )
 
                 pause_publish_step(page, "点击发表")
+                sess.mark("click_publish", title=payload.title)
                 published = click_wechat_publish(
                     page,
                     timeout_ms=min(timeout_ms, 90_000),
                 )
+                sess.mark("publish_result", success=bool(published), url=page.url)
                 if not published:
                     upload_still_blocked = is_wechat_upload_blocked(page)
                     try:

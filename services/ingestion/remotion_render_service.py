@@ -242,6 +242,11 @@ def _build_classic_props(
         "summaryHighlightKeywords": draft.get("highlight_keywords") or [],
         "showSummary": bool(video_cfg.get("show_summary", True)),
         "titleFontSize": typo.get("title_font_size"),
+        "subtitleFontSize": typo.get("subtitle_font_size"),
+        "summaryFontSize": typo.get("summary_font_size"),
+        "titleFontId": typo.get("title_font_id"),
+        "subtitleFontId": typo.get("subtitle_font_id"),
+        "summaryFontId": typo.get("summary_font_id"),
         "titleYPercent": typo.get("title_y_percent"),
         "mainLine1Color": str(typo.get("main_line1_color") or "#FFFFFF"),
         "mainLine2Color": str(typo.get("main_line2_color") or "#FFFFFF"),
@@ -300,6 +305,47 @@ def _rel_asset_path(path: str, article_id: str = "shared", index: int = 0) -> st
     return _stage_asset(path, article_id=article_id, index=index)
 
 
+def _stage_remotion_font_faces(article_id: str, font_ids: list[str]) -> list[dict[str, Any]]:
+    from services.ingestion.media_fonts import (
+        build_remotion_font_face,
+        get_media_font,
+        is_builtin_remotion_font_id,
+        resolve_bundled_font_path,
+    )
+
+    public_root = remotion_project_dir() / "public"
+    faces: list[dict[str, Any]] = []
+    for fid in font_ids:
+        if is_builtin_remotion_font_id(fid):
+            continue
+        spec = get_media_font(fid)
+        if not spec:
+            continue
+        source = resolve_bundled_font_path(spec)
+        if not source:
+            continue
+        staged_dir = runtime_public_dir() / article_id / "fonts"
+        staged_dir.mkdir(parents=True, exist_ok=True)
+        dest = staged_dir / f"{fid}{source.suffix.lower()}"
+        if not dest.exists() or dest.stat().st_mtime < source.stat().st_mtime:
+            shutil.copy2(source, dest)
+        rel = dest.relative_to(public_root).as_posix()
+        faces.append(build_remotion_font_face(spec, source, rel))
+    return faces
+
+
+def _attach_media_font_faces(props: dict[str, Any], *, article_id: str, template: dict[str, Any] | None) -> None:
+    from services.ingestion.media_fonts import collect_typography_font_ids, resolve_typography_fonts
+
+    typo = resolve_typography_fonts((template or {}).get("typography") or {})
+    if template is not None and "template" in props:
+        merged = dict((props.get("template") or {}))
+        merged["typography"] = {**(merged.get("typography") or {}), **typo}
+        props["template"] = merged
+    font_ids = collect_typography_font_ids(typo)
+    props["mediaFontFaces"] = _stage_remotion_font_faces(article_id, font_ids)
+
+
 def render_with_remotion(
     *,
     article_id: str,
@@ -355,6 +401,8 @@ def render_with_remotion(
             cover_image_path=cover_path,
         )
         suffix = "classic"
+
+    _attach_media_font_faces(props, article_id=article_id, template=spec)
 
     out_dir = Config.ROOT_DIR / "data" / "videos"
     out_dir.mkdir(parents=True, exist_ok=True)

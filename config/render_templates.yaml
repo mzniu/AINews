@@ -11,6 +11,9 @@ templates:
       fps: 24
     background_image: static/imgs/bg.png
     typography:
+      title_font_id: noto_sans_sc_bold
+      subtitle_font_id: noto_sans_sc_bold
+      summary_font_id: noto_sans_sc
       title_font_size: 72
       subtitle_font_size: 68
       summary_font_size: 44
@@ -22,7 +25,8 @@ templates:
     video:
       show_summary: true
       summary_scroll_mode: line_uniform
-      max_selected_images: 4
+      max_selected_images: 5
+      min_selected_images: 3
       random_bgm: true
       bgm_dir: static/music
       prepend_cover_intro: true
@@ -30,9 +34,11 @@ templates:
       clip_durations_by_count:
         1: [7.0]
         2: [3.5, 3.5]
-        3: [2.5, 3.0, 3.0]
+        3: [3.0, 3.0, 3.0]
+        4: [2.5, 2.5, 2.5, 2.5]
+        5: [2.0, 2.0, 2.0, 2.0, 2.0]
       clip_sec_when_at_least:
-        count: 4
+        count: 6
         sec: 2.0
       fallback_clip_sec: 2.5
     cover:
@@ -49,6 +55,9 @@ templates:
       fps: 24
     background_image: static/imgs/templates/flash_news_violet/bg.png
     typography:
+      title_font_id: noto_sans_sc_bold
+      subtitle_font_id: noto_sans_sc_bold
+      summary_font_id: noto_sans_sc
       title_font_size: 72
       subtitle_font_size: 68
       summary_font_size: 44
@@ -62,7 +71,8 @@ templates:
     video:
       show_summary: true
       summary_scroll_mode: line_uniform
-      max_selected_images: 4
+      max_selected_images: 5
+      min_selected_images: 3
       random_bgm: true
       bgm_dir: static/music
       prepend_cover_intro: true
@@ -70,9 +80,11 @@ templates:
       clip_durations_by_count:
         1: [7.0]
         2: [3.5, 3.5]
-        3: [2.5, 3.0, 3.0]
+        3: [3.0, 3.0, 3.0]
+        4: [2.5, 2.5, 2.5, 2.5]
+        5: [2.0, 2.0, 2.0, 2.0, 2.0]
       clip_sec_when_at_least:
-        count: 4
+        count: 6
         sec: 2.0
       fallback_clip_sec: 2.5
     cover:
@@ -109,6 +121,9 @@ templates:
       footer_strip_prefixes:
         - 小牛说：
     typography:
+      title_font_id: noto_sans_sc_bold
+      subtitle_font_id: noto_serif_sc
+      summary_font_id: noto_sans_sc
       title_font_size: 64
       subtitle_font_size: 52
       brand_sub_font_size: 28
@@ -141,7 +156,8 @@ templates:
       title_right_pad_px: 20
     video:
       show_summary: false
-      max_selected_images: 4
+      max_selected_images: 5
+      min_selected_images: 3
       random_bgm: true
       bgm_dir: static/music
       prepend_cover_intro: true
@@ -175,9 +191,11 @@ templates:
       clip_durations_by_count:
         1: [7.0]
         2: [3.5, 3.5]
-        3: [2.5, 3.0, 3.0]
+        3: [3.0, 3.0, 3.0]
+        4: [2.5, 2.5, 2.5, 2.5]
+        5: [2.0, 2.0, 2.0, 2.0, 2.0]
       clip_sec_when_at_least:
-        count: 4
+        count: 6
         sec: 2.0
       fallback_clip_sec: 2.5
     cover:
@@ -216,6 +234,9 @@ templates:
       footer_strip_prefixes:
         - 小牛说：
     typography:
+      title_font_id: noto_sans_sc_bold
+      subtitle_font_id: noto_serif_sc
+      summary_font_id: noto_sans_sc
       title_font_size: 64
       subtitle_font_size: 52
       brand_sub_font_size: 28
@@ -254,7 +275,8 @@ templates:
       title_right_pad_px: 20
     video:
       show_summary: false
-      max_selected_images: 4
+      max_selected_images: 5
+      min_selected_images: 3
       random_bgm: true
       bgm_dir: static/music
       prepend_cover_intro: true
@@ -288,9 +310,11 @@ templates:
       clip_durations_by_count:
         1: [7.0]
         2: [3.5, 3.5]
-        3: [2.5, 3.0, 3.0]
+        3: [3.0, 3.0, 3.0]
+        4: [2.5, 2.5, 2.5, 2.5]
+        5: [2.0, 2.0, 2.0, 2.0, 2.0]
       clip_sec_when_at_least:
-        count: 4
+        count: 6
         sec: 2.0
       fallback_clip_sec: 2.5
     cover:

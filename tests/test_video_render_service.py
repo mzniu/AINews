@@ -13,11 +13,11 @@ def test_resolve_ingested_clip_durations_two_images():
 
 
 def test_resolve_ingested_clip_durations_three_images():
-    assert resolve_ingested_clip_durations(3) == [2.5, 3.0, 3.0]
+    assert resolve_ingested_clip_durations(3) == [3.0, 3.0, 3.0]
 
 
 def test_resolve_ingested_clip_durations_four_images():
-    assert resolve_ingested_clip_durations(4) == [2.0, 2.0, 2.0, 2.0]
+    assert resolve_ingested_clip_durations(4) == [2.5, 2.5, 2.5, 2.5]
 
 
 def test_resolve_ingested_clip_durations_five_images_repeats_gte_rule():
@@ -43,7 +43,7 @@ def test_resolve_ingested_clip_durations_reads_custom_template_table():
     }
     assert resolve_ingested_clip_durations(2, template=template) == [1.0, 2.0]
     assert resolve_ingested_clip_durations(1, template=template) == [4.0]
-    assert resolve_ingested_clip_durations(4, template=template) == [9.0, 9.0, 9.0, 9.0]
+    assert resolve_ingested_clip_durations(6, template=template) == [9.0] * 6
 
 
 @patch("services.ingestion.chronicle_render.render_chronicle_video")

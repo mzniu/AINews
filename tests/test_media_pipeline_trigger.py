@@ -10,12 +10,13 @@ from services.ingestion.media_pipeline_trigger import (
 
 
 def test_load_media_pipeline_config_defaults():
-    cfg = load_media_pipeline_config({})
+    cfg = load_media_pipeline_config({"post_score_automation": {"media_pipeline": {}}})
     assert cfg["enabled"] is True
     assert cfg["trigger"]["min_grade"] == "S"
     assert cfg["trigger"]["min_score"] == 80
     assert cfg["render_video"] is True
-    assert cfg["max_selected_images"] == 4
+    assert cfg["min_selected_images"] == 3
+    assert cfg["max_selected_images"] == 5
     assert cfg["background_image"] == "static/imgs/bg.png"
     assert cfg["cover_width"] == 1080
     assert cfg["cover_height"] == 1920

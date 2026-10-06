@@ -5,6 +5,8 @@ from sqlalchemy.orm import sessionmaker
 
 from services.publishing.job_recovery import (
     has_pending_qr_login,
+    load_stale_job_minutes,
+    recover_interrupted_publish_jobs,
     recover_stale_publish_jobs,
     recover_stale_qr_sessions,
 )
@@ -16,6 +18,40 @@ def _session():
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine)()
+
+
+def test_load_stale_job_minutes_at_least_upload_timeout_plus_buffer(monkeypatch):
+    monkeypatch.setattr(
+        "services.publishing.job_recovery.load_publishing_yaml",
+        lambda: {"defaults": {"stale_job_minutes": 15, "upload_timeout_sec": 600}},
+    )
+    assert load_stale_job_minutes() >= 25
+
+
+def test_recovers_uploading_to_pending_on_worker_restart():
+    session = _session()
+    session.add(
+        PublisherAccount(
+            id="a1",
+            platform="wechat_channels",
+            platform_uid="u1",
+            session_path="data/publish/sessions/a1.enc",
+        )
+    )
+    job = PublishJob(
+        id="j3",
+        account_id="a1",
+        video_path="data/videos/x.mp4",
+        title="t",
+        status="uploading",
+        started_at=datetime.utcnow() - timedelta(minutes=2),
+    )
+    session.add(job)
+    session.commit()
+    assert recover_interrupted_publish_jobs(session) == 1
+    session.refresh(job)
+    assert job.status == "pending"
+    assert job.started_at is None
 
 
 def test_marks_stale_uploading_job_failed():

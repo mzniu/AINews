@@ -106,11 +106,16 @@ def render_article_cover(
 
     img_width, img_height = bg_template.size
     temp_draw = ImageDraw.Draw(bg_template.copy())
-    typo = (template or {}).get("typography") or {}
+    from services.ingestion.media_fonts import resolve_typography_fonts
+
+    typo = resolve_typography_fonts((template or {}).get("typography") or {})
     title_font, subtitle_font, _ = _load_fonts(
         None,
         int(typo.get("title_font_size") or COVER_TITLE_FONT_SIZE),
         subtitle_font_size=int(typo.get("subtitle_font_size") or COVER_SUBTITLE_FONT_SIZE),
+        title_font_id=typo.get("title_font_id"),
+        subtitle_font_id=typo.get("subtitle_font_id"),
+        summary_font_id=typo.get("summary_font_id"),
     )
     margin, text_width, _ = resolve_title_box(img_width, template or {})
     main_title_lines, sub_title_lines = _resolve_animated_title_lines(

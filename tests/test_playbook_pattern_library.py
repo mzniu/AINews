@@ -81,6 +81,8 @@ def test_pattern_library_clusters_same_name(client, db_session):
     assert body["total"] == 1
     assert body["patterns"][0]["count"] == 2
     assert set(body["patterns"][0]["version_ids"]) == {"v1", "v2"}
+    assert "versions" in body["patterns"][0]
+    assert "current_playbook_version_id" in body
 
 
 def test_battle_report_pattern_rollups(db_session):

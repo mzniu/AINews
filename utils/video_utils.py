@@ -182,7 +182,17 @@ _TITLE_FONT_CANDIDATES: Dict[str, List[str]] = {
 
 
 def title_font_presets_for_api() -> List[Dict[str, str]]:
-    """供 GET /api/list-title-fonts 返回。"""
+    """供 GET /api/list-title-fonts 返回（含成片 media_fonts 目录）。"""
+    from services.ingestion.media_fonts import media_fonts_for_api
+
+    rows = media_fonts_for_api()
+    out: List[Dict[str, str]] = []
+    for row in rows:
+        if "title" not in (row.get("roles") or []):
+            continue
+        out.append({"key": str(row["id"]), "label": str(row.get("label") or row["id"])})
+    if out:
+        return out
     return [
         {"key": "msyhbd", "label": "微软雅黑 粗体"},
         {"key": "msyh", "label": "微软雅黑"},
@@ -235,8 +245,18 @@ def _load_fonts(
     title_font_size: Optional[int] = None,
     subtitle_font_size: Optional[int] = None,
     summary_font_size: Optional[int] = None,
+    *,
+    title_font_id: Optional[str] = None,
+    subtitle_font_id: Optional[str] = None,
+    summary_font_id: Optional[str] = None,
 ):
-    """加载字体，返回 (title_font, subtitle_font, summary_font)；主标题字形由 title_font_key 选择。"""
+    """加载字体，返回 (title_font, subtitle_font, summary_font)。
+
+    模板使用 title_font_id / subtitle_font_id / summary_font_id（见 config/media_fonts.yaml）。
+    title_font_key 为旧 API 兼容，与 title_font_id 二选一。
+    """
+    from services.ingestion.media_fonts import resolve_font_id, resolve_python_font_path
+
     _size = title_font_size if (title_font_size and 20 <= title_font_size <= 120) else TITLE_MAIN_FONT_SIZE
     _sub_size = (
         subtitle_font_size
@@ -248,28 +268,28 @@ def _load_fonts(
         if (summary_font_size and 20 <= summary_font_size <= 120)
         else 44
     )
-    title_font = _load_title_font_truetype(title_font_key, _size)
-    try:
-        p58 = _find_font_path(["msyhbd.ttc"]) or _find_font_path(["simhei.ttf"])
-        p40 = _find_font_path(["msyh.ttc"]) or _find_font_path(["simhei.ttf"])
-        if p58 and p40:
-            subtitle_font = ImageFont.truetype(p58, _sub_size)
-            summary_font = ImageFont.truetype(p40, _summary_size)
-            return title_font, subtitle_font, summary_font
-    except OSError:
-        pass
-    try:
-        p = _find_font_path(["simhei.ttf"])
-        if p:
-            return (
-                title_font,
-                ImageFont.truetype(p, _sub_size),
-                ImageFont.truetype(p, _summary_size),
-            )
-    except OSError:
-        pass
-    df = ImageFont.load_default()
-    return title_font, df, df
+
+    def _pil_for_role(font_id: Optional[str], role: str, size: int):
+        fid = resolve_font_id(font_id, role=role)
+        path = resolve_python_font_path(fid, role=role)
+        if path:
+            try:
+                return ImageFont.truetype(path, size)
+            except OSError:
+                pass
+        legacy_key = fid if fid in _TITLE_FONT_CANDIDATES else None
+        if legacy_key:
+            return _load_title_font_truetype(legacy_key, size)
+        if str(fid).startswith("noto"):
+            legacy_key = "msyhbd" if role in ("title", "subtitle") else "msyh"
+            return _load_title_font_truetype(legacy_key, size)
+        return _load_title_font_truetype(title_font_key or "msyhbd", size)
+
+    title_ref = title_font_id or title_font_key
+    title_font = _pil_for_role(title_ref, "title", _size)
+    subtitle_font = _pil_for_role(subtitle_font_id, "subtitle", _sub_size)
+    summary_font = _pil_for_role(summary_font_id, "summary", _summary_size)
+    return title_font, subtitle_font, summary_font
 
 
 def _wrap_text(text, font, max_width, draw_obj):

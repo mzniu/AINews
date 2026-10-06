@@ -4,6 +4,9 @@
     let selectedId = '';
     let currentSpec = null;
     let currentSchema = { groups: [], fields: [] };
+    let mediaFonts = [];
+    let mediaFontDefaults = {};
+    let mediaFontPresets = [];
     let coverTimer = 0;
     let coverAbort = null;
     let syncing = false;
@@ -217,6 +220,36 @@
             }).join('');
             return `<select class="form-control" data-path="${path}" data-widget="enum">${options}</select>`;
         }
+        if (widget === 'font_preset') {
+            const current = String(value ?? '');
+            const options = (mediaFontPresets || [])
+                .map((row) => {
+                    const selected = current === String(row.id) ? ' selected' : '';
+                    return `<option value="${escapeHtml(row.id)}"${selected}>${escapeHtml(row.label || row.id)}</option>`;
+                })
+                .join('');
+            return `<select class="form-control" data-path="${path}" data-widget="font_preset">
+                <option value="">— 不选预设 —</option>
+                ${options}
+            </select>`;
+        }
+        if (widget === 'font_id') {
+            const role = path.includes('title_font') ? 'title' : path.includes('subtitle_font') ? 'subtitle' : 'summary';
+            const defaultId = mediaFontDefaults[`${role}_font_id`] || '';
+            const current = String(value ?? defaultId ?? '');
+            const options = (mediaFonts || [])
+                .filter((row) => !row.roles || !row.roles.length || row.roles.includes(role))
+                .map((row) => {
+                    const selected = current === String(row.id) ? ' selected' : '';
+                    const hint = row.available ? '' : '（未安装）';
+                    return `<option value="${escapeHtml(row.id)}"${selected}>${escapeHtml(row.label || row.id)}${escapeHtml(hint)}</option>`;
+                })
+                .join('');
+            const emptyOpt = current && !(mediaFonts || []).some((r) => String(r.id) === current)
+                ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（自定义）</option>`
+                : '';
+            return `<select class="form-control" data-path="${path}" data-widget="font_id">${emptyOpt}${options}</select>`;
+        }
         if (widget === 'color') {
             const hex = /^#[0-9A-Fa-f]{6}$/.test(String(value || '')) ? String(value) : '#000000';
             return `<div class="render-template-color-row">
@@ -298,6 +331,18 @@
         return (currentSchema.fields || []).find((item) => item.path === path);
     }
 
+    function applyFontPreset(presetId) {
+        if (!currentSpec || !presetId) return;
+        const preset = (mediaFontPresets || []).find((row) => String(row.id) === String(presetId));
+        if (!preset) return;
+        if (!currentSpec.typography) currentSpec.typography = {};
+        currentSpec.typography.font_preset = presetId;
+        if (preset.title_font_id) currentSpec.typography.title_font_id = preset.title_font_id;
+        if (preset.subtitle_font_id) currentSpec.typography.subtitle_font_id = preset.subtitle_font_id;
+        if (preset.summary_font_id) currentSpec.typography.summary_font_id = preset.summary_font_id;
+        renderForm();
+    }
+
     function applyControl(target) {
         const path = target.getAttribute('data-path');
         if (!path || !currentSpec) return;
@@ -309,6 +354,9 @@
         else value = coerceFieldValue(field, target.value, target.checked);
         if (value === null && (widget === 'number' || widget === 'percent')) return;
         setPath(currentSpec, path, value);
+        if (widget === 'font_preset' && value) {
+            applyFontPreset(value);
+        }
         if (widget === 'color' || widget === 'color-text') {
             const form = $('renderTemplateForm');
             form?.querySelectorAll(`[data-path="${path}"]`).forEach((el) => {
@@ -424,9 +472,25 @@
         }
     }
 
+    async function loadMediaFonts() {
+        try {
+            const resp = await fetch('/api/ingestion/media-fonts');
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
+            mediaFonts = data.fonts || [];
+            mediaFontDefaults = data.defaults || {};
+            mediaFontPresets = data.presets || [];
+        } catch (err) {
+            console.warn('加载字体目录失败', err);
+            mediaFonts = [];
+            mediaFontDefaults = {};
+        }
+    }
+
     async function loadRenderTemplateSettings() {
         setStatus('加载中…');
         refreshRenderTemplateEngineBanner();
+        await loadMediaFonts();
         try {
             const resp = await fetch('/api/ingestion/render-templates');
             const data = await resp.json();

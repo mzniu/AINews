@@ -4,6 +4,7 @@ import pytest
 from services.ingestion.settings import (
     build_local_from_public,
     extract_defaults_for_local,
+    load_ingestion_local,
     merge_ingestion_config,
     public_ingestion_settings,
     save_ingestion_local,
@@ -13,6 +14,45 @@ from services.ingestion.settings import (
 @pytest.fixture(autouse=True)
 def _disable_effective_ingestion_overlay(monkeypatch):
     monkeypatch.setenv("AINEWS_DISABLE_EFFECTIVE_CONFIG", "1")
+
+
+def test_merge_local_ignores_null_overrides(tmp_path, monkeypatch):
+    from services.ingestion import settings as mod
+
+    base_path = tmp_path / "ingestion_sources.yaml"
+    local_path = tmp_path / "ingestion.local.yaml"
+    base_path.write_text(
+        """
+version: 1
+defaults:
+  max_list_pages: 2
+  stop_after_existing: 5
+sources:
+  - id: aitnt_travel
+    display_name: AITNT
+    enabled: true
+""".strip(),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mod, "INGESTION_BASE_PATH", base_path)
+    monkeypatch.setattr(mod, "INGESTION_LOCAL_PATH", local_path)
+    local_path.write_text(
+        """
+version: 1
+sources:
+  aitnt_travel:
+    max_list_pages: null
+    stop_after_existing: null
+""".strip(),
+        encoding="utf-8",
+    )
+    merged = mod.load_merged_ingestion_config()
+    from services.ingestion.registry import merge_source_config
+
+    defaults = mod.normalize_ingestion_defaults(merged.get("defaults"))
+    src = merge_source_config(merged["sources"][0], defaults)
+    assert src["max_list_pages"] == 2
+    assert src["stop_after_existing"] == 5
 
 
 def test_merge_local_overrides_source_fields(tmp_path, monkeypatch):
@@ -106,3 +146,101 @@ def test_extract_defaults_for_local_persists_story_cluster():
     assert extracted["ingest_performance"]["story_cluster_llm_on_ingest"] is True
     assert extracted["story_cluster"]["title_threshold"] == 0.68
     assert extracted["story_cluster"]["embedding"]["method"] == "api"
+
+
+def test_partial_payload_does_not_reset_story_cluster(tmp_path, monkeypatch):
+    from services.ingestion import settings as mod
+
+    base_path = tmp_path / "ingestion_sources.yaml"
+    local_path = tmp_path / "ingestion.local.yaml"
+    base_path.write_text("version: 1\ndefaults: {}\nsources: []\n", encoding="utf-8")
+    monkeypatch.setattr(mod, "INGESTION_BASE_PATH", base_path)
+    monkeypatch.setattr(mod, "INGESTION_LOCAL_PATH", local_path)
+
+    save_ingestion_local(
+        build_local_from_public(
+            {
+                "version": 1,
+                "worker": {"poll_interval_sec": 5},
+                "defaults": {
+                    "ingest_performance": {"story_cluster_llm_on_ingest": True},
+                    "story_cluster": {"title_threshold": 0.65, "hours_window": 100},
+                },
+                "sources": [],
+            }
+        )
+    )
+    save_ingestion_local(
+        build_local_from_public(
+            {
+                "version": 1,
+                "worker": {"poll_interval_sec": 5},
+                "defaults": {"request_delay_sec": 3},
+                "sources": [],
+            }
+        )
+    )
+    local = load_ingestion_local()
+    assert local["defaults"]["story_cluster"]["title_threshold"] == 0.65
+    assert local["defaults"]["ingest_performance"]["story_cluster_llm_on_ingest"] is True
+    assert local["defaults"]["request_delay_sec"] == 3
+
+
+def test_local_story_cluster_wins_over_stale_effective_defaults(tmp_path, monkeypatch):
+    from services.industry.config_loader import write_effective_cache
+    from services.ingestion import settings as mod
+
+    base_path = tmp_path / "ingestion_sources.yaml"
+    local_path = tmp_path / "ingestion.local.yaml"
+    base_path.write_text(
+        """
+version: 1
+defaults:
+  ingest_performance:
+    story_cluster_llm_on_ingest: false
+sources:
+  - id: kr36_ai
+    display_name: 36氪
+    enabled: true
+""".strip(),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mod, "INGESTION_BASE_PATH", base_path)
+    monkeypatch.setattr(mod, "INGESTION_LOCAL_PATH", local_path)
+    monkeypatch.setenv("AINEWS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AINEWS_DISABLE_EFFECTIVE_CONFIG", raising=False)
+    from src.utils.paths import get_data_dir
+
+    get_data_dir.cache_clear()
+
+    save_ingestion_local(
+        build_local_from_public(
+            {
+                "version": 1,
+                "worker": {"poll_interval_sec": 5},
+                "defaults": {
+                    "ingest_performance": {"story_cluster_llm_on_ingest": True},
+                    "story_cluster": {"title_threshold": 0.68},
+                },
+                "sources": [],
+            }
+        )
+    )
+    write_effective_cache(
+        "tech/ai",
+        {
+            "ingestion": {
+                "defaults": {
+                    "ingest_performance": {"story_cluster_llm_on_ingest": False},
+                    "story_cluster": {"title_threshold": 0.72},
+                },
+                "sources": [],
+            }
+        },
+        manifest_hash="stale",
+    )
+    monkeypatch.setenv("AINEWS_ACTIVE_INDUSTRY_ID", "tech/ai")
+
+    public = public_ingestion_settings()
+    assert public["defaults"]["ingest_performance"]["story_cluster_llm_on_ingest"] is True
+    assert public["defaults"]["story_cluster"]["title_threshold"] == 0.68

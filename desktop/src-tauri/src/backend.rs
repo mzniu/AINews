@@ -282,9 +282,6 @@ pub fn resolve_playwright_browsers_path(install_dir: &Path, data_dir: &Path) -> 
             return Some(bundled);
         }
     }
-    if user.exists() || data_dir.exists() {
-        return Some(user);
-    }
     None
 }
 
@@ -314,19 +311,48 @@ fn playwright_chromium_ready(browsers_dir: &Path) -> bool {
 /// When install dir is not writable (Program Files), skip the write and use PYTHONHOME.
 pub fn ensure_bundled_python_config(venv_root: &Path) -> Result<PyvenvRepairOutcome, String> {
     let cfg_path = venv_root.join("pyvenv.cfg");
-    if !cfg_path.is_file() {
+    let home = canonical_path(venv_root);
+
+    let interpreter = home.join("python.exe");
+    if !interpreter.is_file() {
+        if cfg_path.is_file() {
+            return Err(format!(
+                "内置 Python 缺少 python.exe（{}）。请重新安装完整安装包。",
+                interpreter.display()
+            ));
+        }
         return Ok(PyvenvRepairOutcome::Ok);
     }
 
-    let home = canonical_path(venv_root);
-    let home_display = home.to_string_lossy();
+    let default_version = "3.11.9";
+    let home_line = home.to_string_lossy().into_owned();
+    let home_env = home.clone();
+    let write_cfg = |version: &str, include_system: &str| -> Result<PyvenvRepairOutcome, String> {
+        let new_cfg = format!(
+            "home = {home}\ninclude-system-site-packages = {include_system}\nversion = {version}\n",
+            home = home_line,
+            include_system = include_system,
+            version = version,
+        );
+        match std::fs::write(&cfg_path, new_cfg) {
+            Ok(()) => Ok(PyvenvRepairOutcome::Repaired),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+                Ok(PyvenvRepairOutcome::ReadOnlyUseEnv(home_env.clone()))
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    };
+
+    if !cfg_path.is_file() {
+        return write_cfg(default_version, "false");
+    }
 
     let text = std::fs::read_to_string(&cfg_path).map_err(|e| e.to_string())?;
     if pyvenv_home_matches_venv(&text, venv_root) {
         return Ok(PyvenvRepairOutcome::Ok);
     }
 
-    let mut version = String::from("3.11.0");
+    let mut version = String::from(default_version);
     let mut include_system = String::from("false");
     for line in text.lines() {
         let trimmed = line.trim();
@@ -338,28 +364,7 @@ pub fn ensure_bundled_python_config(venv_root: &Path) -> Result<PyvenvRepairOutc
         }
     }
 
-    let interpreter = home.join("python.exe");
-    if !interpreter.is_file() {
-        return Err(format!(
-            "内置 Python 缺少 python.exe（{}）。请重新安装完整安装包。",
-            interpreter.display()
-        ));
-    }
-
-    let new_cfg = format!(
-        "home = {home}\ninclude-system-site-packages = {include_system}\nversion = {version}\n",
-        home = home_display,
-        include_system = include_system,
-        version = version,
-    );
-
-    match std::fs::write(&cfg_path, new_cfg) {
-        Ok(()) => Ok(PyvenvRepairOutcome::Repaired),
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-            Ok(PyvenvRepairOutcome::ReadOnlyUseEnv(home))
-        }
-        Err(e) => Err(e.to_string()),
-    }
+    write_cfg(&version, &include_system)
 }
 
 pub fn repair_bundled_python(venv_root: &Path) -> Result<(), String> {
@@ -555,6 +560,7 @@ pub fn spawn_backend(
     port: u16,
     cloud_access_token: Option<&str>,
     app_version: &str,
+    ingestion_database_url: Option<&str>,
 ) -> std::io::Result<BackendProcess> {
     let launch = prepare_python_runtime(python)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
@@ -607,6 +613,9 @@ pub fn spawn_backend(
         .env("AINEWS_DATA_DIR", data_dir)
         .env("AINEWS_RESOURCE_DIR", app_dir)
         .env("PORT", port.to_string());
+    if let Some(url) = ingestion_database_url.filter(|u| !u.is_empty()) {
+        cmd.env("INGESTION_DATABASE_URL", url);
+    }
     if !app_version.is_empty() {
         cmd.env("AINEWS_APP_VERSION", app_version);
     }
@@ -818,7 +827,9 @@ pub fn wait_for_health(
     port: u16,
     timeout: Duration,
     backend: &mut BackendProcess,
+    progress_app: Option<&tauri::AppHandle>,
 ) -> Result<(), String> {
+    use crate::startup_progress;
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
@@ -826,7 +837,24 @@ pub fn wait_for_health(
     let url = format!("http://127.0.0.1:{port}/api/health");
     let log_path = backend.log_path.clone();
     let start = Instant::now();
+    let mut last_progress_emit = Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .unwrap_or_else(Instant::now);
     while start.elapsed() < timeout {
+        if last_progress_emit.elapsed() >= Duration::from_secs(1) {
+            last_progress_emit = Instant::now();
+            let elapsed = start.elapsed().as_secs_f32();
+            let cap = timeout.as_secs_f32().max(1.0);
+            let ratio = (elapsed / cap).clamp(0.0, 1.0);
+            let percent = 70u8 + ((ratio * 18.0) as u8);
+            startup_progress::emit(
+                progress_app,
+                "backend",
+                "正在等待服务响应…",
+                percent,
+                false,
+            );
+        }
         if let Some(child) = backend.child.as_mut() {
             if let Ok(Some(status)) = child.try_wait() {
                 let tail = read_log_tail(&log_path, 12);

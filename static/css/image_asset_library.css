@@ -1,0 +1,315 @@
+.image-asset-shell {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 1.25rem 1rem 2rem;
+}
+
+.image-asset-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.image-asset-header h1 {
+    margin: 0 0 0.35rem;
+    font-size: 1.6rem;
+    color: var(--app-off-white);
+}
+
+.image-asset-lead {
+    margin: 0;
+    color: var(--app-text-soft);
+    font-size: 0.95rem;
+}
+
+.image-asset-meta {
+    margin-bottom: 1rem;
+    padding: 1rem 1.1rem;
+}
+
+.image-asset-meta .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.75rem 1rem;
+}
+
+.image-asset-meta .meta-label {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--meta-label-text);
+    margin-bottom: 0.15rem;
+}
+
+.image-asset-toolbar {
+    margin-bottom: 1rem;
+    padding: 1rem 1.1rem;
+}
+
+.image-asset-toolbar .toolbar-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(120px, 1fr));
+    gap: 0.75rem 1rem;
+    align-items: end;
+}
+
+.toolbar-field-grow {
+    min-width: 0;
+}
+
+.image-asset-result-hint {
+    margin: 0.75rem 0 0;
+    font-size: 0.85rem;
+    color: var(--app-text-soft);
+}
+
+.image-asset-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 0.85rem;
+}
+
+.image-asset-card {
+    display: flex;
+    flex-direction: column;
+    background: var(--app-card-solid);
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-lg);
+    overflow: hidden;
+    cursor: pointer;
+    text-align: left;
+    padding: 0;
+    color: inherit;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.image-asset-card:hover,
+.image-asset-card:focus-visible {
+    border-color: rgba(168, 196, 255, 0.55);
+    box-shadow: var(--app-shadow-soft);
+    outline: none;
+}
+
+.image-asset-thumb-wrap {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    background: #00072d;
+}
+
+.image-asset-thumb-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.image-asset-thumb-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    font-size: 0.8rem;
+    color: var(--app-text-soft);
+    padding: 0.5rem;
+    text-align: center;
+}
+
+.image-asset-badges {
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.image-asset-body {
+    padding: 0.55rem 0.65rem 0.7rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-height: 4.5rem;
+}
+
+.image-asset-desc {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.35;
+    color: var(--app-text-soft);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.image-asset-title {
+    margin: 0;
+    font-size: 0.72rem;
+    color: var(--meta-label-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.image-asset-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    margin-top: 1.25rem;
+}
+
+.image-asset-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    padding: 2.5rem 1rem;
+    color: var(--app-text-soft);
+}
+
+.app-page .image-preview-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 2400;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+.app-page .image-preview-modal[hidden] {
+    display: none;
+}
+
+.app-page .image-preview-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 7, 45, 0.72);
+    backdrop-filter: blur(10px);
+}
+
+.app-page .image-preview-dialog {
+    position: relative;
+    width: min(1080px, 96vw);
+    max-height: 90vh;
+    overflow: auto;
+    background: var(--app-card-solid);
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-xl);
+    box-shadow: var(--app-shadow-soft);
+    padding: 20px 22px 24px;
+}
+
+.app-page .image-preview-close {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(18, 52, 153, 0.45);
+    color: var(--app-off-white);
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.app-page .image-preview-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr);
+    gap: 20px;
+    align-items: start;
+}
+
+.app-page .image-preview-media img {
+    display: block;
+    width: 100%;
+    max-height: 72vh;
+    object-fit: contain;
+    border-radius: var(--app-radius-lg);
+    background: #00072d;
+}
+
+.app-page .image-preview-meta h3 {
+    margin: 0 36px 12px 0;
+    font-size: 18px;
+}
+
+.app-page .image-preview-meta h4 {
+    margin: 16px 0 8px;
+    font-size: 13px;
+    color: var(--app-text-soft);
+}
+
+.app-page .image-preview-article-link {
+    margin: 0 0 10px;
+    font-size: 13px;
+}
+
+.app-page .image-preview-article-link a {
+    color: #93c5fd;
+}
+
+.app-page .image-preview-score-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.app-page .image-preview-flags,
+.app-page .image-preview-verdict,
+.app-page .image-preview-desc {
+    margin: 0 0 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--app-text-soft);
+}
+
+.app-page .image-preview-dims {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.app-page .image-preview-dims li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--app-border);
+    font-size: 13px;
+}
+
+.app-page .image-preview-dims li p {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 12px;
+    color: var(--meta-label-text);
+}
+
+@media (max-width: 960px) {
+    .image-asset-meta .meta-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .image-asset-toolbar .toolbar-grid {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .app-page .image-preview-layout {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 560px) {
+    .image-asset-meta .meta-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .image-asset-toolbar .toolbar-grid {
+        grid-template-columns: 1fr;
+    }
+}

@@ -7,9 +7,11 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+import src.db.models.ingestion  # noqa: F401 — FK from auto_publish_candidates
+
 from services.publishing.account_delete import AccountDeleteError, delete_publisher_account
 from src.db.engine import Base
-from src.db.models.publishing import PublishJob, PublishLog, PublisherAccount
+from src.db.models.publishing import CommentInbox, PublishJob, PublishLog, PublisherAccount
 from src.db.models.publishing_metrics import PublishPostMetricSnapshot
 
 
@@ -78,6 +80,29 @@ def test_delete_publisher_account_blocks_uploading_job():
         delete_publisher_account(session, account_id)
 
     assert session.get(PublisherAccount, account_id) is not None
+
+
+def test_delete_publisher_account_with_comment_inbox():
+    session = _session()
+    account_id = _seed_account_with_job(session)
+    session.add(
+        CommentInbox(
+            id="inbox1",
+            account_id=account_id,
+            platform="wechat_channels",
+            platform_post_id="post1",
+            platform_comment_id="c1",
+            publish_job_id="job_del",
+            content="hi",
+        )
+    )
+    session.commit()
+
+    summary = delete_publisher_account(session, account_id)
+
+    assert summary["comment_inbox_deleted"] == 1
+    assert session.get(PublisherAccount, account_id) is None
+    assert session.query(CommentInbox).count() == 0
 
 
 def test_delete_publisher_account_not_found():

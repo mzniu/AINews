@@ -9,8 +9,10 @@ import urllib.request
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from src.utils.paths import get_resource_dir
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+PROJECT_ROOT = get_resource_dir()
 DEFAULT_WAV2LIP_MODEL_PATH = PROJECT_ROOT / "models" / "wav2lip" / "Wav2Lip_GAN.pth"
 DEFAULT_WAV2LIP_URLS: Sequence[str] = (
     os.getenv("WAV2LIP_MODEL_URL", "").strip(),

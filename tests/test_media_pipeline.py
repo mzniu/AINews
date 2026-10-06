@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from services.ingestion.media_pipeline import run_media_pipeline
+from services.ingestion.video_image_selection import VideoImageSelectionResult
 from src.db.engine import get_session_factory, init_db
 from src.db.models.ingestion import ArticleImage, IngestedArticle, IngestionSource
 
@@ -34,9 +35,10 @@ def db_session(tmp_path, monkeypatch):
     monkeypatch.setenv("INGESTION_DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
     monkeypatch.setenv("AINEWS_DATA_DIR", str(data_dir))
     get_data_dir.cache_clear()
-    img_path = data_dir / "ingested/src1/art_pipe/images/img_001.jpg"
-    img_path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (800, 600), color="green").save(img_path)
+    img_dir = data_dir / "ingested/src1/art_pipe/images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("img_001.jpg", "img_002.jpg", "img_003.jpg"):
+        Image.new("RGB", (800, 600), color="green").save(img_dir / name)
     init_db()
     factory = get_session_factory()
     session = factory()
@@ -74,6 +76,31 @@ def db_session(tmp_path, monkeypatch):
     session.commit()
     yield session
     session.close()
+
+
+@pytest.fixture(autouse=True)
+def _stub_flash_image_selection(monkeypatch):
+    def _fake(session, article, **kwargs):
+        images = [
+            {
+                "local_path": f"/data/ingested/src1/art_pipe/images/img_00{i}.jpg",
+                "relevance_grade": "A" if i == 1 else "B",
+                "url": f"https://cdn.example.com/{i}.jpg",
+                "source_id": f"img{i}",
+                "source_type": "article_image",
+            }
+            for i in range(1, 4)
+        ]
+        max_count = int(kwargs.get("max_count") or 4)
+        min_count = int(kwargs.get("min_count") or 3)
+        picked = images[:max_count]
+        ok = len(picked) >= min_count
+        return VideoImageSelectionResult(ok=ok, images=picked if ok else [])
+
+    monkeypatch.setattr(
+        "services.ingestion.media_pipeline.select_video_flash_images",
+        _fake,
+    )
 
 
 @patch("services.ingestion.media_pipeline.render_ingested_video")
@@ -428,7 +455,7 @@ def test_pipeline_rewrites_paths_if_cleared_after_checkpoint(
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
-def test_pipeline_falls_back_to_pool_when_auto_selected_empty(
+def test_pipeline_skips_video_when_ab_selection_empty(
     mock_score,
     mock_content,
     mock_prepare,
@@ -469,13 +496,20 @@ def test_pipeline_falls_back_to_pool_when_auto_selected_empty(
     mock_render.return_value = {"success": True, "video_path": "/data/videos/fallback.mp4"}
     mock_cover.return_value = {"success": True, "cover_path": "/data/covers/fallback.jpg"}
 
+    monkeypatch.setattr(
+        "services.ingestion.media_pipeline.select_video_flash_images",
+        lambda *a, **k: VideoImageSelectionResult(
+            ok=False,
+            images=[],
+            reason="无法制作视频：未找到任何 A/B 级可渲染配图。",
+        ),
+    )
+
     result = run_media_pipeline(db_session, "art_pipe")
 
-    assert result["success"] is True
-    assert result["video_rendered"] is True
-    mock_render.assert_called_once()
-    image_paths = mock_render.call_args.kwargs.get("image_paths") or mock_render.call_args[1].get("image_paths")
-    assert image_paths
+    assert result["video_rendered"] is False
+    assert result["steps"]["render_video"]["skipped"] is True
+    mock_render.assert_not_called()
     get_data_dir.cache_clear()
 
 
@@ -541,7 +575,19 @@ def test_pipeline_uses_cleaned_paths_and_picks_cover_once(
 
     mock_clean.side_effect = _clean
 
-    result = run_media_pipeline(db_session, "art_pipe")
+    hero_frames = []
+    for idx in range(1, 4):
+        frame = dict(hero)
+        frame["url"] = f"https://cdn.example/hero{idx}.jpg"
+        frame["source_id"] = f"hero{idx}"
+        frame["relevance_grade"] = "A" if idx == 1 else "B"
+        hero_frames.append(frame)
+
+    with patch(
+        "services.ingestion.media_pipeline.select_video_flash_images",
+        return_value=VideoImageSelectionResult(ok=True, images=hero_frames),
+    ):
+        result = run_media_pipeline(db_session, "art_pipe")
     assert result["success"] is True
     assert mock_pick_cover.call_count == 1
     sent_images = mock_render.call_args.kwargs["image_paths"]

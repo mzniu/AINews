@@ -19,6 +19,8 @@ def test_pattern_lab_install_copy_has_no_engineer_jargon():
     assert "card_preview" in js
     assert "拆卡详细日志（进行中自动刷新）" in html
     assert 'id="versionsBox"' in html
+    assert 'pattern-table' in html
+    assert "renderPatternsTable" in js
     assert "loadVersions" in js
     assert "loadSessionLog(jobId)" in js
     assert "schema_issues" in js

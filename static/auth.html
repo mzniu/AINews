@@ -267,6 +267,46 @@
             min-height: 1.2rem;
             max-width: 320px;
         }
+        .startup-steps {
+            list-style: none;
+            margin: 14px 0 0;
+            padding: 0;
+            width: 100%;
+            max-width: 280px;
+            text-align: left;
+            font-size: 0.82rem;
+        }
+        .startup-steps[hidden] { display: none !important; }
+        .startup-steps li {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 4px 0;
+            color: var(--muted);
+            transition: color 0.2s ease;
+        }
+        .startup-steps li::before {
+            content: '';
+            flex-shrink: 0;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: rgba(148, 163, 184, 0.45);
+        }
+        .startup-steps li.is-active {
+            color: var(--text);
+        }
+        .startup-steps li.is-active::before {
+            background: var(--accent);
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+        }
+        .startup-steps li.is-done {
+            color: rgba(148, 163, 184, 0.95);
+        }
+        .startup-steps li.is-done::before {
+            background: #22c55e;
+            box-shadow: none;
+        }
         .startup-loading-inner.is-error .ripple-logo-wrap,
         .startup-loading-inner.is-error .startup-status,
         .startup-loading-inner.is-error .startup-hint {
@@ -320,6 +360,23 @@
             flex: 1 1 auto;
             min-width: 120px;
         }
+        .update-gate {
+            margin-bottom: 20px;
+            padding: 16px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: rgba(18, 52, 153, 0.06);
+        }
+        .update-gate h2 { margin: 0 0 8px; font-size: 1.05rem; }
+        .update-notes {
+            font-size: 0.8rem;
+            white-space: pre-wrap;
+            max-height: 120px;
+            overflow: auto;
+            margin: 8px 0 12px;
+            color: var(--muted);
+        }
+        .update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
         @media (prefers-reduced-motion: reduce) {
             .ripple-ring {
                 animation: none;
@@ -336,6 +393,21 @@
             <h1>AINews</h1>
         </div>
         <p class="subtitle">登录后即可使用资讯抓取、视频制作与多平台发布</p>
+
+        <div id="update-gate" class="update-gate" hidden>
+            <h2 id="update-gate-title">需要更新</h2>
+            <p id="update-gate-message" class="msg"></p>
+            <pre id="update-gate-notes" class="update-notes" hidden></pre>
+            <div id="update-gate-progress" class="startup-progress" hidden aria-hidden="true">
+                <div id="update-gate-progress-bar" class="startup-progress-bar"></div>
+            </div>
+            <p id="update-gate-progress-label" class="hint" hidden></p>
+            <div class="update-actions">
+                <button type="button" class="btn btn-primary" id="btn-update-install" hidden>立即更新</button>
+                <button type="button" class="btn btn-secondary" id="btn-update-retry">重试</button>
+                <button type="button" class="btn btn-secondary" id="btn-update-quit">退出</button>
+            </div>
+        </div>
 
         <div id="auth-forms" hidden>
             <div class="tabs" role="tablist">
@@ -387,7 +459,7 @@
                 <datalist id="remembered-emails"></datalist>
             </div>
 
-            <div class="offline-section">
+            <div class="offline-section" hidden>
                 <h2>离线授权</h2>
                 <label for="offline-code">授权码</label>
                 <input id="offline-code" type="text" placeholder="AINEWS1-..." autocomplete="off">
@@ -407,6 +479,7 @@
             </div>
             <h2 id="startup-title" class="startup-title">AINews</h2>
             <p id="startup-status" class="startup-status" aria-live="polite">正在启动应用…</p>
+            <ul id="startup-steps" class="startup-steps" hidden aria-label="启动步骤"></ul>
             <div id="startup-progress" class="startup-progress" hidden aria-hidden="true">
                 <div id="startup-progress-bar" class="startup-progress-bar"></div>
             </div>

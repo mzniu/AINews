@@ -15,6 +15,7 @@ from services.publishing.browser_lock import break_stale_browser_lock
 from services.publishing.job_recovery import (
     has_active_publish_job,
     has_pending_qr_login,
+    recover_interrupted_publish_jobs,
     recover_stale_publish_jobs,
     recover_stale_qr_sessions,
 )
@@ -170,11 +171,21 @@ class PublishWorker:
         )
         logger.info("Session keepalive scheduled every %s hour(s)", hours)
 
+    def _recover_on_worker_start(self) -> None:
+        with self.session_factory() as session:
+            n = recover_interrupted_publish_jobs(session)
+            if n:
+                logger.warning(
+                    "Recovered {} interrupted publish job(s) (uploading → pending after restart)",
+                    n,
+                )
+
     def start_embedded(self) -> None:
         """Non-blocking: for web_server startup."""
         global _embedded_instance
         if self.scheduler.running:
             return
+        self._recover_on_worker_start()
         self._register_poll_job()
         self.scheduler.start()
         _embedded_instance = self
@@ -192,6 +203,7 @@ class PublishWorker:
 
     def start(self) -> None:
         """Blocking: for `python -m services.publishing.worker`."""
+        self._recover_on_worker_start()
         self._register_poll_job()
         logger.info("Publish worker started (separate process)")
         try:

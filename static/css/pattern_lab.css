@@ -1,0 +1,115 @@
+.pattern-library-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.pattern-library-toolbar .pattern-fallback-chip {
+    font-size: 13px;
+    color: var(--text-muted, #64748b);
+}
+
+.pattern-library-toolbar .pattern-fallback-chip strong {
+    color: var(--text-primary, #0f172a);
+}
+
+.pattern-library-filter {
+    min-width: 200px;
+    max-width: 320px;
+    flex: 1;
+}
+
+.pattern-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 10px;
+    background: var(--surface, #fff);
+}
+
+.pattern-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.pattern-table th,
+.pattern-table td {
+    padding: 10px 12px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+}
+
+.pattern-table th {
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--text-muted, #64748b);
+    background: var(--surface-muted, #f8fafc);
+    white-space: nowrap;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.pattern-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.pattern-table tbody tr.is-fallback-row {
+    background: color-mix(in srgb, var(--accent, #2563eb) 6%, transparent);
+}
+
+.pattern-table .pattern-name {
+    font-weight: 600;
+    color: var(--text-primary, #0f172a);
+}
+
+.pattern-table .muted {
+    color: var(--text-muted, #64748b);
+    font-size: 12px;
+}
+
+.pattern-table .stat-num {
+    font-variant-numeric: tabular-nums;
+}
+
+.pattern-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--surface-muted, #f1f5f9);
+    color: var(--text-muted, #475569);
+}
+
+.pattern-badge.is-current {
+    background: color-mix(in srgb, var(--accent, #2563eb) 14%, transparent);
+    color: var(--accent, #2563eb);
+}
+
+.pattern-default-cell {
+    min-width: 220px;
+}
+
+.pattern-default-cell select {
+    width: 100%;
+    max-width: 280px;
+    margin-bottom: 6px;
+    font-size: 12px;
+}
+
+.pattern-default-cell .btn-sm {
+    font-size: 12px;
+    padding: 4px 10px;
+}
+
+.pattern-table-empty {
+    padding: 24px;
+    text-align: center;
+    color: var(--text-muted, #64748b);
+    font-size: 13px;
+}

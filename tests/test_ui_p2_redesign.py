@@ -150,6 +150,15 @@ def test_ingestion_library_article_detail_has_playbook_rank_preview():
     assert "runPlaybookRankPreview" in js
 
 
+def test_ingestion_library_shows_media_pipeline_diagnostics():
+    js = _read(INGESTION_LIBRARY_JS)
+    css = _read(INGESTION_LIBRARY_CSS)
+    assert "renderMediaPipelineDiagnostics" in js
+    assert "出片诊断" in js
+    assert "video_prep_status" in js
+    assert "media-pipeline-diagnostics" in css
+
+
 def test_hot_radar_hot_list_links_to_ingestion_library():
     js = _read(HOT_RADAR_JS)
     assert "/ingestion-library?article_id=" in js

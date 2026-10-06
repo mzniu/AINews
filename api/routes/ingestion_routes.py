@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Generator, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from services.industry.query_filter import apply_active_industry_filter, resolve_list_industry_id
@@ -23,6 +24,8 @@ from api.schemas.ingestion_models import (
     PlaybookFlagsRequest,
     PrepareVideoResponse,
     ArticleImageOut,
+    ImageAssetListResponse,
+    ImageAssetOut,
     ScoreArticleRequest,
     ScoreImagesRequest,
     ScoreImagesResponse,
@@ -47,7 +50,6 @@ from services.ingestion.settings import (
 )
 from services.ingestion.story_cluster import expand_story_assets, merge_articles_into_story
 from api.routes.hot_radar_routes import router as hot_radar_router
-from src.db.engine import get_session_factory
 from src.db.models.ingestion import (
     ArticleImage,
     CrawlRun,
@@ -65,16 +67,15 @@ router.include_router(hot_radar_router)
 
 
 def get_db() -> Generator[Session, None, None]:
-    factory = get_session_factory()
-    session = factory()
+    from fastapi import HTTPException
+    from src.db.session import yield_db_session
+
     try:
-        yield session
-        session.commit()
-    except Exception:
-        session.rollback()
+        yield from yield_db_session()
+    except RuntimeError as exc:
+        if str(exc) == "database busy, retry shortly":
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         raise
-    finally:
-        session.close()
 
 
 @router.get("/sources", response_model=List[IngestionSourceOut])
@@ -142,6 +143,9 @@ def update_ingestion_settings(body: dict, request: Request, db: Session = Depend
     try:
         local = build_local_from_public(body)
         save_ingestion_local(local)
+        from services.industry.config_loader import refresh_effective_cache
+
+        refresh_effective_cache()
         sync_sources_to_db(db)
         worker = getattr(request.app.state, "ingestion_worker", None)
         if worker is not None:
@@ -572,6 +576,187 @@ def score_article_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"success": True, **result}
+
+
+def _image_assets_query(
+    db: Session,
+    *,
+    industry_id: str | None,
+    q: str | None = None,
+    grade: str | None = None,
+    article_id: str | None = None,
+    min_score: float | None = None,
+    search_in_url: bool = True,
+):
+    from services.ingestion.image_asset_query import image_assets_query
+
+    return image_assets_query(
+        db,
+        industry_id=industry_id,
+        q=q,
+        grade=grade,
+        article_id=article_id,
+        min_score=min_score,
+        search_in_url=search_in_url,
+    )
+
+
+def _image_assets_summary(db: Session, industry_id: str | None) -> dict:
+    base = _image_assets_query(db, industry_id=industry_id)
+    total = base.with_entities(func.count(ImageRelevanceEvaluation.id)).scalar() or 0
+    articles = (
+        base.with_entities(func.count(func.distinct(ImageRelevanceEvaluation.article_id))).scalar()
+        or 0
+    )
+    grade_rows = (
+        base.with_entities(ImageRelevanceEvaluation.relevance_grade, func.count())
+        .group_by(ImageRelevanceEvaluation.relevance_grade)
+        .all()
+    )
+    by_grade = {str(g or "?"): int(c) for g, c in grade_rows}
+    for letter in ("A", "B", "C", "D"):
+        by_grade.setdefault(letter, 0)
+    return {
+        "total_evaluated": int(total),
+        "articles_with_evals": int(articles),
+        "by_grade": by_grade,
+    }
+
+
+def _image_asset_out(ev: ImageRelevanceEvaluation, article_title: str) -> ImageAssetOut:
+    extra = _evaluation_image_extra(ev)
+    return ImageAssetOut(
+        id=ev.id,
+        article_id=ev.article_id,
+        article_title=article_title or "",
+        source_type=ev.source_type,
+        source_id=ev.source_id,
+        original_url=ev.original_url,
+        local_path=to_data_url_path(ev.local_path) if ev.local_path else None,
+        relevance_score=ev.relevance_score,
+        relevance_grade=ev.relevance_grade,
+        relevance_rank=ev.relevance_rank,
+        caption=ev.caption,
+        content_description=_evaluation_content_description(ev),
+        verdict=ev.verdict,
+        scored_at=as_beijing_wallclock(ev.scored_at),
+        scorer_version=ev.scorer_version,
+        cover_fit_score=extra.get("cover_fit_score"),
+        figure_prominence_score=extra.get("figure_prominence_score"),
+        flash_fit_score=extra.get("flash_fit_score"),
+        orientation=extra.get("orientation"),
+        is_animated=extra.get("is_animated"),
+        width=extra.get("width"),
+        height=extra.get("height"),
+        score_breakdown=extra.get("score_breakdown"),
+    )
+
+
+@router.get("/image-assets/summary")
+def image_assets_summary(
+    industry_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    return {
+        "success": True,
+        "summary": _image_assets_summary(db, industry_id),
+    }
+
+
+@router.get("/image-assets", response_model=ImageAssetListResponse)
+def list_image_assets(
+    q: Optional[str] = None,
+    grade: Optional[str] = Query(None, description="A|B|C|D"),
+    article_id: Optional[str] = None,
+    min_score: Optional[float] = Query(None, ge=0, le=100),
+    sort: Optional[str] = Query(
+        "score_desc",
+        description="score_desc | scored_at_desc | rank_asc | similarity_desc",
+    ),
+    industry_id: Optional[str] = Query(
+        None, description="L2 path; defaults to active industry profile"
+    ),
+    limit: int = Query(48, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    search_mode = "keyword"
+    total_is_approximate = False
+    use_vector = bool(q and q.strip()) and sort == "similarity_desc"
+    if use_vector and offset > 0:
+        raise HTTPException(
+            status_code=400,
+            detail="语义搜索（similarity_desc）不支持 offset>0，请使用 offset=0 或改用 score_desc",
+        )
+
+    if use_vector:
+        from services.ingestion.image_search.list_assets import list_assets_by_vector
+
+        vector_rows, vmeta = list_assets_by_vector(
+            db,
+            q.strip(),
+            industry_id=industry_id,
+            grade=grade,
+            article_id=article_id,
+            min_score=min_score,
+            limit=limit,
+        )
+        if vmeta.get("search_mode") == "vector" and vector_rows:
+            search_mode = "vector"
+            total_is_approximate = bool(vmeta.get("total_is_approximate"))
+            total = int(vmeta.get("total", len(vector_rows)))
+            include_summary = not grade and not article_id and min_score is None
+            summary = _image_assets_summary(db, industry_id) if include_summary else {}
+            return ImageAssetListResponse(
+                success=True,
+                total=total,
+                summary=summary,
+                items=[_image_asset_out(ev, title) for ev, title in vector_rows],
+                search_mode=search_mode,
+                total_is_approximate=total_is_approximate,
+            )
+
+    query = _image_assets_query(
+        db,
+        industry_id=industry_id,
+        q=q,
+        grade=grade,
+        article_id=article_id,
+        min_score=min_score,
+        search_in_url=False if q else True,
+    )
+    total = query.count()
+    if sort == "scored_at_desc":
+        query = query.order_by(
+            ImageRelevanceEvaluation.scored_at.desc().nullslast(),
+            ImageRelevanceEvaluation.relevance_score.desc().nullslast(),
+        )
+    elif sort == "rank_asc":
+        query = query.order_by(
+            ImageRelevanceEvaluation.relevance_rank.asc().nullslast(),
+            ImageRelevanceEvaluation.relevance_score.desc().nullslast(),
+        )
+    elif sort == "similarity_desc" and q:
+        query = query.order_by(
+            ImageRelevanceEvaluation.relevance_score.desc().nullslast(),
+            ImageRelevanceEvaluation.relevance_rank.asc().nullslast(),
+        )
+    else:
+        query = query.order_by(
+            ImageRelevanceEvaluation.relevance_score.desc().nullslast(),
+            ImageRelevanceEvaluation.relevance_rank.asc().nullslast(),
+        )
+    rows = query.offset(offset).limit(limit).all()
+    include_summary = offset == 0 and not q and not grade and not article_id and min_score is None
+    summary = _image_assets_summary(db, industry_id) if include_summary else {}
+    return ImageAssetListResponse(
+        success=True,
+        total=total,
+        summary=summary,
+        items=[_image_asset_out(ev, title) for ev, title in rows],
+        search_mode=search_mode,
+        total_is_approximate=total_is_approximate,
+    )
 
 
 @router.post("/articles/{article_id}/score-images", response_model=ScoreImagesResponse)

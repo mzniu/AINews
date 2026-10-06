@@ -1,6 +1,7 @@
 """Tests for cover intro video utilities."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -8,11 +9,34 @@ import pytest
 from PIL import Image
 
 from services.ingestion.cover_video_utils import (
+    _commit_temp_video,
     fit_audio_to_duration,
     fit_rgba_within_box,
     letterbox_image_on_canvas,
     shift_audio_for_cover_intro,
 )
+
+
+def test_commit_temp_video_retries_windows_lock(tmp_path, monkeypatch):
+    dst = tmp_path / "out.mp4"
+    src = tmp_path / "tmp.mp4"
+    dst.write_bytes(b"old")
+    src.write_bytes(b"new")
+    calls = {"n": 0}
+
+    real_replace = os.replace
+
+    def fake_replace(temp, target):
+        calls["n"] += 1
+        if calls["n"] < 2:
+            raise OSError(13, "Permission denied")
+        real_replace(temp, target)
+
+    monkeypatch.setattr("services.ingestion.cover_video_utils.os.replace", fake_replace)
+    monkeypatch.setattr("services.ingestion.cover_video_utils.time.sleep", lambda *_: None)
+    _commit_temp_video(src, dst)
+    assert dst.read_bytes() == b"new"
+    assert calls["n"] == 2
 
 
 def test_fit_rgba_within_box_limits_long_edge():

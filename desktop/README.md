@@ -43,6 +43,15 @@ Full installer (creates bundled venv, **Nuitka-compiled backend**, relocates Pyt
 
 Pass `-SkipNuitka` only for local debugging (ships `.py` in `bundle-resources/app`).
 
+**Optional embedded PostgreSQL** (avoids SQLite write locks; adds ~200MB to the installer):
+
+```powershell
+.\desktop\scripts\stage-embedded-postgres.ps1
+# or: .\desktop\scripts\build-release-fast.ps1 -IncludeEmbeddedPostgres
+```
+
+See [docs/desktop/embedded-postgres.md](../docs/desktop/embedded-postgres.md). Disable with `AINEWS_EMBEDDED_POSTGRES=0`; external `INGESTION_DATABASE_URL` in `.env` still overrides.
+
 Incremental installer (reuses existing `bundle-resources/python`, re-stages app + Nuitka):
 
 ```powershell
@@ -57,7 +66,9 @@ Manual Nuitka-only step: `.\desktop\scripts\build-nuitka-pilot.ps1`
 
 **First-run downloads:** Desktop bundles use `requirements-desktop-bundle.txt` (no torch/LaMa). On first launch, the app downloads ML extras (`pip install --user` from `requirements-desktop-extras.txt`) and Playwright Chromium to `%APPDATA%\\AINews\\playwright-browsers`. Progress is shown on the login startup overlay.
 
-**NSIS note:** Standard makensis cannot pack more than **2GB uncompressed** payload. With bundled Python + Playwright + torch, `bundle-resources` is ~3.5GB+, so `cargo tauri bundle` may fail with `mmap … out of range`. Use `build-setup-sfx.ps1` (7-Zip SFX `setup.exe`) or `package-portable.ps1` (zip). Scripts: `bundle-nsis-clean.ps1`, `upgrade-tauri-nsis.ps1`.
+**Installer policy:** Ship **standard Tauri NSIS** only (`AINews_x.y.z_x64-setup.exe` under `target/release/bundle/nsis/` and `desktop/dist/`). Use `build-release-update.ps1 -IncludeEmbeddedPostgres` for release builds (loads signing key + runs fast build). `build-release-fast.ps1` **does not** fall back to 7z SFX. Local install: `install-dist-once.ps1` (expects NSIS in `dist/`).
+
+**NSIS size limit:** makensis cannot pack more than **2GB uncompressed** `bundle-resources`. Keep the staged bundle under that limit (`prune-bundled-payload.ps1`; slim desktop requirements, no torch in bundle). If bundle fails, run `upgrade-tauri-nsis.ps1` and `bundle-nsis-clean.ps1` — do not substitute SFX for NSIS. `package-portable.ps1` / `build-setup-sfx.ps1` are for manual debugging only.
 
 **Still on disk after install:** `static/` (HTML/JS), `config/` templates, `remotion/` (npm project), and third-party `.py` under `bundle-resources/python/Lib/site-packages`. Only **application** Python under `app/` is compiled and stripped.
 

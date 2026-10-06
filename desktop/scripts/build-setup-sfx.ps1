@@ -1,4 +1,4 @@
-# NSIS fallback: 7-Zip self-extracting installer (when makensis mmap fails on large payloads).
+# Emergency-only 7-Zip SFX (NOT for release/install-dist/publish-update). Standard builds must use NSIS.
 param(
     [string]$AppVersion = "1.0.4",
     [switch]$SkipPortableBuild

@@ -16,12 +16,8 @@ from services.ingestion.bgm_picker import pick_random_bgm
 from services.ingestion.cover_picker import pick_best_cover_image
 from services.ingestion.cover_render_service import render_article_cover
 from services.ingestion.cover_video_utils import prepend_cover_intro_to_video
-from services.ingestion.bridge import (
-    dedupe_image_entries,
-    prepare_video_metadata,
-    sort_images_by_relevance,
-    supplement_story_images,
-)
+from services.ingestion.bridge import prepare_video_metadata
+from services.ingestion.video_image_selection import select_video_flash_images
 from services.ingestion.image_scorer import load_image_scoring_config
 from services.ingestion.image_score_service import score_article_images
 from services.ingestion.media_pipeline_trigger import load_media_pipeline_config
@@ -255,7 +251,14 @@ def run_media_pipeline(
                 draft = _fallback_draft(article)
                 steps["generate_content"]["used_fallback_draft"] = True
             if trying_playbook and draft is not None:
-                _mark_attribution(draft, "generation_fallback")
+                err_msg = str(exc)
+                if len(err_msg) > 400:
+                    err_msg = err_msg[:400] + "…"
+                _mark_attribution(
+                    draft,
+                    "generation_fallback",
+                    extra={"generation_error": err_msg},
+                )
                 article.video_draft_json = json.dumps(draft, ensure_ascii=False)
         else:
             _checkpoint(session)
@@ -264,6 +267,7 @@ def run_media_pipeline(
         if draft:
             steps["generate_content"] = {"skipped": True, "reused_existing_draft": True}
 
+    image_selection_ok = True
     if cfg.get("prepare_video", True):
         try:
             prep = prepare_video_metadata(
@@ -271,63 +275,39 @@ def run_media_pipeline(
                 article.id,
                 include_story_images=bool(cfg.get("include_story_images", True)),
                 sort_by_relevance=True,
-                auto_select=True,
+                auto_select=False,
             )
-            max_n = int(cfg.get("max_selected_images", 4))
+            max_n = int(cfg.get("max_selected_images", 5))
             min_renderable = min(int(cfg.get("min_selected_images", 3)), max_n)
-            pool = dedupe_image_entries(
-                prep.get("images") or [],
-                config=load_image_scoring_config(),
+            selection = select_video_flash_images(
+                session,
+                article,
+                max_count=max_n,
+                min_count=min_renderable,
+                include_story_images=bool(cfg.get("include_story_images", True)),
             )
-            if cfg.get("select_top_by_rank"):
-                candidates = [
-                    img
-                    for img in pool
-                    if img.get("local_path") and img.get("success", True)
-                ]
-            else:
-                candidates = dedupe_image_entries(
-                    prep.get("auto_selected_images") or [],
-                    config=load_image_scoring_config(),
-                )
-            selected_images = sort_images_by_relevance(
-                filter_renderable_image_dicts(candidates)
-            )[:max_n]
-            if len(selected_images) < min_renderable:
-                supplemented, added = supplement_story_images(
-                    session,
-                    article,
-                    pool,
-                    include_story_images=bool(cfg.get("include_story_images", True)),
-                    min_renderable=min_renderable,
-                )
-                if added:
-                    pool = supplemented
-                if cfg.get("select_top_by_rank"):
-                    candidates = [
-                        img
-                        for img in pool
-                        if img.get("local_path") and img.get("success", True)
-                    ]
-                else:
-                    candidates = dedupe_image_entries(
-                        prep.get("auto_selected_images") or pool,
-                        config=load_image_scoring_config(),
-                    )
-                selected_images = sort_images_by_relevance(
-                    filter_renderable_image_dicts(candidates)
-                )[:max_n]
+            selected_images = filter_renderable_image_dicts(selection.images)[:max_n]
+            image_selection_ok = selection.ok and bool(selected_images)
             steps["prepare_video"] = {
                 "auto_selected_count": len(selected_images),
-                "selection_mode": "top_rank" if cfg.get("select_top_by_rank") else "auto_grade_by_rank",
+                "selection_mode": "ab_own_story_library",
                 "metadata_path": prep.get("metadata_path"),
                 "renderable_count": len(selected_images),
+                "image_selection": selection.as_dict(),
             }
-            article.selected_images_json = json.dumps(selected_images, ensure_ascii=False)
+            if not image_selection_ok:
+                reason = selection.reason or "配图不足，无法制作视频"
+                errors.append(f"prepare_video: {reason}")
+                steps["prepare_video"]["skipped"] = True
+                selected_images = []
+            else:
+                article.selected_images_json = json.dumps(selected_images, ensure_ascii=False)
         except Exception as exc:
             logger.warning(f"media_pipeline prepare_video failed: {exc}")
             errors.append(f"prepare_video: {exc}")
             steps["prepare_video"] = {"error": str(exc)}
+            image_selection_ok = False
+            selected_images = []
         else:
             _checkpoint(session)
 
@@ -395,7 +375,19 @@ def run_media_pipeline(
         seen_render_paths.add(path)
         image_paths.append(path)
 
-    if cfg.get("render_video", True) and draft and image_paths:
+    if not image_selection_ok and cfg.get("render_video", True):
+        detail = next(
+            (e.replace("prepare_video:", "", 1).strip() for e in errors if e.startswith("prepare_video:")),
+            "配图不足，无法制作视频",
+        )
+        steps["render_video"] = {
+            "skipped": True,
+            "reason": "insufficient_ab_images",
+            "detail": detail,
+            "image_count": 0,
+        }
+
+    if cfg.get("render_video", True) and draft and image_paths and image_selection_ok:
         if cfg.get("random_bgm", True):
             bgm_path = pick_random_bgm(cfg.get("bgm_dir", "static/music"))
             article.selected_bgm_path = bgm_path

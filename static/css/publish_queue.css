@@ -132,6 +132,15 @@
 
 .status-pending { color: #fcd34d; }
 .status-uploading { color: #93c5fd; }
+.status-failed { color: #f87171; }
+
+.failed-error-cell {
+    max-width: 320px;
+    font-size: 13px;
+    color: var(--app-text-soft);
+    line-height: 1.45;
+    word-break: break-word;
+}
 
 .article-tag {
     display: inline-block;

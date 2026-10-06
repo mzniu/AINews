@@ -29,6 +29,7 @@ commands.allow = [
   "remotion_setup_run",
   "auth_start_app",
   "ainews_show_login",
+  "ainews_exit",
   "desktop_window_minimize",
   "desktop_window_toggle_maximize",
   "desktop_window_close",

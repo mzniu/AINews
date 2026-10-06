@@ -26,6 +26,22 @@ if (Test-Path $bundledPy) {
     if ($bv -ne $ev) {
         throw "Bundled Python $bv must match build venv $ev for Nuitka runtime compatibility"
     }
+    # The compiled binary drives Playwright with the build venv's version, which decides the
+    # chromium-<rev> folder it looks for; it must match the browsers staged with the bundle.
+    $pwVersionCmd = "from importlib.metadata import version; print(version('playwright'))"
+    $bundledPw = & $bundledPy -c $pwVersionCmd
+    $buildPw = & $BuildPythonExe -c $pwVersionCmd
+    if ($bundledPw -and $bundledPw -ne $buildPw) {
+        Write-Host "==> Aligning build venv playwright $buildPw -> $bundledPw (bundled)"
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $BuildPythonExe -m pip install "playwright==$bundledPw" 2>&1 | Out-Host
+        $ErrorActionPreference = $prevEap
+        $buildPw = & $BuildPythonExe -c $pwVersionCmd
+        if ($buildPw -ne $bundledPw) {
+            throw "Build venv playwright $buildPw must match bundled playwright $bundledPw"
+        }
+    }
 }
 
 $entry = Join-Path $RepoRoot "web_server.py"
@@ -50,6 +66,8 @@ $ErrorActionPreference = 'Continue'
 $ErrorActionPreference = $prevEap
 if ($LASTEXITCODE -ne 0) { throw "pip install nuitka build deps failed" }
 
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 & $BuildPythonExe $buildScript `
     --entry $entry `
     --output-dir $outputDir `
@@ -57,8 +75,9 @@ if ($LASTEXITCODE -ne 0) { throw "pip install nuitka build deps failed" }
     --install-to $AppDir `
     --strip-sources `
     --verify `
-    --compile-cwd $RepoRoot
-
-if ($LASTEXITCODE -ne 0) { throw "Nuitka build failed" }
+    --compile-cwd $RepoRoot 2>&1 | Out-Host
+$nuitkaExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($nuitkaExit -ne 0) { throw "Nuitka build failed" }
 
 Write-Host "==> Nuitka app bundle ready (web_server.exe, no .py under app/)"

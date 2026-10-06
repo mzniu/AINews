@@ -196,6 +196,12 @@ def _persist_evaluations(
         article.images_scored_at = now
         article.images_score_summary_json = json.dumps(summary, ensure_ascii=False)
         db.flush()
+        try:
+            from services.ingestion.image_search.embed_queue import process_pending_embeddings
+
+            process_pending_embeddings(db, limit=64)
+        except Exception:
+            pass
 
     run_with_sqlite_retry(_write)
 

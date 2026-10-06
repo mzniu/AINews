@@ -7,7 +7,14 @@ from pathlib import Path
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from src.db.models.publishing import PublishJob, PublishLog, PublisherAccount, QrLoginSession
+from src.db.models.publishing import (
+    AutoPublishCandidate,
+    CommentInbox,
+    PublishJob,
+    PublishLog,
+    PublisherAccount,
+    QrLoginSession,
+)
 from src.db.models.publishing_metrics import PublishPostMetricSnapshot
 from src.utils.config import Config
 
@@ -71,8 +78,23 @@ def delete_publisher_account(session: Session, account_id: str) -> dict[str, int
     metrics_deleted = 0
     jobs_deleted = 0
     qr_cleared = 0
+    inbox_deleted = 0
+    candidates_unlinked = 0
 
     if job_ids:
+        inbox_deleted = (
+            session.query(CommentInbox)
+            .filter(
+                (CommentInbox.account_id == account_id)
+                | CommentInbox.publish_job_id.in_(job_ids)
+            )
+            .delete(synchronize_session=False)
+        )
+        candidates_unlinked = (
+            session.query(AutoPublishCandidate)
+            .filter(AutoPublishCandidate.publish_job_id.in_(job_ids))
+            .update({AutoPublishCandidate.publish_job_id: None}, synchronize_session=False)
+        )
         logs_deleted = (
             session.query(PublishLog)
             .filter(PublishLog.job_id.in_(job_ids))
@@ -85,6 +107,12 @@ def delete_publisher_account(session: Session, account_id: str) -> dict[str, int
         )
         jobs_deleted = (
             session.query(PublishJob)
+            .filter_by(account_id=account_id)
+            .delete(synchronize_session=False)
+        )
+    else:
+        inbox_deleted = (
+            session.query(CommentInbox)
             .filter_by(account_id=account_id)
             .delete(synchronize_session=False)
         )
@@ -118,5 +146,7 @@ def delete_publisher_account(session: Session, account_id: str) -> dict[str, int
         "jobs_deleted": jobs_deleted,
         "logs_deleted": logs_deleted,
         "metrics_deleted": metrics_deleted,
+        "comment_inbox_deleted": inbox_deleted,
+        "auto_publish_candidates_unlinked": candidates_unlinked,
         "qr_sessions_cleared": qr_cleared,
     }

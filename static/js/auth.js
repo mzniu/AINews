@@ -17,6 +17,8 @@
     let appEnterInProgress = false;
     let startupStatusTimer = null;
     let startupStatusIndex = 0;
+    let startupProgressLive = false;
+    let startupStepsInitialized = false;
 
     const MIN_PASSWORD_LENGTH = 8;
     const STARTUP_STATUS_MESSAGES = [
@@ -24,6 +26,22 @@
         '正在检查服务连接…',
         '即将进入主界面…',
     ];
+    const STARTUP_STEP_ORDER = [
+        'update',
+        'runtime',
+        'services',
+        'database',
+        'backend',
+        'ready',
+    ];
+    const STARTUP_STEP_LABELS = {
+        update: '检查更新',
+        runtime: '运行环境',
+        services: '后台服务',
+        database: '本地数据库',
+        backend: '启动服务',
+        ready: '进入主界面',
+    };
 
     function setMsg(el, text, kind) {
         if (!el) return;
@@ -109,6 +127,59 @@
         if (el) el.textContent = text;
     }
 
+    function ensureStartupStepsUi() {
+        const list = $('startup-steps');
+        if (!list || startupStepsInitialized) return;
+        startupStepsInitialized = true;
+        list.innerHTML = STARTUP_STEP_ORDER.map((id) => {
+            const label = STARTUP_STEP_LABELS[id] || id;
+            return `<li data-step="${id}">${label}</li>`;
+        }).join('');
+    }
+
+    function setStartupStepState(activeId) {
+        ensureStartupStepsUi();
+        const list = $('startup-steps');
+        if (!list) return;
+        list.hidden = false;
+        const idx = STARTUP_STEP_ORDER.indexOf(activeId);
+        list.querySelectorAll('li[data-step]').forEach((li) => {
+            const stepId = li.getAttribute('data-step');
+            const stepIdx = STARTUP_STEP_ORDER.indexOf(stepId);
+            li.classList.remove('is-active', 'is-done');
+            if (stepIdx < 0) return;
+            if (idx >= 0 && stepIdx < idx) li.classList.add('is-done');
+            else if (stepId === activeId) li.classList.add('is-active');
+        });
+    }
+
+    function markStartupStepsComplete() {
+        ensureStartupStepsUi();
+        const list = $('startup-steps');
+        if (!list) return;
+        list.hidden = false;
+        list.querySelectorAll('li[data-step]').forEach((li) => {
+            li.classList.remove('is-active');
+            li.classList.add('is-done');
+        });
+    }
+
+    function applyStartupProgressPayload(p) {
+        if (!p) return;
+        startupProgressLive = true;
+        const stepKey = p.step && STARTUP_STEP_LABELS[p.step] ? p.step : null;
+        if (stepKey) setStartupStepState(stepKey);
+        if (p.label) updateStartupStatus(p.label);
+        if (typeof p.percent === 'number') {
+            setStartupProgress(p.percent, stepKey ? STARTUP_STEP_LABELS[stepKey] : (p.step || ''));
+        }
+        if (p.done) markStartupStepsComplete();
+        if (startupStatusTimer) {
+            clearInterval(startupStatusTimer);
+            startupStatusTimer = null;
+        }
+    }
+
     function setStartupProgress(percent, stepLabel) {
         const wrap = $('startup-progress');
         const bar = $('startup-progress-bar');
@@ -122,31 +193,103 @@
             stepEl.hidden = !stepLabel;
             stepEl.textContent = stepLabel || '';
         }
-        if (startupStatusTimer) {
-            clearInterval(startupStatusTimer);
-            startupStatusTimer = null;
+    }
+
+    function bindStartupProgressListeners() {
+        const tauri = window.__TAURI__;
+        if (!tauri?.event?.listen) return;
+        if (!window.__ainewsStartupProgressListener) {
+            window.__ainewsStartupProgressListener = true;
+            tauri.event.listen('ainews:startup-progress', (ev) => {
+                applyStartupProgressPayload(ev.payload || {});
+            });
+        }
+        if (!window.__ainewsSetupListener) {
+            window.__ainewsSetupListener = true;
+            tauri.event.listen('ainews:setup-progress', (ev) => {
+                const raw = ev.payload || {};
+                applyStartupProgressPayload({
+                    step: 'runtime',
+                    label: raw.label,
+                    percent: raw.percent,
+                    done: raw.done,
+                });
+            });
         }
     }
 
     function bindSetupProgressListener() {
+        bindStartupProgressListeners();
+    }
+
+    function setUpdateGateProgress(percent, label) {
+        const wrap = $('update-gate-progress');
+        const bar = $('update-gate-progress-bar');
+        const step = $('update-gate-progress-label');
+        if (wrap) {
+            wrap.hidden = false;
+            wrap.setAttribute('aria-hidden', 'false');
+        }
+        if (bar) bar.style.width = `${Math.min(100, Math.max(0, percent))}%`;
+        if (step) {
+            step.hidden = !label;
+            step.textContent = label || '';
+        }
+        if (label) setMsg($('update-gate-message'), label, '');
+    }
+
+    function hideUpdateGateProgress() {
+        const wrap = $('update-gate-progress');
+        const bar = $('update-gate-progress-bar');
+        const step = $('update-gate-progress-label');
+        if (wrap) {
+            wrap.hidden = true;
+            wrap.setAttribute('aria-hidden', 'true');
+        }
+        if (bar) bar.style.width = '0%';
+        if (step) {
+            step.hidden = true;
+            step.textContent = '';
+        }
+    }
+
+    function bindUpdateProgressListener() {
         const tauri = window.__TAURI__;
-        if (!tauri?.event?.listen || window.__ainewsSetupListener) return;
-        window.__ainewsSetupListener = true;
-        tauri.event.listen('ainews:setup-progress', (ev) => {
+        if (!tauri?.event?.listen || window.__ainewsUpdateProgressListener) return;
+        window.__ainewsUpdateProgressListener = true;
+        tauri.event.listen('ainews:update-progress', (ev) => {
             const p = ev.payload || {};
-            if (p.label) updateStartupStatus(p.label);
-            if (typeof p.percent === 'number') setStartupProgress(p.percent, p.step || '');
+            if (p.label) setUpdateGateProgress(p.percent ?? 0, p.label);
         });
     }
 
     async function ensureRuntimeSetup() {
-        bindSetupProgressListener();
+        bindStartupProgressListeners();
         const status = await invoke('runtime_setup_status');
-        if (status.ready) return;
-        showStartupLoading('正在初始化运行环境…');
-        setStartupProgress(5, '准备下载');
+        if (status.ready) {
+            setStartupStepState('runtime');
+            applyStartupProgressPayload({
+                step: 'runtime',
+                label: '运行环境已就绪',
+                percent: 34,
+                done: false,
+            });
+            return;
+        }
+        setStartupStepState('runtime');
+        applyStartupProgressPayload({
+            step: 'runtime',
+            label: '正在初始化运行环境…',
+            percent: 12,
+            done: false,
+        });
         await invoke('runtime_setup_run');
-        setStartupProgress(100, '完成');
+        applyStartupProgressPayload({
+            step: 'runtime',
+            label: '运行环境已就绪',
+            percent: 34,
+            done: false,
+        });
     }
 
     function setHidden(id, hidden) {
@@ -215,6 +358,7 @@
         $('startup-body')?.classList.add('is-error');
         setHidden('startup-status', true);
         setHidden('startup-hint', true);
+        setHidden('startup-steps', true);
         if (startupStatusTimer) {
             clearInterval(startupStatusTimer);
             startupStatusTimer = null;
@@ -271,16 +415,22 @@
     function showStartupLoading(initialMessage) {
         const overlay = $('startup-loading');
         if (!overlay) return;
+        bindStartupProgressListeners();
         clearStartupError();
         overlay.hidden = false;
         $('auth-card')?.setAttribute('aria-hidden', 'true');
+        ensureStartupStepsUi();
+        const hint = $('startup-hint');
+        if (hint) hint.hidden = false;
+        setStartupProgress(2, '');
         updateStartupStatus(initialMessage || STARTUP_STATUS_MESSAGES[0]);
         startupStatusIndex = 0;
         if (startupStatusTimer) clearInterval(startupStatusTimer);
         startupStatusTimer = setInterval(() => {
+            if (startupProgressLive) return;
             startupStatusIndex = (startupStatusIndex + 1) % STARTUP_STATUS_MESSAGES.length;
             updateStartupStatus(STARTUP_STATUS_MESSAGES[startupStatusIndex]);
-        }, 2800);
+        }, 3200);
     }
 
     function hideStartupLoading() {
@@ -294,11 +444,115 @@
         }
     }
 
-    async function enterApp() {
+    let updateGateBlocked = false;
+
+    function showUpdateGate(gate) {
+        updateGateBlocked = Boolean(gate?.blocked);
+        const panel = $('update-gate');
+        const forms = $('auth-forms');
+        if (!panel) return;
+        if (!updateGateBlocked) {
+            panel.hidden = true;
+            return;
+        }
+        panel.hidden = false;
+        if (forms) forms.hidden = true;
+        hideStartupLoading();
+        const title = $('update-gate-title');
+        const msg = $('update-gate-message');
+        const notes = $('update-gate-notes');
+        const installBtn = $('btn-update-install');
+        if (title) {
+            title.textContent =
+                gate.state === 'forceUpdate' ? '必须更新' : '无法继续';
+        }
+        setMsg(msg, gate.message || '请检查网络后重试', 'error');
+        if (notes && gate.manifest?.notes) {
+            notes.textContent = gate.manifest.notes;
+            notes.hidden = false;
+        } else if (notes) {
+            notes.hidden = true;
+        }
+        if (installBtn) {
+            const showInstall =
+                gate.state === 'forceUpdate' &&
+                gate.canAutoInstall &&
+                gate.manifest;
+            installBtn.hidden = !showInstall;
+        }
+    }
+
+    let updateGatePassed = false;
+
+    async function runUpdateGateCheck() {
+        if (updateGatePassed) {
+            return true;
+        }
+        setStartupStepState('update');
+        applyStartupProgressPayload({
+            step: 'update',
+            label: '正在检查更新…',
+            percent: 6,
+            done: false,
+        });
+        try {
+            const gate = await invoke('update_run_gate');
+            showUpdateGate(gate);
+            if (!gate.blocked) {
+                updateGatePassed = true;
+                applyStartupProgressPayload({
+                    step: 'update',
+                    label: '更新检查完成',
+                    percent: 10,
+                    done: false,
+                });
+            }
+            return !gate.blocked;
+        } catch (e) {
+            showUpdateGate({
+                blocked: true,
+                state: 'blockedNetwork',
+                message: String(e),
+                canAutoInstall: false,
+            });
+            return false;
+        }
+    }
+
+    async function installUpdate() {
+        const btn = $('btn-update-install');
+        if (btn) btn.disabled = true;
+        bindUpdateProgressListener();
+        hideUpdateGateProgress();
+        setUpdateGateProgress(5, '正在准备更新…');
+        try {
+            await invoke('update_download_install');
+        } catch (e) {
+            hideUpdateGateProgress();
+            setMsg($('update-gate-message'), String(e), 'error');
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async function enterApp({ skipUpdateGate = false } = {}) {
         if (appEnterInProgress) return;
         appEnterInProgress = true;
-        showStartupLoading('正在启动应用…');
+        startupProgressLive = false;
+        showStartupLoading('正在准备进入应用…');
         try {
+            if (!skipUpdateGate) {
+                const ok = await runUpdateGateCheck();
+                if (!ok) {
+                    appEnterInProgress = false;
+                    return;
+                }
+            } else if (!updateGatePassed) {
+                const ok = await runUpdateGateCheck();
+                if (!ok) {
+                    appEnterInProgress = false;
+                    return;
+                }
+            }
             await ensureRuntimeSetup();
             // Rust `auth_start_app` starts the backend, waits for health, and navigates.
             await invoke('auth_start_app');
@@ -311,7 +565,7 @@
     async function refreshAuthUi() {
         const status = await invoke('auth_get_status');
         if (status.authorized) {
-            await enterApp();
+            await enterApp({ skipUpdateGate: updateGatePassed });
             return true;
         }
         if (status.message) {
@@ -328,9 +582,13 @@
     }
 
     async function waitForBootstrap() {
-        bindSetupProgressListener();
-        showStartupLoading('正在检查登录状态…');
+        bindStartupProgressListeners();
+        startupProgressLive = false;
+        showStartupLoading('正在检查版本与登录状态…');
+        setStartupStepState('update');
         $('auth-forms').hidden = true;
+        const gateOk = await runUpdateGateCheck();
+        if (!gateOk) return;
         for (let i = 0; i < 60; i += 1) {
             const done = await invoke('auth_bootstrap_completed');
             if (done) break;
@@ -558,6 +816,20 @@
             closeCaptcha({ captcha_id: pendingCaptcha.captcha.captcha_id, code });
         });
         const tauri = window.__TAURI__;
+        tauri?.event?.listen?.('update://gate', (event) => {
+            showUpdateGate(event?.payload);
+        });
+        $('btn-update-retry')?.addEventListener('click', () => {
+            runUpdateGateCheck().then((ok) => {
+                if (ok) waitForBootstrap().catch(() => {});
+            });
+        });
+        $('btn-update-install')?.addEventListener('click', () => {
+            installUpdate().catch(() => {});
+        });
+        $('btn-update-quit')?.addEventListener('click', () => {
+            invoke('ainews_exit').catch(() => {});
+        });
         tauri?.event?.listen?.('auth://status-changed', () => {
             if (appEnterInProgress) return;
             refreshAuthUi().catch((err) => {
