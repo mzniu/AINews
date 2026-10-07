@@ -190,14 +190,19 @@ fn is_disabled_by_env() -> bool {
 }
 
 #[cfg(windows)]
+fn configured_database_url(data_dir: &Path) -> Option<String> {
+    std::env::var("INGESTION_DATABASE_URL")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| read_dotenv_value(data_dir, "INGESTION_DATABASE_URL"))
+}
+
+/// True when user points at an external DB — do not start embedded PostgreSQL.
+#[cfg(windows)]
 fn user_database_url_configured(data_dir: &Path) -> bool {
-    if let Ok(v) = std::env::var("INGESTION_DATABASE_URL") {
-        if !v.trim().is_empty() {
-            return true;
-        }
-    }
-    match read_dotenv_value(data_dir, "INGESTION_DATABASE_URL") {
-        Some(url) => !is_managed_embedded_url(data_dir, &url),
+    match configured_database_url(data_dir) {
+        Some(url) => !targets_embedded_cluster(data_dir, &url),
         None => false,
     }
 }
@@ -208,6 +213,19 @@ fn is_managed_embedded_url(data_dir: &Path, url: &str) -> bool {
     let port = read_meta_port(data_dir).unwrap_or(DEFAULT_PORT);
     let expected = format!("postgresql+psycopg://{DB_USER}@127.0.0.1:{port}/{DB_NAME}");
     url.trim() == expected
+}
+
+#[cfg(windows)]
+fn targets_embedded_cluster(data_dir: &Path, url: &str) -> bool {
+    if is_managed_embedded_url(data_dir, url) {
+        return true;
+    }
+    let port = read_meta_port(data_dir).unwrap_or(DEFAULT_PORT);
+    let u = url.trim().to_lowercase();
+    let port_s = port.to_string();
+    let host_ok = u.contains("127.0.0.1") || u.contains("localhost");
+    let port_ok = u.contains(&format!(":{port_s}/")) || u.contains(&format!(":{port_s}"));
+    host_ok && port_ok && u.contains("/ainews")
 }
 
 #[cfg(windows)]

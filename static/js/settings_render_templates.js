@@ -368,7 +368,9 @@
             });
         }
         syncYamlFromSpec();
-        scheduleCoverPreview(1000);
+        const previewDelay =
+            widget === 'font_id' || widget === 'font_preset' ? 350 : 1000;
+        scheduleCoverPreview(previewDelay);
     }
 
     function showCover(url) {
@@ -480,10 +482,14 @@
             mediaFonts = data.fonts || [];
             mediaFontDefaults = data.defaults || {};
             mediaFontPresets = data.presets || [];
+            if (currentSpec && $('renderTemplateForm')?.innerHTML) {
+                renderForm();
+            }
         } catch (err) {
             console.warn('加载字体目录失败', err);
             mediaFonts = [];
             mediaFontDefaults = {};
+            mediaFontPresets = [];
         }
     }
 

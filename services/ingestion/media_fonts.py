@@ -8,9 +8,38 @@ from typing import Any
 import yaml
 
 from src.utils.config import Config
+from src.utils.paths import get_runtime_config_path
 
-MEDIA_FONTS_PATH = Config.ROOT_DIR / "config" / "media_fonts.yaml"
 MEDIA_FONT_DIR = Config.ROOT_DIR / "static" / "fonts" / "media"
+_BUNDLED_MEDIA_FONTS_PATH = Config.ROOT_DIR / "config" / "media_fonts.yaml"
+
+
+def media_fonts_catalog_path() -> Path:
+    """Writable runtime override, else bundled catalog under AINEWS_RESOURCE_DIR."""
+    runtime = get_runtime_config_path("media_fonts.yaml")
+    if runtime.is_file():
+        return runtime
+    return _BUNDLED_MEDIA_FONTS_PATH
+
+
+def bootstrap_media_font_catalog() -> None:
+    """Copy bundled catalog into data/config when missing or older (desktop upgrades)."""
+    if not _BUNDLED_MEDIA_FONTS_PATH.is_file():
+        return
+    runtime = get_runtime_config_path("media_fonts.yaml")
+    runtime.parent.mkdir(parents=True, exist_ok=True)
+    if not runtime.is_file():
+        runtime.write_bytes(_BUNDLED_MEDIA_FONTS_PATH.read_bytes())
+        load_media_font_catalog.cache_clear()
+        return
+    try:
+        bundled_mtime = _BUNDLED_MEDIA_FONTS_PATH.stat().st_mtime
+        runtime_mtime = runtime.stat().st_mtime
+        if bundled_mtime > runtime_mtime + 1:
+            runtime.write_bytes(_BUNDLED_MEDIA_FONTS_PATH.read_bytes())
+            load_media_font_catalog.cache_clear()
+    except OSError:
+        pass
 
 _BUILTIN_REMOTION_IDS = frozenset(
     {"noto_sans_sc", "noto_sans_sc_bold", "noto_serif_sc", "msyh", "msyhbd", "simhei"}
@@ -19,7 +48,9 @@ _BUILTIN_REMOTION_IDS = frozenset(
 
 @lru_cache(maxsize=1)
 def load_media_font_catalog() -> dict[str, Any]:
-    with open(MEDIA_FONTS_PATH, "r", encoding="utf-8") as handle:
+    bootstrap_media_font_catalog()
+    path = media_fonts_catalog_path()
+    with open(path, "r", encoding="utf-8") as handle:
         loaded = yaml.safe_load(handle) or {}
     if not isinstance(loaded, dict):
         raise ValueError("media_fonts.yaml must be a mapping")

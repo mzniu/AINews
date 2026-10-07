@@ -42,7 +42,26 @@ fn resource_roots(install_dir: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
+fn portable_app_bundle_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    let app = base.join("AINews").join("bundle-resources").join("app");
+    if app.join("web_server.py").is_file()
+        || app.join("web_server.bin").is_file()
+        || app.join("web_server.exe").is_file()
+    {
+        Some(app)
+    } else {
+        None
+    }
+}
+
 pub fn resolve_app_dir(install_dir: &Path) -> PathBuf {
+    let install_lower = install_dir.to_string_lossy().to_ascii_lowercase();
+    if install_lower.contains("program files") {
+        if let Some(portable) = portable_app_bundle_dir() {
+            return portable;
+        }
+    }
     for root in resource_roots(install_dir) {
         let bundled = root.join("app");
         if bundled.join("web_server.py").exists()
@@ -758,23 +777,121 @@ fn process_command_line(_pid: u32) -> Option<String> {
     None
 }
 
-fn kill_web_server_listeners_on_port(port: u16) {
+/// True when the process looks like this app's bundled backend (Nuitka bin, py launcher, etc.).
+pub(crate) fn is_ainews_backend_cmdline(
+    cmdline: &str,
+    install_dir: Option<&Path>,
+    app_dir: Option<&Path>,
+) -> bool {
+    let lower = cmdline.to_ascii_lowercase();
+    if lower.contains("web_server.py")
+        || lower.contains("web_server.exe")
+        || lower.contains("web_server.bin")
+    {
+        return true;
+    }
+    if lower.contains("ainews") && lower.contains("web_server") {
+        return true;
+    }
+    if let Some(dir) = install_dir {
+        let marker = dir.to_string_lossy().to_ascii_lowercase();
+        if !marker.is_empty() && lower.contains(&marker) && lower.contains("web_server") {
+            return true;
+        }
+    }
+    if let Some(dir) = app_dir {
+        let marker = dir.to_string_lossy().to_ascii_lowercase();
+        if !marker.is_empty() && lower.contains(&marker) {
+            return true;
+        }
+    }
+    false
+}
+
+fn force_kill_pid(pid: u32) {
+    let pid_arg = pid.to_string();
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/PID", &pid_arg, "/F", "/T"]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let _ = cmd.status();
+}
+
+fn kill_ainews_backend_listeners_on_port(
+    port: u16,
+    install_dir: Option<&Path>,
+    app_dir: Option<&Path>,
+) {
     for pid in pids_listening_on_port(port) {
-        let cmdline = process_command_line(pid);
-        let is_ainews = cmdline
-            .as_deref()
-            .map(|c| c.contains("web_server.py") || c.contains("web_server.exe"))
-            .unwrap_or(false);
+        let cmdline = process_command_line(pid).unwrap_or_default();
+        let image = process_image_path(pid).unwrap_or_default();
+        let is_ainews = is_ainews_backend_cmdline(&cmdline, install_dir, app_dir)
+            || is_ainews_backend_cmdline(&image, install_dir, app_dir);
         if !is_ainews {
             continue;
         }
-        let pid_arg = pid.to_string();
-        let mut cmd = Command::new("taskkill");
-        cmd.args(["/PID", &pid_arg, "/F", "/T"]);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let _ = cmd.status();
+        force_kill_pid(pid);
     }
+}
+
+#[cfg(windows)]
+fn process_image_path(pid: u32) -> Option<String> {
+    let script = format!(
+        "(Get-Process -Id {pid} -ErrorAction SilentlyContinue).Path"
+    );
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if line.is_empty() {
+        None
+    } else {
+        Some(line)
+    }
+}
+
+#[cfg(not(windows))]
+fn process_image_path(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn confirm_kill_foreign_port_holder(port: u16, pid: u32, summary: &str) -> bool {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_YESNO, IDYES};
+
+    fn wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    let text = format!(
+        "端口 {port} 正被其他程序占用，AINews 无法启动本地服务。\n\n\
+进程 PID {pid}：\n{summary}\n\n\
+是否结束该进程并继续启动？"
+    );
+    let text_w = wide(&text);
+    let caption_w = wide("AINews — 端口占用");
+    let result = unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(text_w.as_ptr()),
+            PCWSTR(caption_w.as_ptr()),
+            MB_YESNO | MB_ICONWARNING,
+        )
+    };
+    result == IDYES
+}
+
+#[cfg(not(windows))]
+fn confirm_kill_foreign_port_holder(_port: u16, _pid: u32, _summary: &str) -> bool {
+    false
 }
 
 fn wait_for_port_release(port: u16) {
@@ -786,25 +903,83 @@ fn wait_for_port_release(port: u16) {
     }
 }
 
-/// Stop the embedded AINews `web_server.py` on this port (even when health checks still pass).
-pub fn stop_backend_on_port(port: u16) {
+/// Stop the embedded AINews backend on this port (even when health checks still pass).
+pub fn stop_backend_on_port(port: u16, install_dir: &Path, app_dir: &Path) {
     if !local_port_in_use(port) {
         return;
     }
-    kill_web_server_listeners_on_port(port);
+    kill_ainews_backend_listeners_on_port(port, Some(install_dir), Some(app_dir));
     wait_for_port_release(port);
 }
 
-/// If the port is held by a dead/stuck `web_server.py` (not healthy), stop it so a new backend can bind.
-pub fn reclaim_stale_backend_port(port: u16) {
+/// If the port is held by a dead/stuck backend (not healthy), stop it so a new process can bind.
+pub fn reclaim_stale_backend_port(port: u16, install_dir: &Path, app_dir: &Path) {
     if probe_backend_health(port) {
         return;
     }
     if !local_port_in_use(port) {
         return;
     }
-    kill_web_server_listeners_on_port(port);
+    kill_ainews_backend_listeners_on_port(port, Some(install_dir), Some(app_dir));
     wait_for_port_release(port);
+}
+
+/// Free the API port before spawn: auto-stop stale AINews backends, then optionally ask to kill others.
+pub fn prepare_port_for_backend_spawn(
+    port: u16,
+    install_dir: &Path,
+    app_dir: &Path,
+) -> Result<(), String> {
+    if probe_backend_health(port) {
+        return Ok(());
+    }
+
+    reclaim_stale_backend_port(port, install_dir, app_dir);
+    if !local_port_in_use(port) {
+        return Ok(());
+    }
+    if probe_backend_health(port) {
+        return Ok(());
+    }
+
+    let pids = pids_listening_on_port(port);
+    for pid in pids {
+        let cmdline = process_command_line(pid).unwrap_or_else(|| format!("（无法读取命令行）"));
+        let image = process_image_path(pid).unwrap_or_default();
+        let summary = if image.is_empty() {
+            cmdline.clone()
+        } else {
+            format!("{image}\n{cmdline}")
+        };
+        let is_ainews = is_ainews_backend_cmdline(&cmdline, Some(install_dir), Some(app_dir))
+            || is_ainews_backend_cmdline(&image, Some(install_dir), Some(app_dir));
+
+        if is_ainews {
+            force_kill_pid(pid);
+            continue;
+        }
+
+        if confirm_kill_foreign_port_holder(port, pid, &summary) {
+            force_kill_pid(pid);
+        } else {
+            return Err(format!(
+                "端口 {} 仍被占用（PID {}），已取消结束该进程。",
+                port, pid
+            ));
+        }
+    }
+
+    wait_for_port_release(port);
+
+    if local_port_in_use(port) && !probe_backend_health(port) {
+        return Err(format!(
+            "端口 {} 已被其他程序占用，无法启动 Python 后端。\n\
+请关闭占用该端口的程序后重试，或在任务管理器中结束残留的 web_server / python 进程。",
+            port
+        ));
+    }
+
+    Ok(())
 }
 
 fn chrono_lite_now() -> String {
@@ -931,5 +1106,48 @@ impl Drop for BackendProcess {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod port_cleanup_tests {
+    use super::is_ainews_backend_cmdline;
+    use std::path::Path;
+
+    #[test]
+    fn detects_nuitka_web_server_bin() {
+        assert!(is_ainews_backend_cmdline(
+            r"C:\Program Files\AINews\bundle-resources\app\web_server.bin",
+            None,
+            None,
+        ));
+    }
+
+    #[test]
+    fn detects_python_web_server_py() {
+        assert!(is_ainews_backend_cmdline(
+            r"C:\Program Files\AINews\bundle-resources\python\python.exe web_server.py",
+            None,
+            None,
+        ));
+    }
+
+    #[test]
+    fn rejects_unrelated_process() {
+        assert!(!is_ainews_backend_cmdline(
+            r"C:\Windows\System32\svchost.exe -k netsvcs",
+            None,
+            None,
+        ));
+    }
+
+    #[test]
+    fn matches_install_dir_marker() {
+        let install = Path::new(r"C:\Program Files\AINews");
+        assert!(is_ainews_backend_cmdline(
+            r"C:\Program Files\AINews\bundle-resources\app\web_server.bin",
+            Some(install),
+            None,
+        ));
     }
 }

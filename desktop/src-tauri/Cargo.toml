@@ -1,6 +1,6 @@
 [package]
 name = "ainews-desktop"
-version = "1.0.36"
+version = "1.0.38"
 description = "AINews desktop shell"
 authors = ["AINews"]
 edition = "2021"
@@ -31,6 +31,7 @@ url = "2"
 windows = { version = "0.58", features = [
   "Win32_Security_Cryptography",
   "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [lib]

@@ -127,7 +127,7 @@ impl AppState {
                 60,
                 false,
             );
-            backend::reclaim_stale_backend_port(self.port);
+            backend::reclaim_stale_backend_port(self.port, &self.install_dir, &self.app_dir);
             if backend::probe_backend_health(self.port) {
                 *guard = Some(backend::BackendProcess::adopted(log_path));
                 self.clear_startup_error();
@@ -140,20 +140,26 @@ impl AppState {
                 );
                 return Ok(format!("http://127.0.0.1:{}", self.port));
             }
-            if !backend::probe_backend_health(self.port) {
-                // Still blocked — surface a clearer error before spawn exits with bind failure.
-                use std::net::TcpListener;
-                if TcpListener::bind(("0.0.0.0", self.port)).is_err() {
-                    let msg = format!(
-                        "端口 {} 已被其他程序占用，无法启动 Python 后端。\n\
-请关闭占用该端口的程序后重试，或在任务管理器中结束残留的 python.exe（web_server.py）。\n\
-数据目录: {}",
-                        self.port,
-                        self.user_data.display()
-                    );
-                    self.set_startup_error(&msg);
-                    return Err(msg);
-                }
+            if let Err(msg) = backend::prepare_port_for_backend_spawn(
+                self.port,
+                &self.install_dir,
+                &self.app_dir,
+            ) {
+                let full = format!("{msg}\n数据目录: {}", self.user_data.display());
+                self.set_startup_error(&full);
+                return Err(full);
+            }
+            if backend::probe_backend_health(self.port) {
+                *guard = Some(backend::BackendProcess::adopted(log_path));
+                self.clear_startup_error();
+                startup_progress::emit(
+                    progress_app,
+                    "backend",
+                    "已连接本地服务",
+                    88,
+                    false,
+                );
+                return Ok(format!("http://127.0.0.1:{}", self.port));
             }
             let ingestion_db_url = self.ensure_embedded_postgres(progress_app)?;
             startup_progress::emit(
@@ -216,10 +222,11 @@ impl AppState {
                 proc.shutdown();
             }
         }
+        // Always release 8088 — including adopted/stale web_server.bin left from prior sessions.
+        backend::stop_backend_on_port(self.port, &self.install_dir, &self.app_dir);
         if let Ok(mut pg) = self.embedded_pg.lock() {
             pg.take();
         }
-        update::stop_hosted_services_for_upgrade(&self.install_dir, &self.user_data);
     }
 
     fn ensure_embedded_postgres(
@@ -263,7 +270,7 @@ impl AppState {
     /// Restart Python backend so new process env (e.g. Remotion paths) takes effect.
     pub fn restart_backend(&self, auth: Option<&AuthService>) -> Result<String, String> {
         self.shutdown_backend();
-        backend::stop_backend_on_port(self.port);
+        backend::stop_backend_on_port(self.port, &self.install_dir, &self.app_dir);
         self.ensure_backend_running(auth, None)
     }
 }
@@ -480,6 +487,9 @@ fn ainews_show_login(
 
 #[tauri::command]
 fn ainews_exit(app: tauri::AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.shutdown_backend();
+    }
     app.exit(0);
 }
 
@@ -619,6 +629,9 @@ pub fn run() {
                         }
                     }
                     "quit" => {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            state.shutdown_backend();
+                        }
                         app.exit(0);
                     }
                     _ => {}

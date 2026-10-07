@@ -198,6 +198,7 @@ fields:
     affects: [video]
   - path: typography.font_preset
     group: typography
+    help: 选「思源宋体」或「平方赖江湖琅琊体」等预设；改字体后约 0.5 秒刷新左侧封面预览。
     label: 字体组合预设
     help: 选择后写入下方三个字体；也可仅作记录，出片时会用预设补全未填的字体 id
     widget: font_preset
