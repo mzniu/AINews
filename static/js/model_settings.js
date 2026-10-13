@@ -3,9 +3,17 @@
         providers: {},
         language_presets: [],
         vision_presets: [],
+        speech_presets: [],
         defaults: {},
         language: { active_id: null, profiles: [] },
         vision: { active_id: null, profiles: [] },
+        speech: { active_id: null, profiles: [] },
+    };
+
+    const KIND_CONTAINERS = {
+        language: 'languageProfiles',
+        vision: 'visionProfiles',
+        speech: 'speechProfiles',
     };
 
     const $ = (id) => document.getElementById(id);
@@ -57,10 +65,10 @@
         const defaults = (state.defaults[kind] || {});
         return {
             id: newProfileId(kind),
-            display_name: kind === 'vision' ? '新视觉模型' : '新语言模型',
-            provider: 'deepseek',
-            base_url: providerBaseUrl('deepseek'),
-            model: kind === 'vision' ? 'qwen-vl-max' : 'deepseek-chat',
+            display_name: kind === 'vision' ? '新视觉模型' : kind === 'speech' ? '阿里 Fun-ASR' : '新语言模型',
+            provider: kind === 'speech' ? 'qwen' : 'deepseek',
+            base_url: providerBaseUrl(kind === 'speech' ? 'qwen' : 'deepseek'),
+            model: kind === 'vision' ? 'qwen-vl-max' : kind === 'speech' ? 'fun-asr-flash' : 'deepseek-chat',
             api_key: '',
             api_key_masked: '',
             max_tokens: defaults.max_tokens || (kind === 'vision' ? 2048 : 8192),
@@ -128,7 +136,8 @@
     }
 
     function renderSection(kind) {
-        const container = kind === 'language' ? $('languageProfiles') : $('visionProfiles');
+        const container = $(KIND_CONTAINERS[kind]);
+        if (!container) return;
         const profiles = state[kind].profiles || [];
         if (!profiles.length) {
             container.innerHTML = '<p class="hint">暂无配置，请从预设添加或自定义。</p>';
@@ -139,7 +148,8 @@
     }
 
     function bindProfileEvents(kind) {
-        const container = kind === 'language' ? $('languageProfiles') : $('visionProfiles');
+        const container = $(KIND_CONTAINERS[kind]);
+        if (!container) return;
         container.querySelectorAll('.profile-card').forEach((card) => {
             const index = Number(card.dataset.index);
             const providerEl = card.querySelector('[data-field="provider"]');
@@ -213,14 +223,24 @@
         visSel.innerHTML = state.vision_presets.map((p) =>
             `<option value="${p.id}">${escapeHtml(p.display_name)} (${p.model})</option>`
         ).join('');
+        const speechSel = $('speechPresetSelect');
+        if (speechSel) {
+            speechSel.innerHTML = (state.speech_presets || []).map((p) =>
+                `<option value="${p.id}">${escapeHtml(p.display_name)} (${p.model})</option>`
+            ).join('');
+        }
     }
 
     function addFromPreset(kind) {
-        const presets = kind === 'language' ? state.language_presets : state.vision_presets;
-        const sel = kind === 'language' ? $('languagePresetSelect') : $('visionPresetSelect');
+        const presets = kind === 'language' ? state.language_presets : kind === 'speech' ? state.speech_presets : state.vision_presets;
+        const sel = kind === 'language' ? $('languagePresetSelect') : kind === 'speech' ? $('speechPresetSelect') : $('visionPresetSelect');
         const preset = presets.find((p) => p.id === sel.value) || presets[0];
         if (!preset) return;
         const profile = profileFromPreset(preset, kind);
+        if (kind === 'speech') {
+            const qwen = (state.vision.profiles || []).find((p) => p.provider === 'qwen' && p.api_key);
+            if (qwen && qwen.api_key) profile.api_key = qwen.api_key;
+        }
         state[kind].profiles.push(profile);
         if (!state[kind].active_id) state[kind].active_id = profile.id;
         renderSection(kind);
@@ -233,9 +253,24 @@
         renderSection(kind);
     }
 
+    function profilePayload(p, kind) {
+        return {
+            id: p.id,
+            display_name: p.display_name,
+            provider: p.provider,
+            base_url: p.base_url,
+            model: p.model,
+            api_key: p.api_key || undefined,
+            max_tokens: Number(p.max_tokens) || (kind === 'language' ? 8192 : 2048),
+            temperature: Number(p.temperature ?? (kind === 'language' ? 0.7 : 0.3)),
+            enabled: p.enabled !== false,
+        };
+    }
+
     function collectPayload() {
-        ['language', 'vision'].forEach((kind) => {
-            const container = kind === 'language' ? $('languageProfiles') : $('visionProfiles');
+        ['language', 'vision', 'speech'].forEach((kind) => {
+            const container = $(KIND_CONTAINERS[kind]);
+            if (!container) return;
             container.querySelectorAll('.profile-card').forEach((card) => {
                 readProfileFromDom(kind, Number(card.dataset.index), card);
             });
@@ -244,31 +279,15 @@
             version: 1,
             language: {
                 active_id: state.language.active_id,
-                profiles: state.language.profiles.map((p) => ({
-                    id: p.id,
-                    display_name: p.display_name,
-                    provider: p.provider,
-                    base_url: p.base_url,
-                    model: p.model,
-                    api_key: p.api_key || undefined,
-                    max_tokens: Number(p.max_tokens) || 8192,
-                    temperature: Number(p.temperature ?? 0.7),
-                    enabled: p.enabled !== false,
-                })),
+                profiles: (state.language.profiles || []).map((p) => profilePayload(p, 'language')),
             },
             vision: {
                 active_id: state.vision.active_id,
-                profiles: state.vision.profiles.map((p) => ({
-                    id: p.id,
-                    display_name: p.display_name,
-                    provider: p.provider,
-                    base_url: p.base_url,
-                    model: p.model,
-                    api_key: p.api_key || undefined,
-                    max_tokens: Number(p.max_tokens) || 2048,
-                    temperature: Number(p.temperature ?? 0.3),
-                    enabled: p.enabled !== false,
-                })),
+                profiles: (state.vision.profiles || []).map((p) => profilePayload(p, 'vision')),
+            },
+            speech: {
+                active_id: state.speech.active_id,
+                profiles: (state.speech.profiles || []).map((p) => profilePayload(p, 'speech')),
             },
         };
     }
@@ -277,12 +296,15 @@
         state.providers = data.providers || {};
         state.language_presets = data.language_presets || [];
         state.vision_presets = data.vision_presets || [];
+        state.speech_presets = data.speech_presets || [];
         state.defaults = data.defaults || {};
         state.language = data.language || { active_id: null, profiles: [] };
         state.vision = data.vision || { active_id: null, profiles: [] };
+        state.speech = data.speech || { active_id: null, profiles: [] };
         fillPresetSelects();
         renderSection('language');
         renderSection('vision');
+        renderSection('speech');
     }
 
     async function loadConfig() {
@@ -304,11 +326,113 @@
     }
 
     async function testModel(kind) {
-        const path = kind === 'language' ? '/api/models/test/language' : '/api/models/test/vision';
+        const path = kind === 'language' ? '/api/models/test/language' : kind === 'speech' ? '/api/models/test/speech' : '/api/models/test/vision';
         setStatus('测试中…');
-        await saveConfig();
+        if (kind !== 'speech') {
+            await saveConfig();
+        }
         const data = await api(path, { method: 'POST' });
         setStatus(data.message + (data.reply ? ` · 回复: ${data.reply}` : ''), data.success ? 'ok' : 'error');
+        if (kind === 'speech') await loadFunAsrStatus();
+    }
+
+    let funAsrPoll = null;
+
+    function funAsrLabel(data) {
+        const map = {
+            missing: '未下载',
+            installing: '正在下载',
+            ready: '已下载，待测试',
+            enabled: '已启用',
+            failed: '失败',
+        };
+        const st = map[data.status] || data.status || '未知';
+        if (data.status === 'installing') {
+            const pct = Number(data.percent) || 0;
+            return `状态：${st} ${pct}% · ${data.step || '准备中'}（请保持本页打开）`;
+        }
+        const extra = data.progress || data.error || '';
+        return `状态：${st}${extra ? ` · ${extra}` : ''}（模型 ${data.model_id || 'Fun-ASR-Nano'}，不随安装包分发）`;
+    }
+
+    function renderFunAsrProgress(data) {
+        const wrap = $('funAsrProgressWrap');
+        if (!wrap) return;
+        const show = data.status === 'installing' || data.status === 'failed';
+        wrap.hidden = !show;
+        if (!show) return;
+        const pct = Math.max(0, Math.min(100, Number(data.percent) || 0));
+        const pctEl = $('funAsrPercent');
+        const fill = $('funAsrBarFill');
+        const bar = $('funAsrBar');
+        const stepLabel = $('funAsrStepLabel');
+        const detail = $('funAsrDetail');
+        const list = $('funAsrStepList');
+        if (pctEl) pctEl.textContent = `${pct}%`;
+        if (fill) fill.style.width = `${pct}%`;
+        if (bar) bar.setAttribute('aria-valuenow', String(pct));
+        if (stepLabel) {
+            const idx = Number(data.step_index) || 0;
+            const total = Number(data.step_total) || 0;
+            stepLabel.textContent = total
+                ? `第 ${Math.min(idx + 1, total)} / ${total} 步 · ${data.step || ''}`
+                : (data.step || '');
+        }
+        if (detail) detail.textContent = data.detail || data.progress || data.error || '';
+        if (list) {
+            const steps = Array.isArray(data.steps) && data.steps.length
+                ? data.steps
+                : [];
+            list.innerHTML = steps.map((s) => {
+                const mark = s.state === 'done' ? '✓' : s.state === 'active' ? '▶' : '○';
+                return `<li class="${escapeHtml(s.state || 'pending')}">${mark} ${escapeHtml(s.label || '')}</li>`;
+            }).join('');
+        }
+    }
+
+    async function loadFunAsrStatus() {
+        const el = $('funAsrStatus');
+        const dl = $('downloadFunAsrBtn');
+        const testBtn = $('testSpeechBtn');
+        if (!el) return;
+        const data = await api('/api/models/speech/local');
+        el.textContent = funAsrLabel(data);
+        renderFunAsrProgress(data);
+        if (dl) {
+            dl.disabled = data.status === 'installing';
+            dl.textContent = data.status === 'failed' ? '重新下载' : '下载模型';
+        }
+        const cancelBtn = $('cancelFunAsrBtn');
+        if (cancelBtn) {
+            cancelBtn.hidden = data.status !== 'installing';
+            cancelBtn.disabled = data.status !== 'installing';
+        }
+        if (testBtn) testBtn.disabled = data.status === 'installing' || data.status === 'missing';
+        if (data.status === 'installing') {
+            if (!funAsrPoll) {
+                funAsrPoll = setInterval(() => {
+                    loadFunAsrStatus().catch(() => {});
+                }, 800);
+            }
+        } else if (funAsrPoll) {
+            clearInterval(funAsrPoll);
+            funAsrPoll = null;
+        }
+    }
+
+    async function downloadFunAsr() {
+        setStatus('开始下载本地 Fun-ASR…');
+        const data = await api('/api/models/speech/local/install', { method: 'POST' });
+        setStatus('下载已开始，请保持本页打开', 'ok');
+        await loadFunAsrStatus();
+        return data;
+    }
+
+    async function cancelFunAsr() {
+        setStatus('正在取消下载…');
+        await api('/api/models/speech/local/cancel', { method: 'POST' });
+        setStatus('已取消，可重新下载', 'ok');
+        await loadFunAsrStatus();
     }
 
     function escapeHtml(s) {
@@ -323,6 +447,8 @@
 
     $('addLanguagePresetBtn').addEventListener('click', () => addFromPreset('language'));
     $('addVisionPresetBtn').addEventListener('click', () => addFromPreset('vision'));
+    $('downloadFunAsrBtn')?.addEventListener('click', () => downloadFunAsr().catch((e) => setStatus(e.message, 'error')));
+    $('cancelFunAsrBtn')?.addEventListener('click', () => cancelFunAsr().catch((e) => setStatus(e.message, 'error')));
     $('addLanguageBtn').addEventListener('click', () => addCustom('language'));
     $('addVisionBtn').addEventListener('click', () => addCustom('vision'));
     $('saveBtn')?.addEventListener('click', () => saveConfig().catch((e) => setStatus(e.message, 'error')));
@@ -331,6 +457,8 @@
     $('reloadModelsBtn')?.addEventListener('click', () => loadConfig().catch((e) => setStatus(e.message, 'error')));
     $('testLanguageBtn').addEventListener('click', () => testModel('language').catch((e) => setStatus(e.message, 'error')));
     $('testVisionBtn').addEventListener('click', () => testModel('vision').catch((e) => setStatus(e.message, 'error')));
+    $('testSpeechBtn')?.addEventListener('click', () => testModel('speech').catch((e) => setStatus(e.message, 'error')));
 
     loadConfig().catch((e) => setStatus(e.message, 'error'));
+    loadFunAsrStatus().catch((e) => setStatus(e.message, 'error'));
 })();

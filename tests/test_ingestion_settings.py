@@ -138,14 +138,28 @@ def test_extract_defaults_for_local_persists_story_cluster():
             "title_threshold": 0.68,
             "hours_window": 96,
             "gray_low": 0.52,
-            "llm": {"enabled": True, "min_confidence": 0.75},
-            "embedding": {"enabled": True, "method": "api"},
+            "story_match": {
+                "enabled": True,
+                "max_members": 4,
+                "match_margin": 0.02,
+            },
+            "llm": {"enabled": False, "gray_high": 0.88, "min_confidence": 0.75},
+            "embedding": {
+                "enabled": True,
+                "method": "api",
+                "rule_weight": 0.5,
+                "refine": {"enabled": False, "blended_low": 0.48},
+            },
+            "review": {"enabled": True, "scan_limit": 20, "merge_candidate_threshold": 0.6},
         },
     }
     extracted = extract_defaults_for_local(payload)
     assert extracted["ingest_performance"]["story_cluster_llm_on_ingest"] is True
     assert extracted["story_cluster"]["title_threshold"] == 0.68
     assert extracted["story_cluster"]["embedding"]["method"] == "api"
+    assert extracted["story_cluster"]["story_match"]["max_members"] == 4
+    assert extracted["story_cluster"]["embedding"]["refine"]["enabled"] is False
+    assert extracted["story_cluster"]["review"]["scan_limit"] == 20
 
 
 def test_partial_payload_does_not_reset_story_cluster(tmp_path, monkeypatch):

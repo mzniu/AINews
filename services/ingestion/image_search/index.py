@@ -37,8 +37,23 @@ def knn_image_evaluations(
     industry = resolve_list_industry_id(industry_id)
     vec_literal = "[" + ",".join(f"{v:.8f}" for v in query_vector) + "]"
 
+    # Avoid ``(:param IS NULL OR col != :param)`` — psycopg cannot infer param types.
+    optional_filters = ""
+    params: dict[str, Any] = {
+        "qvec": vec_literal,
+        "industry_id": industry,
+        "grade": grade.upper(),
+        "lim": int(limit),
+    }
+    if exclude_article_id:
+        optional_filters += "          AND e.article_id != :exclude_id\n"
+        params["exclude_id"] = exclude_article_id
+    if min_relevance_score is not None:
+        optional_filters += "          AND e.relevance_score >= :min_score\n"
+        params["min_score"] = min_relevance_score
+
     sql = text(
-        """
+        f"""
         SELECT
             e.id AS eval_id,
             (e.search_embedding <=> CAST(:qvec AS vector)) AS distance,
@@ -49,23 +64,11 @@ def knn_image_evaluations(
         WHERE a.industry_id = :industry_id
           AND e.relevance_grade = :grade
           AND e.search_embedding IS NOT NULL
-          AND (:exclude_id IS NULL OR e.article_id != :exclude_id)
-          AND (:min_score IS NULL OR e.relevance_score >= :min_score)
-        ORDER BY e.search_embedding <=> CAST(:qvec AS vector)
+{optional_filters}        ORDER BY e.search_embedding <=> CAST(:qvec AS vector)
         LIMIT :lim
         """
     )
-    rows = session.execute(
-        sql,
-        {
-            "qvec": vec_literal,
-            "industry_id": industry,
-            "grade": grade.upper(),
-            "exclude_id": exclude_article_id,
-            "min_score": min_relevance_score,
-            "lim": int(limit),
-        },
-    ).mappings().all()
+    rows = session.execute(sql, params).mappings().all()
 
     return [
         ImageSearchHit(

@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AINews · 资讯库</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
-    <link rel="stylesheet" href="/static/css/app_shell.css?v=20260917">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
     <link rel="stylesheet" href="/static/css/components/pipeline_bar.css?v=20260916">
-    <link rel="stylesheet" href="/static/css/ingestion_library.css?v=20261005a">
+    <link rel="stylesheet" href="/static/css/ingestion_library.css?v=20261012b">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/desktop_window.js?v=20260911c" defer></script>
-    <script src="/static/js/shared/app_nav.js?v=20260926a" defer></script>
+    <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
     <script src="/static/js/shared/pipeline_stepper.js?v=20260916" defer></script>
 </head>
 <body class="app-page">
@@ -134,6 +134,9 @@
                 </div>
                 <div class="image-preview-meta">
                     <h3 id="imagePreviewTitle">配图评估</h3>
+                    <div class="image-preview-actions">
+                        <button type="button" class="btn btn-soft btn-sm text-danger" id="imagePreviewDeleteBtn">删除配图</button>
+                    </div>
                     <div id="imagePreviewBody"></div>
                 </div>
             </div>
@@ -141,6 +144,6 @@
     </div>
 
     <script src="/static/js/shared/publish_modal.js?v=20260816b"></script>
-    <script src="/static/js/ingestion_library.js?v=20261005a"></script>
+    <script src="/static/js/ingestion_library.js?v=20261012b"></script>
 </body>
 </html>

@@ -27,9 +27,14 @@ class ModelsConfigIn(BaseModel):
     version: int = 1
     language: ModelSectionIn
     vision: ModelSectionIn
+    speech: Optional[ModelSectionIn] = None
 
 
 class ModelTestResponse(BaseModel):
     success: bool
     message: str
     reply: Optional[str] = None
+
+
+class SpeechEnableIn(BaseModel):
+    enabled: bool = True

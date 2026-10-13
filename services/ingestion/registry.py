@@ -7,6 +7,8 @@ from typing import Any, Dict, Type
 
 import yaml
 
+from services.ingestion.adapters.aiera_articles import AieraArticlesAdapter
+from services.ingestion.adapters.aiera_asi import AieraAsiAdapter
 from services.ingestion.adapters.aitnt_news import AitntNewsAdapter
 from services.ingestion.adapters.aibase_news import AibaseNewsAdapter
 from services.ingestion.adapters.ifeng_news import IfengNewsAdapter
@@ -22,6 +24,8 @@ from src.db.models.ingestion import IngestionSource
 from src.utils.config import Config
 
 ADAPTER_CLASSES: Dict[str, Type] = {
+    "aiera_articles": AieraArticlesAdapter,
+    "aiera_asi": AieraAsiAdapter,
     "aitnt_news": AitntNewsAdapter,
     "aibase_news": AibaseNewsAdapter,
     "ifeng_news": IfengNewsAdapter,
@@ -93,13 +97,19 @@ def build_adapter(source: IngestionSource):
     cls = ADAPTER_CLASSES.get(adapter_name)
     if cls is None:
         raise ValueError(f"Unknown adapter: {adapter_name}")
-    return cls(
-        source_id=source.id,
-        base_url=cfg.get("base_url", ""),
-        channel_id=cfg.get("channel_id"),
-        category_id=cfg.get("category_id"),
-        list_referer=cfg.get("list_url"),
-    )
+    kwargs: dict[str, Any] = {
+        "source_id": source.id,
+        "base_url": cfg.get("base_url", ""),
+        "channel_id": cfg.get("channel_id"),
+        "category_id": cfg.get("category_id"),
+        "list_referer": cfg.get("list_url"),
+    }
+    if adapter_name == "qq_news":
+        if cfg.get("list_theme"):
+            kwargs["list_theme"] = cfg.get("list_theme")
+        if cfg.get("list_keywords"):
+            kwargs["list_keywords"] = cfg.get("list_keywords")
+    return cls(**kwargs)
 
 
 def get_source_config(source: IngestionSource) -> dict[str, Any]:

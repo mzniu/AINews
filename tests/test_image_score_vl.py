@@ -42,8 +42,10 @@ def test_build_prompt_includes_article_context():
     assert "DeepSeek" in prompt
     assert "img1" in prompt
     assert "img2" in prompt
-    assert "cover_fit" in prompt
-    assert "figure_prominence" in prompt
+    assert "intended_message" in prompt
+    assert "per_aspect" in prompt
+    assert "image_role" in prompt
+    assert "cover_fit" not in prompt
     assert "8" in prompt and "12" in prompt
     assert "chapter_title" in prompt
     assert "JSON" in prompt
@@ -105,6 +107,89 @@ def test_parse_vl_response_handles_code_fence_and_trailing_commas():
 def test_parse_vl_response_returns_empty_for_invalid_json():
     parsed = _parse_vl_response("{not valid json at all", expected_ids=["img1"])
     assert parsed == []
+
+
+def test_parse_vl_response_recovers_truncated_editorial():
+    raw = """{
+  "images": [
+    {
+      "source_id": "img1",
+      "editorial": {
+        "topic_relevance": {"score": 8, "signals": ["DeepSeek"]},
+        "info_value": {"score": 7, "signals": []},
+        "compliance": {"score": 9, "signals": []}
+      },
+      "intended_message": "界面截图",
+      "per_aspect": {
+        "1:1": {
+          "focus": {"level": "ok", "why": "主体在中"""
+    parsed = _parse_vl_response(raw, expected_ids=["img1"])
+    assert len(parsed) == 1
+    assert parsed[0]["editorial"]["topic_relevance"]["score"] == 8
+    assert parsed[0]["intended_message"] == "界面截图"
+
+
+def test_parse_vl_response_accepts_top_level_array():
+    raw = json.dumps(
+        [
+            {
+                "source_id": "img1",
+                "editorial": {
+                    "topic_relevance": {"score": 6},
+                    "info_value": {"score": 5},
+                    "compliance": {"score": 8},
+                },
+                "reject": False,
+            }
+        ]
+    )
+    parsed = _parse_vl_response(raw, expected_ids=["img1"])
+    assert len(parsed) == 1
+    assert parsed[0]["editorial"]["topic_relevance"]["score"] == 6
+
+
+def test_parse_vl_response_accepts_bare_object_for_single_image():
+    raw = json.dumps(
+        {
+            "source_id": "wrong-id",
+            "editorial": {
+                "topic_relevance": 8,
+                "info_value": {"score": 7, "signals": ["截图"]},
+                "compliance": 9,
+            },
+            "intended_message": "主体是产品界面",
+            "caption": "截图",
+            "reject": False,
+        }
+    )
+    parsed = _parse_vl_response(raw, expected_ids=["img1"])
+    assert len(parsed) == 1
+    assert parsed[0]["source_id"] == "img1"
+    assert parsed[0]["editorial"]["topic_relevance"]["score"] == 8
+    assert parsed[0]["editorial"]["info_value"]["score"] == 7
+    assert parsed[0]["intended_message"] == "主体是产品界面"
+
+
+def test_parse_vl_response_matches_positional_when_ids_differ():
+    raw = json.dumps(
+        {
+            "images": [
+                {
+                    "source_id": "图片ID",
+                    "dimensions": {
+                        "topic_relevance": {"score": 8, "signals": []},
+                        "info_value": {"score": 7, "signals": []},
+                        "compliance": {"score": 9, "signals": []},
+                    },
+                    "reject": False,
+                }
+            ]
+        }
+    )
+    parsed = _parse_vl_response(raw, expected_ids=["ev-img-1"])
+    assert len(parsed) == 1
+    assert parsed[0]["source_id"] == "ev-img-1"
+    assert parsed[0]["editorial"]["topic_relevance"]["score"] == 8
 
 
 def test_resolve_max_tokens_scales_with_image_count():

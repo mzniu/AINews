@@ -27,3 +27,5 @@ def test_parse_detail_k_sina_uses_json_ld_title():
     )
     assert "色盲图" in detail.title or len(detail.title) >= 8
     assert detail.summary
+    assert detail.video_urls
+    assert any("mp4" in url for url in detail.video_urls)

@@ -670,10 +670,24 @@ pub fn spawn_backend(
         }
     }
     if let Some(ffmpeg) = ffmpeg {
-        cmd.env(
-            "AINEWS_FFMPEG_PATH",
-            ffmpeg.to_string_lossy().to_string(),
-        );
+        let ffmpeg_str = ffmpeg.to_string_lossy().to_string();
+        cmd.env("AINEWS_FFMPEG_PATH", &ffmpeg_str);
+        cmd.env("IMAGEIO_FFMPEG_EXE", &ffmpeg_str);
+        if let Some(dir) = ffmpeg.parent() {
+            let probe = dir.join("ffprobe.exe");
+            if probe.is_file() {
+                cmd.env("AINEWS_FFPROBE_PATH", probe.to_string_lossy().to_string());
+            }
+            let mut path_val = dir.to_string_lossy().into_owned();
+            if let Ok(existing) = std::env::var("PATH") {
+                #[cfg(windows)]
+                path_val.push(';');
+                #[cfg(not(windows))]
+                path_val.push(':');
+                path_val.push_str(&existing);
+            }
+            cmd.env("PATH", path_val);
+        }
     }
 
     apply_remotion_runtime_env(&mut cmd, data_dir, app_dir, app_version);

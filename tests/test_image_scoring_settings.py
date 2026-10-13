@@ -18,15 +18,20 @@ def _write_base(path):
         yaml.dump(
             {
                 "profile": "short_video_clip",
-                "scorer_version": "1.3",
+                "scorer_version": "2.0",
+                "editorial_weights": {
+                    "topic_relevance": 0.55,
+                    "info_value": 0.30,
+                    "compliance": 0.15,
+                },
                 "weights": {
-                    "topic_relevance": 0.30,
-                    "info_value": 0.18,
-                    "visual_quality": 0.12,
-                    "flash_fit": 0.18,
-                    "cover_fit": 0.05,
-                    "figure_prominence": 0.10,
-                    "compliance": 0.07,
+                    "topic_relevance": 0.55,
+                    "info_value": 0.30,
+                    "visual_quality": 0.0,
+                    "flash_fit": 0.0,
+                    "cover_fit": 0.0,
+                    "figure_prominence": 0.0,
+                    "compliance": 0.15,
                 },
                 "grades": {"A": 80, "B": 60, "C": 40},
             },
@@ -45,24 +50,20 @@ def test_save_custom_weights_persists_local(tmp_path, monkeypatch):
 
     settings = get_image_scoring_criteria_settings()
     assert settings["profile"] == "short_video_clip"
-    assert settings["weights"]["topic_relevance"] == 0.30
+    assert abs(settings["editorial_weights"]["topic_relevance"] - 0.55) < 0.02
 
     save_image_scoring_criteria_settings(
         profile="custom",
-        weights={
+        editorial_weights={
             "topic_relevance": 0.40,
-            "info_value": 0.15,
-            "visual_quality": 0.10,
-            "flash_fit": 0.15,
-            "cover_fit": 0.05,
-            "figure_prominence": 0.10,
-            "compliance": 0.05,
+            "info_value": 0.40,
+            "compliance": 0.20,
         },
     )
     assert local_path.exists()
     merged = load_merged_image_scoring_config()
     assert merged["profile"] == "custom"
-    assert abs(merged["weights"]["topic_relevance"] - 0.40) < 0.01
+    assert abs(merged["editorial_weights"]["topic_relevance"] - 0.40) < 0.01
 
 
 def test_save_preset_applies_weights(tmp_path, monkeypatch):
@@ -75,7 +76,8 @@ def test_save_preset_applies_weights(tmp_path, monkeypatch):
     save_image_scoring_criteria_settings(profile="figure_focus")
     settings = get_image_scoring_criteria_settings()
     assert settings["profile"] == "figure_focus"
-    assert settings["weights"]["figure_prominence"] > settings["weights"]["cover_fit"]
+    assert settings["editorial_weights"]["topic_relevance"] >= 0.45
+    assert settings["profile"] == "figure_focus"
 
 
 def test_load_merged_used_by_image_scorer(tmp_path, monkeypatch):
@@ -94,7 +96,7 @@ def test_load_merged_used_by_image_scorer(tmp_path, monkeypatch):
 
     cfg = load_image_scoring_config()
     assert cfg["grades"]["A"] == 85
-    assert cfg["weights"]["topic_relevance"] == 0.30
+    assert abs(cfg["editorial_weights"]["topic_relevance"] - 0.55) < 0.02
 
 
 def test_save_prefer_gif_boost_persists_local(tmp_path, monkeypatch):
@@ -113,3 +115,59 @@ def test_save_prefer_gif_boost_persists_local(tmp_path, monkeypatch):
     assert settings["prefer_gif_boost"] is True
     merged = load_merged_image_scoring_config()
     assert merged["prefer_gif_boost"] is True
+
+
+def test_save_video_include_asset_library_persists_local(tmp_path, monkeypatch):
+    base_path = tmp_path / "config" / "image_scoring.yaml"
+    local_path = tmp_path / "config" / "image_scoring.local.yaml"
+    _write_base(base_path)
+    base_path.write_text(
+        base_path.read_text(encoding="utf-8")
+        + yaml.dump({"video_selection": {"include_asset_library": True}}, allow_unicode=True),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("services.ingestion.image_scoring_settings.IMAGE_SCORING_BASE_PATH", base_path)
+    monkeypatch.setattr("services.ingestion.image_scoring_settings.IMAGE_SCORING_LOCAL_PATH", local_path)
+
+    assert get_image_scoring_criteria_settings()["video_include_asset_library"] is True
+
+    save_image_scoring_criteria_settings(video_include_asset_library=False)
+    settings = get_image_scoring_criteria_settings()
+    assert settings["video_include_asset_library"] is False
+    merged = load_merged_image_scoring_config()
+    assert merged["video_selection"]["include_asset_library"] is False
+
+
+def test_save_video_selection_block_persists_local(tmp_path, monkeypatch):
+    base_path = tmp_path / "config" / "image_scoring.yaml"
+    local_path = tmp_path / "config" / "image_scoring.local.yaml"
+    _write_base(base_path)
+    base_path.write_text(
+        base_path.read_text(encoding="utf-8")
+        + yaml.dump(
+            {
+                "video_selection": {
+                    "include_asset_library": True,
+                    "library_sort_mode": "relevance_first",
+                }
+            },
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("services.ingestion.image_scoring_settings.IMAGE_SCORING_BASE_PATH", base_path)
+    monkeypatch.setattr("services.ingestion.image_scoring_settings.IMAGE_SCORING_LOCAL_PATH", local_path)
+
+    save_image_scoring_criteria_settings(
+        video_selection={
+            "library_sort_mode": "score_first",
+            "library_min_relevance_score": 55,
+            "library_usage_cooldown_days": 3,
+            "library_mmr_enabled": False,
+        }
+    )
+    settings = get_image_scoring_criteria_settings()
+    assert settings["video_selection"]["library_sort_mode"] == "score_first"
+    assert settings["video_selection"]["library_min_relevance_score"] == 55
+    merged = load_merged_image_scoring_config()
+    assert merged["video_selection"]["library_min_score"] == 55

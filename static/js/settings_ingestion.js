@@ -55,38 +55,67 @@
         setStatus('有未保存的修改', '');
     }
 
+    function setBoolSelect(id, value, defaultTrue) {
+        const el = $(id);
+        if (!el) return;
+        const on = value === undefined ? defaultTrue : value !== false;
+        el.value = String(on);
+    }
+
+    function setNumber(id, value, fallback) {
+        const el = $(id);
+        if (el) el.value = Number(value ?? fallback);
+    }
+
+    function setText(id, value, fallback) {
+        const el = $(id);
+        if (el) el.value = String(value ?? fallback ?? '');
+    }
+
     function renderStoryCluster(defaults) {
         const perf = defaults.ingest_performance || {};
         const cluster = defaults.story_cluster || {};
         const llm = cluster.llm || {};
         const embedding = cluster.embedding || {};
-        if ($('storyClusterEnabled')) {
-            $('storyClusterEnabled').value = String(cluster.enabled !== false);
+        const refine = embedding.refine || {};
+        const storyMatch = cluster.story_match || {};
+        const review = cluster.review || {};
+
+        setBoolSelect('storyClusterEnabled', cluster.enabled, true);
+        setBoolSelect('storyClusterLlmOnIngest', perf.story_cluster_llm_on_ingest, false);
+        setBoolSelect('autoLlmForSaOnIngest', perf.auto_llm_for_sa_on_ingest, false);
+        setNumber('storyClusterTitleThreshold', cluster.title_threshold, 0.7);
+        setNumber('storyClusterGrayLow', cluster.gray_low, 0.52);
+        setNumber('storyClusterLlmMinConfidence', llm.min_confidence, 0.7);
+        setNumber('storyClusterHoursWindow', cluster.hours_window, 72);
+        setBoolSelect('storyClusterEmbeddingEnabled', embedding.enabled, true);
+        const embedMethod = embedding.method === 'api' ? 'api' : 'hashing';
+        if ($('storyClusterEmbeddingMethod')) $('storyClusterEmbeddingMethod').value = embedMethod;
+        setNumber('storyClusterEmbeddingRuleWeight', embedding.rule_weight, 0.55);
+        setNumber('storyClusterEmbeddingVecWeight', embedding.embedding_weight, 0.45);
+        setNumber('storyClusterEmbeddingDimensions', embedding.dimensions, 256);
+        setText('storyClusterLocalModel', embedding.local_model, 'BAAI/bge-small-zh-v1.5');
+        setBoolSelect('storyClusterLlmEnabled', llm.enabled, true);
+        setNumber('storyClusterLlmGrayHigh', llm.gray_high, 0.85);
+
+        setBoolSelect('storyClusterStoryMatchEnabled', storyMatch.enabled, true);
+        setBoolSelect('storyClusterCompareRepresentative', storyMatch.compare_representative, true);
+        setNumber('storyClusterMaxMembers', storyMatch.max_members, 5);
+        setBoolSelect('storyClusterIndustryScope', storyMatch.industry_scope, true);
+        setNumber('storyClusterMatchMargin', storyMatch.match_margin, 0);
+
+        setBoolSelect('storyClusterRefineEnabled', refine.enabled, true);
+        if ($('storyClusterRefineMethod')) {
+            $('storyClusterRefineMethod').value = refine.method === 'api' ? 'api' : 'local';
         }
-        if ($('storyClusterLlmOnIngest')) {
-            $('storyClusterLlmOnIngest').value = String(perf.story_cluster_llm_on_ingest === true);
-        }
-        if ($('autoLlmForSaOnIngest')) {
-            $('autoLlmForSaOnIngest').value = String(perf.auto_llm_for_sa_on_ingest === true);
-        }
-        if ($('storyClusterTitleThreshold')) {
-            $('storyClusterTitleThreshold').value = Number(cluster.title_threshold ?? 0.72);
-        }
-        if ($('storyClusterGrayLow')) {
-            $('storyClusterGrayLow').value = Number(cluster.gray_low ?? 0.55);
-        }
-        if ($('storyClusterLlmMinConfidence')) {
-            $('storyClusterLlmMinConfidence').value = Number(llm.min_confidence ?? 0.7);
-        }
-        if ($('storyClusterHoursWindow')) {
-            $('storyClusterHoursWindow').value = Number(cluster.hours_window ?? 72);
-        }
-        if ($('storyClusterEmbeddingEnabled')) {
-            $('storyClusterEmbeddingEnabled').value = String(embedding.enabled !== false);
-        }
-        if ($('storyClusterEmbeddingMethod')) {
-            $('storyClusterEmbeddingMethod').value = embedding.method === 'api' ? 'api' : 'hashing';
-        }
+        setNumber('storyClusterRefineBlendedLow', refine.blended_low, 0.5);
+        setNumber('storyClusterRefineBlendedHigh', refine.blended_high, 0.82);
+        setNumber('storyClusterRefineRuleWeight', refine.rule_weight, 0.42);
+        setNumber('storyClusterRefineVecWeight', refine.embedding_weight, 0.58);
+
+        setBoolSelect('storyClusterReviewEnabled', review.enabled, true);
+        setNumber('storyClusterReviewScanLimit', review.scan_limit, 30);
+        setNumber('storyClusterMergeThreshold', review.merge_candidate_threshold, 0.62);
     }
 
     function renderDefaults(defaults) {
@@ -171,16 +200,41 @@
             },
             story_cluster: {
                 enabled: readBoolSelect('storyClusterEnabled', true),
-                title_threshold: Number($('storyClusterTitleThreshold')?.value ?? 0.72),
-                gray_low: Number($('storyClusterGrayLow')?.value ?? 0.55),
+                title_threshold: Number($('storyClusterTitleThreshold')?.value ?? 0.7),
+                gray_low: Number($('storyClusterGrayLow')?.value ?? 0.52),
                 hours_window: Number($('storyClusterHoursWindow')?.value ?? 72),
+                story_match: {
+                    enabled: readBoolSelect('storyClusterStoryMatchEnabled', true),
+                    compare_representative: readBoolSelect('storyClusterCompareRepresentative', true),
+                    max_members: Number($('storyClusterMaxMembers')?.value ?? 5),
+                    industry_scope: readBoolSelect('storyClusterIndustryScope', true),
+                    match_margin: Number($('storyClusterMatchMargin')?.value ?? 0),
+                },
                 llm: {
-                    enabled: true,
+                    enabled: readBoolSelect('storyClusterLlmEnabled', true),
+                    gray_high: Number($('storyClusterLlmGrayHigh')?.value ?? 0.85),
                     min_confidence: Number($('storyClusterLlmMinConfidence')?.value ?? 0.7),
                 },
                 embedding: {
                     enabled: readBoolSelect('storyClusterEmbeddingEnabled', true),
                     method: $('storyClusterEmbeddingMethod')?.value === 'api' ? 'api' : 'hashing',
+                    rule_weight: Number($('storyClusterEmbeddingRuleWeight')?.value ?? 0.55),
+                    embedding_weight: Number($('storyClusterEmbeddingVecWeight')?.value ?? 0.45),
+                    dimensions: Number($('storyClusterEmbeddingDimensions')?.value ?? 256),
+                    local_model: ($('storyClusterLocalModel')?.value || 'BAAI/bge-small-zh-v1.5').trim(),
+                    refine: {
+                        enabled: readBoolSelect('storyClusterRefineEnabled', true),
+                        method: $('storyClusterRefineMethod')?.value === 'api' ? 'api' : 'local',
+                        blended_low: Number($('storyClusterRefineBlendedLow')?.value ?? 0.5),
+                        blended_high: Number($('storyClusterRefineBlendedHigh')?.value ?? 0.82),
+                        rule_weight: Number($('storyClusterRefineRuleWeight')?.value ?? 0.42),
+                        embedding_weight: Number($('storyClusterRefineVecWeight')?.value ?? 0.58),
+                    },
+                },
+                review: {
+                    enabled: readBoolSelect('storyClusterReviewEnabled', true),
+                    scan_limit: Number($('storyClusterReviewScanLimit')?.value ?? 30),
+                    merge_candidate_threshold: Number($('storyClusterMergeThreshold')?.value ?? 0.62),
                 },
             },
         };
@@ -271,6 +325,26 @@
             'storyClusterHoursWindow',
             'storyClusterEmbeddingEnabled',
             'storyClusterEmbeddingMethod',
+            'storyClusterEmbeddingRuleWeight',
+            'storyClusterEmbeddingVecWeight',
+            'storyClusterEmbeddingDimensions',
+            'storyClusterLocalModel',
+            'storyClusterLlmEnabled',
+            'storyClusterLlmGrayHigh',
+            'storyClusterStoryMatchEnabled',
+            'storyClusterCompareRepresentative',
+            'storyClusterMaxMembers',
+            'storyClusterIndustryScope',
+            'storyClusterMatchMargin',
+            'storyClusterRefineEnabled',
+            'storyClusterRefineMethod',
+            'storyClusterRefineBlendedLow',
+            'storyClusterRefineBlendedHigh',
+            'storyClusterRefineRuleWeight',
+            'storyClusterRefineVecWeight',
+            'storyClusterReviewEnabled',
+            'storyClusterReviewScanLimit',
+            'storyClusterMergeThreshold',
         ].forEach((id) => {
             $(id)?.addEventListener('change', mark);
             $(id)?.addEventListener('input', mark);

@@ -101,11 +101,32 @@
         return rows;
     }
 
+    function uniquePlatformsFromJobs(jobs) {
+        const seen = new Set();
+        const out = [];
+        jobs.forEach((job) => {
+            const platform = job.platform;
+            if (!platform || seen.has(platform)) return;
+            seen.add(platform);
+            out.push(platform);
+        });
+        return out;
+    }
+
     function renderPlatformChips(jobs) {
-        return jobs.map((job) => {
+        const byPlatform = new Map();
+        jobs.forEach((job) => {
+            const key = job.platform || '';
+            if (!key) return;
+            if (!byPlatform.has(key)) byPlatform.set(key, []);
+            byPlatform.get(key).push(job);
+        });
+        return [...byPlatform.values()].map((group) => {
+            const job = group.find((item) => item.status === 'uploading') || group[0];
             const platform = esc(job.platform_display_name || job.platform || '—');
             const account = job.account_nickname ? ` · ${esc(job.account_nickname)}` : '';
-            return `<span class="platform-chip">${platform}${account}<span class="chip-status">${esc(statusLabel(job.status))}</span></span>`;
+            const dup = group.length > 1 ? ` <span class="chip-dup">×${group.length}</span>` : '';
+            return `<span class="platform-chip">${platform}${account}${dup}<span class="chip-status">${esc(statusLabel(job.status))}</span></span>`;
         }).join('');
     }
 
@@ -200,7 +221,7 @@
                         title: row.title || '',
                         isArticleGroup: true,
                         canEditPlatforms: row.jobs.some((job) => ACTIVE_STATUSES.has(job.status)),
-                        platforms: row.jobs.map((job) => job.platform).filter(Boolean),
+                        platforms: uniquePlatformsFromJobs(row.jobs),
                         singleOnly: false,
                     },
                 )}</td>
@@ -470,16 +491,23 @@
     }
 
     async function openPlatformsModal(jobId, title, selectedPlatforms, isArticleGroup, singleOnly) {
+        const modal = document.getElementById('platformsModal');
+        const titleEl = document.getElementById('platformsModalTitle');
+        const noteEl = document.getElementById('platformsModalNote');
+        if (!modal || !titleEl || !noteEl) {
+            throw new Error('平台编辑界面未加载，请刷新页面后重试');
+        }
         platformsJobId = jobId;
         platformsIsArticleGroup = isArticleGroup;
         platformsSingleOnly = singleOnly;
-        document.getElementById('platformsModalTitle').textContent = title || '未命名';
-        document.getElementById('platformsModalNote').textContent = singleOnly
+        titleEl.textContent = title || '未命名';
+        noteEl.textContent = singleOnly
             ? '手动任务只能选择一个平台。账号未登录也会保留在队列，发布失败后可重试。'
             : '勾选要发布的平台。同篇文章各平台共用档期；账号未登录也会入队，发布失败后可重试。';
         await ensurePlatformCatalog();
-        renderPlatformsChecklist(selectedPlatforms);
-        document.getElementById('platformsModal').hidden = false;
+        const uniqueSelected = [...new Set((selectedPlatforms || []).filter(Boolean))];
+        renderPlatformsChecklist(uniqueSelected);
+        modal.hidden = false;
     }
 
     function closePlatformsModal() {

@@ -12,6 +12,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from services.industry.profile import get_active_industry_id
+from services.ingestion.hot_radar_boards import board_snapshot_key, fetch_board_items
 from services.ingestion.hot_radar_settings import (
     enabled_boards,
     load_hot_radar_config,
@@ -157,9 +158,10 @@ def _refresh_single_board(
     max_age: int,
     config: dict[str, Any],
 ) -> dict[str, Any]:
+    source, board_key = board_snapshot_key(board)
     hashid = str(board.get("hashid") or "").strip()
-    board_id = str(board.get("id") or hashid)
-    latest = get_latest_snapshot(db, source=_TOPHUB_SOURCE, board=hashid)
+    board_id = str(board.get("id") or board_key or hashid)
+    latest = get_latest_snapshot(db, source=source, board=board_key)
     if latest and not force:
         age = datetime.utcnow() - latest.fetched_at.replace(tzinfo=None)
         if age <= timedelta(minutes=max_age):
@@ -174,15 +176,15 @@ def _refresh_single_board(
 
     industry_id = get_active_industry_id()
     snapshot = HotRadarSnapshot(
-        source=_TOPHUB_SOURCE,
-        board=hashid,
+        source=source,
+        board=board_key,
         fetched_at=datetime.utcnow(),
         industry_id=industry_id,
     )
     db.add(snapshot)
     db.flush()
     try:
-        items = fetch_tophub_board_items(hashid=hashid, config=config)
+        items = fetch_board_items(board, config=config)
         for row in items:
             db.add(
                 HotRadarItem(
@@ -197,7 +199,7 @@ def _refresh_single_board(
             )
         snapshot.item_count = len(items)
         db.commit()
-        logger.info(f"Hot radar refreshed: tophub/{hashid} ({_board_label(board)}) items={len(items)}")
+        logger.info(f"Hot radar refreshed: {source}/{board_key} ({_board_label(board)}) items={len(items)}")
         return {
             "board_id": board_id,
             "hashid": hashid,
@@ -210,7 +212,7 @@ def _refresh_single_board(
         snapshot.error_message = str(exc)
         snapshot.item_count = 0
         db.commit()
-        logger.warning(f"Hot radar refresh failed for {hashid}: {exc}")
+        logger.warning(f"Hot radar refresh failed for {source}/{board_key}: {exc}")
         return {
             "board_id": board_id,
             "hashid": hashid,
@@ -287,7 +289,7 @@ def _make_match(
     method: str,
     board: dict[str, Any],
 ) -> HotRadarMatch:
-    hashid = str(board.get("hashid") or "")
+    source, board_key = board_snapshot_key(board)
     return HotRadarMatch(
         rank=item.rank,
         heat_label=item.heat_label,
@@ -295,9 +297,9 @@ def _make_match(
         hot_title=item.title,
         hot_url=item.url,
         match_method=method,
-        board=hashid,
-        source=_TOPHUB_SOURCE,
-        board_id=str(board.get("id") or hashid),
+        board=board_key,
+        source=source,
+        board_id=str(board.get("id") or board_key),
         board_name=str(board.get("name") or ""),
         board_display=str(board.get("display") or ""),
     )
@@ -344,8 +346,8 @@ def match_article_hot_radar(
     title_score = 0.0
 
     for board in enabled_boards(cfg):
-        hashid = str(board.get("hashid") or "")
-        snapshot = get_latest_snapshot(db, source=_TOPHUB_SOURCE, board=hashid)
+        source, board_key = board_snapshot_key(board)
+        snapshot = get_latest_snapshot(db, source=source, board=board_key)
         if snapshot is None or snapshot.item_count <= 0 or snapshot.error_message:
             continue
         items = (
@@ -431,6 +433,34 @@ def hot_radar_match_to_dict(match: HotRadarMatch | None) -> dict[str, Any] | Non
     }
 
 
+def _ingested_article_id_by_hot_url(db: Session, hot_urls: list[str]) -> dict[str, str]:
+    """Map hot-list item URL (as on snapshot) -> IngestedArticle.id when already in library."""
+    canonical_to_hot_url: dict[str, str] = {}
+    canonical_keys: set[str] = set()
+    for raw in hot_urls:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        canon = canonicalize_url(s)
+        canonical_keys.add(canon)
+        canonical_to_hot_url[canon] = s
+
+    if not canonical_keys:
+        return {}
+
+    out: dict[str, str] = {}
+    rows = (
+        db.query(IngestedArticle.id, IngestedArticle.canonical_url)
+        .filter(IngestedArticle.canonical_url.in_(canonical_keys))
+        .all()
+    )
+    for article_id, canon_url in rows:
+        hot_url = canonical_to_hot_url.get(str(canon_url or "").strip())
+        if hot_url and hot_url not in out:
+            out[hot_url] = article_id
+    return out
+
+
 def _item_row_to_dict(
     row: HotRadarItem,
     *,
@@ -444,6 +474,7 @@ def _item_row_to_dict(
         "heat_label": row.heat_label,
         "heat_value": row.heat_value,
         "external_id": row.external_id,
+        "ingested": bool(matched_article_id),
     }
     if matched_article_id:
         payload["matched_article_id"] = matched_article_id
@@ -455,8 +486,9 @@ def _item_row_to_dict(
 
 
 def _board_snapshot_view(db: Session, board: dict[str, Any]) -> dict[str, Any]:
+    source, board_key = board_snapshot_key(board)
     hashid = str(board.get("hashid") or "")
-    snapshot = get_latest_snapshot(db, source=_TOPHUB_SOURCE, board=hashid)
+    snapshot = get_latest_snapshot(db, source=source, board=board_key)
     if snapshot is None:
         return {
             "board_id": board.get("id"),
@@ -486,6 +518,9 @@ def _board_snapshot_view(db: Session, board: dict[str, Any]) -> dict[str, Any]:
         for row in match_rows
         if row.hot_url and row.article_id
     }
+    hot_urls = [str(row.url or "").strip() for row in items]
+    for hot_url, article_id in _ingested_article_id_by_hot_url(db, hot_urls).items():
+        url_to_article.setdefault(hot_url, article_id)
     status = "failed" if snapshot.error_message else ("ready" if snapshot.item_count else "empty")
     return {
         "board_id": board.get("id"),

@@ -14,13 +14,15 @@ ingestion:
       - ref: kr36_ai
       - ref: qbitai
       - ref: leiphone_ai
-      - ref: qq_news_fx
+      - ref: qq_news_tech
       - ref: ithome_it
       - ref: techcrunch_ai
       - ref: venturebeat_ai
       - ref: aibase_daily
       - ref: ifeng_ai
       - ref: sina_tech
+      - ref: aiera_articles
+      - ref: aiera_asi
     remove:
       - ref: readhub_ai
     patch: []
@@ -34,6 +36,7 @@ hot_radar:
       - ref: qbitai_daily
       - ref: aibase_daily
       - ref: ifeng_ai
+      - ref: aiera_baodian
     remove:
       - ref: readhub_ai
     patch: []

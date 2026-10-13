@@ -39,12 +39,14 @@ def test_save_and_load_roundtrip(isolated_models_config):
                 }
             ],
         },
-        "vision": {"active_id": None, "profiles": []},
+            "vision": {"active_id": None, "profiles": []},
+            "speech": {"active_id": None, "profiles": []},
     }
     reg.save_models_config(cfg)
     loaded = reg.load_models_config(migrate_env=False)
     assert loaded["language"]["profiles"][0]["api_key"] == "sk-test-key"
     assert loaded["language"]["active_id"] == "llm1"
+    assert loaded["speech"]["profiles"] == []
 
 
 def test_public_config_masks_keys(isolated_models_config):

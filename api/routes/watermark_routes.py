@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 from datetime import datetime
-from services.image_watermark_detect import detect_watermark_regions, merge_regions
+from services.image_watermark_detect import merge_regions
 from services.watermark_inpaint import get_lama_model, inpaint_regions
 from ..schemas.request_models import (
     RemoveWatermarkRequest, DetectWatermarkRequest, DrawBordersRequest, CropImageRequest,
@@ -23,12 +23,25 @@ async def detect_watermark(request: DetectWatermarkRequest):
         if not image_path.exists():
             raise HTTPException(status_code=404, detail="图片不存在")
 
-        regions = detect_watermark_regions(image_path)
+        from services.image_watermark_detect import detect_watermark_regions_with_options
+
+        regions = detect_watermark_regions_with_options(
+            image_path,
+            mode=request.mode,
+            corners=request.corners,
+            force_corner=request.force_corner,
+            width_ratio=request.width_ratio,
+            height_ratio=request.height_ratio,
+            padding_px=request.padding_px,
+        )
         logger.info(f"检测到 {len(regions)} 个潜在水印区域")
+        message = f"检测完成，发现 {len(regions)} 个区域"
+        if request.force_corner and regions:
+            message = f"强制擦角（rect），{message}"
         return {
             "success": True,
             "regions": regions,
-            "message": f"检测完成，发现 {len(regions)} 个区域"
+            "message": message,
         }
 
     except HTTPException:

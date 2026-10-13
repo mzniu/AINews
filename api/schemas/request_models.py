@@ -82,6 +82,12 @@ class RemoveWatermarkRequest(BaseModel):
 class DetectWatermarkRequest(BaseModel):
     """检测水印请求"""
     image_path: str
+    mode: str = "smart"
+    corners: str = "all"
+    force_corner: bool = False
+    width_ratio: float | None = None
+    height_ratio: float | None = None
+    padding_px: int | None = None
 
 
 class BorderItem(BaseModel):
@@ -143,6 +149,9 @@ class CreateAnimatedVideoRequest(BaseModel):
     summary_scroll_mode: str = "line_uniform"
     background_image_path: Optional[str] = None  # 成片背景图，须为 static/ 下可访问路径
     title_font_key: Optional[str] = None  # 主标题字体预设，见 /api/list-title-fonts
+    title_font_id: Optional[str] = None  # 主标题字体 id，见 config/media_fonts.yaml
+    subtitle_font_id: Optional[str] = None
+    summary_font_id: Optional[str] = None
     title_font_size: Optional[int] = None   # 主标题字号（px），默认 TITLE_MAIN_FONT_SIZE
     subtitle_font_size: Optional[int] = None  # 副标题字号（px）
     summary_font_size: Optional[int] = None  # 摘要字号（px），默认 44

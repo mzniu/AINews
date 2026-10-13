@@ -98,6 +98,26 @@ def test_wechat_recommends_publish_at_dual_a_plus_threshold(
     assert decision.action == "publish"
 
 
+def test_wechat_publishes_when_either_dimension_is_s() -> None:
+    viral_s = _decide(
+        "wechat_channels",
+        _config(),
+        industry_grade="B",
+        viral_grade="S",
+    )
+    industry_s = _decide(
+        "wechat_channels",
+        _config(),
+        industry_grade="S",
+        viral_grade="D",
+    )
+
+    assert viral_s.recommended_action == "publish"
+    assert "recommend.publish.viral_s" in viral_s.reasons
+    assert industry_s.recommended_action == "publish"
+    assert "recommend.publish.industry_s" in industry_s.reasons
+
+
 @pytest.mark.parametrize(
     ("industry_grade", "viral_grade"),
     [("B", "A"), ("A", "B")],

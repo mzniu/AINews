@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from services.ingestion.hot_radar_settings import (
+    enabled_boards,
     load_hot_radar_local,
     load_merged_hot_radar_config,
     public_hot_radar_settings,
@@ -195,3 +196,94 @@ boards:
     assert saved["selection_source"] == "user"
     assert saved["boards"][0]["id"] == "sina_ai"
     assert saved["boards"][0]["name"] == "新浪热榜"
+
+
+def test_save_aiera_card_without_provider(tmp_path, monkeypatch):
+    base_path = tmp_path / "hot_radar.yaml"
+    local_path = tmp_path / "hot_radar.local.yaml"
+    base_path.write_text(
+        """
+enabled: true
+provider: tophub
+boards:
+  - id: aiera_baodian
+    provider: aiera
+    name: 新智元
+    display: ASI爆点
+    enabled: true
+    weight: 1.0
+  - id: sina_ai
+    hashid: MZd77QpdrO
+    name: 新浪热榜
+    display: AI榜
+    enabled: true
+""".strip(),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("services.ingestion.hot_radar_settings.HOT_RADAR_BASE_PATH", base_path)
+    monkeypatch.setattr("services.ingestion.hot_radar_settings.HOT_RADAR_LOCAL_PATH", local_path)
+    monkeypatch.setenv("AINEWS_ACTIVE_INDUSTRY_ID", "tech/ai")
+
+    saved = save_hot_radar_settings(
+        {
+            "boards": [
+                {
+                    "id": "aiera_baodian",
+                    "hashid": "",
+                    "name": "新智元",
+                    "display": "ASI爆点",
+                    "enabled": True,
+                },
+                {
+                    "id": "sina_ai",
+                    "hashid": "MZd77QpdrO",
+                    "name": "新浪热榜",
+                    "display": "AI榜",
+                    "enabled": True,
+                },
+            ]
+        }
+    )
+    local = load_hot_radar_local()
+    catalog_ids = {b["id"] for b in local.get("boards") or []}
+    assert "aiera_baodian" not in catalog_ids
+    selected = local["selected_by_industry"]["tech/ai"]
+    assert selected[0]["id"] == "aiera_baodian"
+    assert selected[0]["enabled"] is True
+    ids = {b["id"] for b in enabled_boards()}
+    assert "aiera_baodian" in ids
+    assert "sina_ai" in ids
+    public_ids = {b["id"] for b in saved["boards"]}
+    assert "aiera_baodian" in public_ids
+
+
+def test_save_empty_hashid_non_aiera_still_requires_hashid(tmp_path, monkeypatch):
+    base_path = tmp_path / "hot_radar.yaml"
+    local_path = tmp_path / "hot_radar.local.yaml"
+    base_path.write_text(
+        """
+enabled: true
+boards:
+  - id: sina_ai
+    hashid: MZd77QpdrO
+    name: 新浪热榜
+    enabled: true
+""".strip(),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("services.ingestion.hot_radar_settings.HOT_RADAR_BASE_PATH", base_path)
+    monkeypatch.setattr("services.ingestion.hot_radar_settings.HOT_RADAR_LOCAL_PATH", local_path)
+    with pytest.raises(ValueError, match="每个热榜必须填写 hashid"):
+        save_hot_radar_settings(
+            {
+                "boards": [
+                    {
+                        "id": "mystery",
+                        "hashid": "",
+                        "name": "未知",
+                        "display": "",
+                        "enabled": True,
+                    }
+                ]
+            }
+        )

@@ -131,6 +131,16 @@ body.app-page {
     transform: scale(0.96);
 }
 
+.app-page a.nav-refresh-btn {
+    text-decoration: none;
+}
+
+.app-page a.nav-refresh-btn.active {
+    background: var(--nav-link-active-bg);
+    border-color: var(--color-border-strong);
+    color: var(--nav-link-active-text);
+}
+
 .app-page .nav-refresh-icon {
     display: block;
 }

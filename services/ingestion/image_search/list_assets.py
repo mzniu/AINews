@@ -21,7 +21,7 @@ def list_assets_by_vector(
     article_id: str | None,
     min_score: float | None,
     limit: int,
-) -> tuple[list[tuple[ImageRelevanceEvaluation, str]], dict[str, Any]]:
+) -> tuple[list[tuple[ImageRelevanceEvaluation, str, float | None]], dict[str, Any]]:
     """
     Returns (rows as (eval, article_title), meta).
     meta: search_mode, total_is_approximate, total
@@ -69,7 +69,7 @@ def list_assets_by_vector(
 
     hits.sort(key=lambda row: row[2])
     trimmed = hits[:limit]
-    rows = [(ev, title) for ev, title, _dist in trimmed]
+    rows = [(ev, title, dist) for ev, title, dist in trimmed]
     meta["search_mode"] = "vector"
     meta["total_is_approximate"] = True
     meta["total"] = len(hits)

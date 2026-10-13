@@ -33,15 +33,32 @@ DEFAULT_DEFAULTS = {
     },
     "story_cluster": {
         "enabled": True,
-        "title_threshold": 0.72,
+        "title_threshold": 0.70,
         "hours_window": 72,
-        "gray_low": 0.55,
+        "gray_low": 0.52,
+        "story_match": {
+            "enabled": True,
+            "compare_representative": True,
+            "max_members": 5,
+            "industry_scope": True,
+            "match_margin": 0.0,
+        },
         "embedding": {
             "enabled": True,
             "method": "hashing",
             "rule_weight": 0.55,
             "embedding_weight": 0.45,
+            "embedding_model": "text-embedding-3-small",
+            "local_model": "BAAI/bge-small-zh-v1.5",
             "dimensions": 256,
+            "refine": {
+                "enabled": True,
+                "method": "local",
+                "blended_low": 0.50,
+                "blended_high": 0.82,
+                "rule_weight": 0.42,
+                "embedding_weight": 0.58,
+            },
         },
         "llm": {
             "enabled": True,
@@ -218,18 +235,51 @@ def extract_defaults_for_local(payload_defaults: dict[str, Any] | None) -> dict[
         cluster = incoming["story_cluster"]
         llm = cluster.get("llm") if isinstance(cluster.get("llm"), dict) else {}
         embedding = cluster.get("embedding") if isinstance(cluster.get("embedding"), dict) else {}
+        refine = embedding.get("refine") if isinstance(embedding.get("refine"), dict) else {}
+        story_match = cluster.get("story_match") if isinstance(cluster.get("story_match"), dict) else {}
+        review = cluster.get("review") if isinstance(cluster.get("review"), dict) else {}
         out["story_cluster"] = {
             "enabled": bool(cluster.get("enabled", True)),
-            "title_threshold": float(cluster.get("title_threshold", 0.72)),
+            "title_threshold": float(cluster.get("title_threshold", 0.70)),
             "hours_window": int(cluster.get("hours_window", 72)),
-            "gray_low": float(cluster.get("gray_low", 0.55)),
+            "gray_low": float(cluster.get("gray_low", 0.52)),
+            "story_match": {
+                "enabled": bool(story_match.get("enabled", True)),
+                "compare_representative": bool(story_match.get("compare_representative", True)),
+                "max_members": int(story_match.get("max_members", 5)),
+                "industry_scope": bool(story_match.get("industry_scope", True)),
+                "match_margin": float(story_match.get("match_margin", 0.0)),
+            },
             "llm": {
                 "enabled": bool(llm.get("enabled", True)),
+                "gray_high": float(llm.get("gray_high", 0.85)),
                 "min_confidence": float(llm.get("min_confidence", 0.7)),
             },
             "embedding": {
                 "enabled": bool(embedding.get("enabled", True)),
                 "method": str(embedding.get("method", "hashing")),
+                "rule_weight": float(embedding.get("rule_weight", 0.55)),
+                "embedding_weight": float(embedding.get("embedding_weight", 0.45)),
+                "dimensions": int(embedding.get("dimensions", 256)),
+                "embedding_model": str(
+                    embedding.get("embedding_model", "text-embedding-3-small")
+                ),
+                "local_model": str(embedding.get("local_model", "BAAI/bge-small-zh-v1.5")),
+                "refine": {
+                    "enabled": bool(refine.get("enabled", True)),
+                    "method": str(refine.get("method", "local")),
+                    "blended_low": float(refine.get("blended_low", 0.50)),
+                    "blended_high": float(refine.get("blended_high", 0.82)),
+                    "rule_weight": float(refine.get("rule_weight", 0.42)),
+                    "embedding_weight": float(refine.get("embedding_weight", 0.58)),
+                },
+            },
+            "review": {
+                "enabled": bool(review.get("enabled", True)),
+                "scan_limit": int(review.get("scan_limit", 30)),
+                "merge_candidate_threshold": float(
+                    review.get("merge_candidate_threshold", 0.62)
+                ),
             },
         }
     return out

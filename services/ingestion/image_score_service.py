@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 
 from services.ingestion.db_retry import run_with_sqlite_retry
 from services.ingestion.image_score_vl import score_images_batch
+from services.ingestion.spread_eval.geometry import extract_geometry
+from services.ingestion.spread_eval.types import GeometryDigest
 from services.ingestion.image_scorer import (
     ImageScoreResult,
     ScorableImage,
@@ -160,32 +162,48 @@ def _persist_evaluations(
     *,
     scorer_version: str,
     vision_profile_id: str | None,
+    update_score_keys: set[tuple[str, str]] | None = None,
+    prune_missing: bool = True,
 ) -> None:
     def _write() -> None:
-        db.query(ImageRelevanceEvaluation).filter_by(article_id=article.id).delete()
         now = datetime.utcnow()
+        keep: set[tuple[str, str]] = set()
+        existing = {
+            (row.source_type, row.source_id): row
+            for row in db.query(ImageRelevanceEvaluation).filter_by(article_id=article.id).all()
+        }
         for item in results:
-            db.add(
-                ImageRelevanceEvaluation(
+            key = (item.source_type, item.source_id)
+            keep.add(key)
+            row = existing.get(key)
+            if row is None:
+                row = ImageRelevanceEvaluation(
                     article_id=article.id,
                     source_type=item.source_type,
                     source_id=item.source_id,
-                    original_url=item.original_url,
-                    local_path=item.local_path,
-                    relevance_score=item.total,
-                    relevance_grade=item.grade,
-                    relevance_rank=item.relevance_rank,
-                    breakdown_json=json.dumps(item.breakdown, ensure_ascii=False)
-                    if item.breakdown
-                    else None,
-                    caption=item.caption,
-                    content_description=item.content_description,
-                    verdict=item.verdict,
-                    vision_profile_id=vision_profile_id,
-                    scorer_version=scorer_version,
-                    scored_at=now,
                 )
+                db.add(row)
+            row.relevance_rank = item.relevance_rank
+            rewrite_score = update_score_keys is None or key in update_score_keys
+            if not rewrite_score:
+                continue
+            row.original_url = item.original_url
+            row.local_path = item.local_path
+            row.relevance_score = item.total
+            row.relevance_grade = item.grade
+            row.breakdown_json = (
+                json.dumps(item.breakdown, ensure_ascii=False) if item.breakdown else None
             )
+            row.caption = item.caption
+            row.content_description = item.content_description
+            row.verdict = item.verdict
+            row.vision_profile_id = vision_profile_id
+            row.scorer_version = scorer_version
+            row.scored_at = now
+        if prune_missing:
+            for key, row in existing.items():
+                if key not in keep:
+                    db.delete(row)
 
         summary = {
             "grade_a": sum(1 for r in results if r.grade == "A"),
@@ -216,7 +234,8 @@ def _score_candidates(
     cfg: dict[str, Any],
 ) -> tuple[list[ImageScoreResult], int, int]:
     """Return (results, vl_calls, skipped_count)."""
-    vl_candidates: list[tuple[ScorableImage, Path, list[dict[str, Any]]]] = []
+    vl_candidates: list[tuple[ScorableImage, Path, list[dict[str, Any]], Any]] = []
+    geometry_by_id: dict[str, dict] = {}
     results: list[ImageScoreResult] = []
     skipped = 0
 
@@ -244,7 +263,12 @@ def _score_candidates(
         if local_file is None or not local_file.exists():
             skipped += 1
             continue
-        vl_candidates.append((image, local_file, pre.base_penalties))
+        try:
+            digest = extract_geometry(local_file)
+        except Exception:
+            digest = GeometryDigest()
+        geometry_by_id[image.source_id] = digest.to_dict()
+        vl_candidates.append((image, local_file, pre.base_penalties, digest))
 
     vl_calls = 0
     if vl_candidates:
@@ -254,7 +278,7 @@ def _score_candidates(
         ]
         for start in range(0, len(vl_candidates), batch_size):
             chunk = vl_candidates[start : start + batch_size]
-            batch_input = [(img.source_id, path) for img, path, _ in chunk]
+            batch_input = [(img.source_id, path) for img, path, _, _ in chunk]
             vl_payloads = score_images_batch(
                 article_title=article_title,
                 article_summary=article_summary,
@@ -262,16 +286,18 @@ def _score_candidates(
                 content_excerpt=excerpt,
                 images=batch_input,
                 config=cfg,
+                geometry_by_id=geometry_by_id,
             )
             vl_calls += 1
             by_id = {str(p.get("source_id")): p for p in vl_payloads}
-            for image, path, base_penalties in chunk:
+            for image, path, base_penalties, digest in chunk:
                 payload = by_id.get(image.source_id) or {
                     "source_id": image.source_id,
+                    "editorial": {},
                     "dimensions": {},
                     "penalties": [],
-                    "reject": True,
-                    "reject_reason": "vl_missing_result",
+                    "reject": False,
+                    "meaning_missing": True,
                 }
                 img_w, img_h = _image_dimensions(path)
                 media_bonuses = compute_media_bonuses(path, config=cfg)
@@ -282,6 +308,7 @@ def _score_candidates(
                     width=img_w,
                     height=img_h,
                     config=cfg,
+                    geometry=digest,
                 )
                 scored.is_animated = bool(media_bonuses) or bool(
                     (scored.breakdown or {}).get("is_animated")
@@ -303,6 +330,7 @@ def score_article_images(
     *,
     force: bool = False,
     include_story_images: bool = True,
+    only_keys: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     article = db.get(IngestedArticle, article_id)
@@ -314,7 +342,7 @@ def score_article_images(
     vision_profile = get_active_vision_profile()
     vision_profile_id = str(vision_profile.get("id")) if vision_profile else None
 
-    if not force and _has_fresh_cache(db, article_id, scorer_version):
+    if not force and not only_keys and _has_fresh_cache(db, article_id, scorer_version):
         ranked = _load_cached_results(db, article_id)
         return _build_response(
             article_id=article_id,
@@ -330,6 +358,11 @@ def score_article_images(
         )
 
     candidates = build_scorable_images(db, article, include_story_images=include_story_images)
+    wanted = {(str(kind), str(sid)) for kind, sid in (only_keys or [])}
+    if wanted:
+        candidates = [item for item in candidates if (item.source_type, item.source_id) in wanted]
+        if not candidates:
+            raise ValueError("没有可评估的配图文件（请确认本地文件仍在）")
     article_id = article.id
     article_title = article.title or ""
     article_summary = article.summary
@@ -349,6 +382,17 @@ def score_article_images(
         candidates=candidates,
         cfg=cfg,
     )
+    newly_scored = list(results)
+    if wanted:
+        if not newly_scored:
+            raise ValueError("没有可评估的配图文件（请确认本地文件仍在）")
+        scored_keys = {(item.source_type, item.source_id) for item in newly_scored}
+        others = [
+            item
+            for item in _load_cached_results(db, article_id)
+            if (item.source_type, item.source_id) not in scored_keys
+        ]
+        results = others + newly_scored
     ranked = rank_evaluations(results)
     _persist_evaluations(
         db,
@@ -356,6 +400,8 @@ def score_article_images(
         ranked,
         scorer_version=scorer_version,
         vision_profile_id=vision_profile_id,
+        update_score_keys=wanted or None,
+        prune_missing=not bool(wanted),
     )
     db.commit()
 
@@ -363,7 +409,7 @@ def score_article_images(
         article_id=article_id,
         results=ranked,
         cfg=cfg,
-        scored_count=len(ranked),
+        scored_count=len(newly_scored) if wanted else len(ranked),
         skipped_count=skipped,
         vl_calls=vl_calls,
         duration_ms=int((time.perf_counter() - started) * 1000),

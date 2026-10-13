@@ -9,7 +9,8 @@ from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 
 from services.ingestion.hot_radar_matching import normalize_netloc
-from services.ingestion.hot_radar_service import _TOPHUB_SOURCE, get_latest_snapshot
+from services.ingestion.hot_radar_boards import board_snapshot_key
+from services.ingestion.hot_radar_service import get_latest_snapshot
 from services.ingestion.hot_radar_settings import enabled_boards, load_hot_radar_config
 from services.ingestion.url_utils import canonicalize_url
 from src.db.models.ingestion import HotRadarItem, IngestedArticle, IngestionJob
@@ -106,8 +107,8 @@ def enqueue_hot_url_discoveries(db: Session, *, config: dict[str, Any] | None = 
 
     for board in enabled_boards(cfg):
         board_id = str(board.get("id") or "")
-        hashid = str(board.get("hashid") or "")
-        snapshot = get_latest_snapshot(db, source=_TOPHUB_SOURCE, board=hashid)
+        source, board_key = board_snapshot_key(board)
+        snapshot = get_latest_snapshot(db, source=source, board=board_key)
         if snapshot is None or snapshot.error_message:
             continue
         items = (
@@ -140,7 +141,7 @@ def enqueue_hot_url_discoveries(db: Session, *, config: dict[str, Any] | None = 
                     "source_id": source_id,
                     "title": item.title or "",
                     "board_id": board_id,
-                    "board_hashid": hashid,
+                    "board_hashid": board_key,
                     "snapshot_id": snapshot.id,
                     "heat_label": item.heat_label,
                 }

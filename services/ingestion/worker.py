@@ -5,12 +5,11 @@ import json
 import os
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.schedulers.blocking import BlockingScheduler
 from loguru import logger
-from sqlalchemy import case
 from sqlalchemy.orm import Session
 
 from services.ingestion.db_retry import run_with_sqlite_retry, serialized_sqlite_write
@@ -78,11 +77,13 @@ class IngestionWorker:
             cron = source.schedule_cron or "0 * * * *"
             self.scheduler.add_job(
                 self._enqueue_scheduled,
-                CronTrigger.from_crontab(cron),
+                CronTrigger.from_crontab(cron, timezone="Asia/Shanghai"),
                 args=[source.id],
                 id=f"schedule_{source.id}",
                 replace_existing=True,
                 max_instances=1,
+                coalesce=True,
+                misfire_grace_time=None,
             )
             logger.info(f"Registered ingestion schedule for {source.id}: {cron}")
 
@@ -154,6 +155,7 @@ class IngestionWorker:
         self.scheduler.start()
         _embedded_instance = self
         self._touch_heartbeat()
+        self._enqueue_due_sources()
         logger.info("Ingestion worker started (embedded in web_server)")
 
     def shutdown(self) -> None:
@@ -184,6 +186,48 @@ class IngestionWorker:
         HEARTBEAT_PATH.parent.mkdir(parents=True, exist_ok=True)
         HEARTBEAT_PATH.write_text(datetime.utcnow().isoformat(), encoding="utf-8")
 
+    def _source_is_due(self, source: IngestionSource, *, now: datetime) -> bool:
+        if source.last_run_at is None:
+            return True
+        from apscheduler.triggers.cron import CronTrigger
+        from src.utils.beijing_time import BEIJING_TZ
+
+        cron = source.schedule_cron or "0 * * * *"
+        try:
+            trigger = CronTrigger.from_crontab(cron, timezone="Asia/Shanghai")
+        except Exception:
+            return False
+        last = source.last_run_at
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        aware_now = now if now.tzinfo else now.replace(tzinfo=BEIJING_TZ)
+        nxt = trigger.get_next_fire_time(last, last)
+        return nxt is not None and nxt <= aware_now
+
+    def _enqueue_due_sources(self) -> None:
+        """Catch up sources the cron trigger missed (busy process / new sources)."""
+        from services.ingestion.job_enqueue import enqueue_ingestion_job
+
+        now = datetime.now()
+        try:
+            with self.session_factory() as session:
+                sources = session.query(IngestionSource).filter_by(enabled=True).all()
+                due_ids = [source.id for source in sources if self._source_is_due(source, now=now)]
+            for source_id in due_ids:
+                try:
+                    with self.session_factory() as session:
+                        job, created = enqueue_ingestion_job(
+                            session,
+                            source_id=source_id,
+                            job_type="scheduled",
+                        )
+                    if created and job is not None:
+                        logger.info(f"Enqueued due ingestion job for {source_id}")
+                except Exception as exc:
+                    logger.warning(f"Due enqueue failed for {source_id}: {exc}")
+        except Exception as exc:
+            logger.warning(f"Due source scan failed: {exc}")
+
     def _enqueue_scheduled(self, source_id: str) -> None:
         from services.ingestion.job_enqueue import enqueue_ingestion_job
 
@@ -203,6 +247,7 @@ class IngestionWorker:
         """Fast scheduler tick: heartbeat + kick off background work if idle."""
         self._touch_heartbeat()
         self._consume_schedule_reload_flag()
+        self._enqueue_due_sources()
         if not self._poll_lock.acquire(blocking=False):
             return
 
@@ -220,7 +265,10 @@ class IngestionWorker:
         now = time.monotonic()
         if now - self._last_stale_recover_at < 30.0:
             return
+        from services.ingestion.job_recovery import recover_stale_media_jobs
+
         recover_stale_jobs(session)
+        recover_stale_media_jobs(session)
         self._last_stale_recover_at = now
 
     def _process_next_ingestion_job(self) -> None:
@@ -228,25 +276,13 @@ class IngestionWorker:
         source_id: str | None = None
 
         def claim_job() -> tuple[str, str, str, str] | None:
+            from services.ingestion.job_enqueue import claim_next_ingestion_job
+
             with self.session_factory() as session:
                 self._maybe_recover_stale_jobs(session)
-                job = (
-                    session.query(IngestionJob)
-                    .filter_by(status="pending")
-                    .order_by(
-                        case(
-                            (IngestionJob.job_type.in_(("hot_radar_discovery", "article_recrawl")), 0),
-                            else_=1,
-                        ),
-                        IngestionJob.created_at.asc(),
-                    )
-                    .first()
-                )
+                job = claim_next_ingestion_job(session)
                 if not job:
                     return None
-                job.status = "running"
-                job.started_at = datetime.utcnow()
-                session.commit()
                 return job.id, job.source_id, job.job_type, job.payload_json
 
         claimed = serialized_sqlite_write(claim_job)

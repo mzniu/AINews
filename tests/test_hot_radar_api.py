@@ -107,6 +107,40 @@ def test_get_hot_radar_with_snapshot(client):
     assert len(data["boards"]) == 1
 
 
+def test_hot_radar_item_marks_ingested_article(client):
+    from services.ingestion.url_utils import canonicalize_url
+
+    hot_url = "https://example.com/ingested-story"
+    with get_session_factory()() as session:
+        seed_hot_radar_snapshot(
+            session,
+            board="testhashid01",
+            items=[
+                {
+                    "rank": 1,
+                    "title": "已在库中的热榜条目",
+                    "url": hot_url,
+                    "heat_label": "10万",
+                    "heat_value": 100000,
+                }
+            ],
+        )
+        article = IngestedArticle(
+            source_id="test_src",
+            canonical_url=canonicalize_url(hot_url),
+            title="已在库中的热榜条目",
+        )
+        session.add(article)
+        session.commit()
+        article_id = article.id
+
+    resp = client.get("/api/ingestion/hot-radar")
+    assert resp.status_code == 200
+    item = resp.json()["items"][0]
+    assert item["ingested"] is True
+    assert item["matched_article_id"] == article_id
+
+
 def test_get_article_hot_radar_match(client):
     with get_session_factory()() as session:
         seed_hot_radar_snapshot(

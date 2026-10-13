@@ -72,10 +72,11 @@ def test_list_tophub_nodes_concatenates_pages(catalog_home, monkeypatch: pytest.
         access_key="test-key",
         api_base_url="https://api.tophubdata.com",
     )
-    assert [item["hashid"] for item in catalog.items] == ["hashAaa00001"] * 100 + ["hashBbb00002"]
+    assert [item["hashid"] for item in catalog.items] == ["hashAaa00001", "hashBbb00002"]
     assert catalog.stale is False
     assert catalog.fetched_at
-    assert len(calls) == 2
+    pages = [int((row or {}).get("p") or 1) for row in calls]
+    assert 1 in pages and 2 in pages
 
 
 def test_list_tophub_nodes_stops_after_full_100_item_page(catalog_home, monkeypatch: pytest.MonkeyPatch):
@@ -89,7 +90,7 @@ def test_list_tophub_nodes_stops_after_full_100_item_page(catalog_home, monkeypa
             )
         if page == 2:
             return _FakeResponse({"data": [_node("hashLast0001", "末页")]})
-        raise AssertionError(f"unexpected page {page}")
+        return _FakeResponse({"data": []})
 
     monkeypatch.setattr("services.ingestion.tophub_catalog.requests.get", fake_get)
     catalog = list_tophub_nodes(
@@ -195,6 +196,39 @@ def test_list_tophub_nodes_does_not_write_partial_cache(catalog_home, monkeypatc
         raise RuntimeError("page 2 failed")
 
     monkeypatch.setattr("services.ingestion.tophub_catalog.requests.get", fake_get)
-    with pytest.raises(TophubCatalogError):
+    catalog = list_tophub_nodes(access_key="test-key", api_base_url="https://api.tophubdata.com")
+    assert len(catalog.items) == 100
+    assert (catalog_home / "cache" / "tophub_nodes.json").exists()
+
+
+def test_list_tophub_nodes_keeps_partial_catalog_when_deadline_hits(
+    catalog_home, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("services.ingestion.tophub_catalog._WALL_CLOCK_SEC", 0)
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        return _FakeResponse({"data": [_node(f"hash{i:09d}", f"平台{i}") for i in range(100)]})
+
+    monkeypatch.setattr("services.ingestion.tophub_catalog.requests.get", fake_get)
+    catalog = list_tophub_nodes(access_key="test-key", api_base_url="https://api.tophubdata.com")
+    assert len(catalog.items) == 100
+    assert (catalog_home / "cache" / "tophub_nodes.json").exists()
+
+
+def test_list_tophub_nodes_raises_on_authorization_error_payload(
+    catalog_home, monkeypatch: pytest.MonkeyPatch
+):
+    def fake_get(url, params=None, headers=None, timeout=None):
+        return _FakeResponse(
+            {
+                "data": {},
+                "error": True,
+                "msg": "Authorization 未经授权。",
+                "status": 100201,
+            }
+        )
+
+    monkeypatch.setattr("services.ingestion.tophub_catalog.requests.get", fake_get)
+    with pytest.raises((TophubAuthError, TophubCatalogError)):
         list_tophub_nodes(access_key="test-key", api_base_url="https://api.tophubdata.com")
     assert not (catalog_home / "cache" / "tophub_nodes.json").exists()

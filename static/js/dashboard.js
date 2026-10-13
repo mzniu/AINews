@@ -128,6 +128,37 @@
         }
     }
 
+    function statusLabel(status) {
+        const map = { uploaded: '已上传', analyzing: '拆解中', analyzed: '已拆解', failed: '失败' };
+        return map[status] || status || '—';
+    }
+
+    async function loadViralRefRecent() {
+        const list = document.getElementById('viralRefRecentList');
+        if (!list) return;
+        try {
+            const data = await fetchJson('/api/viral-ref/jobs?limit=5');
+            const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+            if (!jobs.length) {
+                list.innerHTML = '<li class="text-muted small">暂无拆解任务，<a href="/viral-ref">去拆解</a></li>';
+                return;
+            }
+            list.innerHTML = jobs.slice(0, 5).map((job, idx) => {
+                const title = escapeHtml(job.title || '未命名');
+                const kind = job.source_kind === 'script' ? '文案' : '视频';
+                const meta = `${kind} · ${escapeHtml(statusLabel(job.status))}${job.segment_count ? ` · ${job.segment_count} 段` : ''}`;
+                const href = `/viral-ref?job=${encodeURIComponent(job.id)}`;
+                return `<li>
+                    <span class="hot-rank">${idx + 1}</span>
+                    <span><a href="${href}">${title}</a><span class="text-muted small"> · ${meta}</span></span>
+                </li>`;
+            }).join('');
+        } catch (err) {
+            list.innerHTML = '<li>拆解任务加载失败</li>';
+            console.warn('viral ref recent', err);
+        }
+    }
+
     async function loadActivity() {
         const list = document.getElementById('activityList');
         if (!list) return;
@@ -146,7 +177,7 @@
     }
 
     async function init() {
-        await Promise.all([loadMetrics(), loadHotRadar(), loadActivity()]);
+        await Promise.all([loadMetrics(), loadHotRadar(), loadViralRefRecent(), loadActivity()]);
     }
 
     if (document.readyState === 'loading') {

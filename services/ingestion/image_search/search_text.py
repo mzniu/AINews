@@ -35,11 +35,31 @@ def build_search_text_from_eval(
     )
 
 
+def _video_draft_main_line(article: IngestedArticle) -> str:
+    raw = getattr(article, "video_draft_json", None)
+    if not raw:
+        return ""
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    for key in ("main_line1", "title", "main_title"):
+        text = str(data.get(key) or "").strip()
+        if text:
+            return text[:256]
+    return ""
+
+
 def build_video_query_text(article: IngestedArticle) -> str:
     parts: list[str] = []
     title = (article.title or "").strip()
     if title:
         parts.append(title)
+    main_line = _video_draft_main_line(article)
+    if main_line and main_line != title:
+        parts.append(main_line)
     summary = (getattr(article, "summary", None) or "").strip()
     if summary:
         parts.append(summary[:512])

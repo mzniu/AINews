@@ -71,12 +71,4 @@ def process_pending_embeddings(session: Session, *, limit: int = 32) -> int:
             logger.warning("embed upsert failed for {}: {}", ev.id, exc)
             ev.embedding_last_error = str(exc)[:500]
     session.flush()
-    if done > 0:
-        try:
-            from services.ingestion.image_search.index_job import ensure_hnsw_index
-            from src.db.engine import get_engine
-
-            ensure_hnsw_index(get_engine())
-        except Exception:
-            pass
     return done

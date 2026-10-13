@@ -205,6 +205,16 @@ class ImageRelevanceEvaluation(Base):
     embedding_last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class ImageEvalVideoUsage(Base):
+    """Last time an eval was picked from the asset-library video tier."""
+
+    __tablename__ = "image_eval_video_usage"
+
+    eval_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    use_count: Mapped[int] = mapped_column(Integer, default=1)
+
+
 class HotRadarSnapshot(Base):
     __tablename__ = "hot_radar_snapshots"
 
@@ -260,3 +270,17 @@ class HotRadarArticleMatch(Base):
     industry_id: Mapped[str] = mapped_column(
         String(64), nullable=False, default=DEFAULT_INDUSTRY_ID, index=True
     )
+
+
+class ViralRefArticleLink(Base):
+    __tablename__ = "viral_ref_article_link"
+    __table_args__ = (UniqueConstraint("ingestion_article_id", name="uq_viral_ref_article"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    job_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    ingestion_article_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("ingested_articles.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    replaced_from_job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

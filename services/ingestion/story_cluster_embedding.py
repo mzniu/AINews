@@ -69,25 +69,37 @@ def api_embedding_similarity(left_text: str, right_text: str, *, model: str) -> 
         return None
 
 
-def embedding_similarity(
-    left: IngestedArticle,
-    right: IngestedArticle,
+def local_embedding_similarity(left_text: str, right_text: str, *, model_name: str) -> float:
+    if not left_text.strip() or not right_text.strip():
+        return 0.0
+    try:
+        from services.ingestion.local_embedding import embed_texts_local
+
+        vectors = embed_texts_local([left_text, right_text], model_name=model_name)
+        if len(vectors) != 2:
+            return 0.0
+        return max(0.0, min(1.0, cosine_similarity(vectors[0], vectors[1])))
+    except Exception:
+        return 0.0
+
+
+def text_embedding_similarity(
+    left_text: str,
+    right_text: str,
     *,
     config: dict[str, Any] | None = None,
+    method: str | None = None,
 ) -> float:
     from services.ingestion.story_cluster_config import load_story_cluster_config
 
     cfg = (config or load_story_cluster_config()).get("embedding") or {}
     if not cfg.get("enabled", True):
         return 0.0
-
-    left_text = build_article_cluster_text(left)
-    right_text = build_article_cluster_text(right)
     if not left_text or not right_text:
         return 0.0
 
-    method = str(cfg.get("method", "hashing")).lower()
-    if method == "api":
+    resolved = (method or cfg.get("method", "hashing")).lower()
+    if resolved == "api":
         api_score = api_embedding_similarity(
             left_text,
             right_text,
@@ -95,8 +107,25 @@ def embedding_similarity(
         )
         if api_score is not None:
             return max(0.0, min(1.0, api_score))
+        resolved = "hashing"
+
+    if resolved == "local":
+        model_name = str(cfg.get("local_model", "BAAI/bge-small-zh-v1.5"))
+        return local_embedding_similarity(left_text, right_text, model_name=model_name)
 
     dimensions = int(cfg.get("dimensions", 256))
     left_vec = hashing_embedding(left_text, dimensions=dimensions)
     right_vec = hashing_embedding(right_text, dimensions=dimensions)
     return max(0.0, min(1.0, cosine_similarity(left_vec, right_vec)))
+
+
+def embedding_similarity(
+    left: IngestedArticle,
+    right: IngestedArticle,
+    *,
+    config: dict[str, Any] | None = None,
+    method: str | None = None,
+) -> float:
+    left_text = build_article_cluster_text(left)
+    right_text = build_article_cluster_text(right)
+    return text_embedding_similarity(left_text, right_text, config=config, method=method)

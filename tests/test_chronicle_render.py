@@ -927,6 +927,33 @@ def test_wrap_line_allows_more_than_three_lines():
     assert len(lines) > 3
 
 
+def test_prepare_summary_lines_uses_summary_font_id(monkeypatch):
+    from PIL import Image, ImageDraw
+
+    from services.ingestion.chronicle_render import _prepare_summary_lines
+
+    seen: list[str | None] = []
+
+    def _fake_load_fonts(*_args, **_kwargs):
+        seen.append(_kwargs.get("summary_font_id"))
+        from utils.video_utils import _load_fonts as real
+
+        return real(*_args, **_kwargs)
+
+    monkeypatch.setattr("services.ingestion.chronicle_render._load_fonts", _fake_load_fonts)
+    draw = ImageDraw.Draw(Image.new("RGB", (1080, 1920)))
+    _prepare_summary_lines(
+        draw,
+        "测试摘要字体",
+        max_width=900,
+        summary_y=1300,
+        footer_y=1750,
+        preferred_font_size=34,
+        summary_font_id="jinling_sc",
+    )
+    assert seen and seen[0] == "jinling_sc"
+
+
 def test_prepare_summary_lines_uses_layout_budget_not_three_line_cap():
     from PIL import Image, ImageDraw
 

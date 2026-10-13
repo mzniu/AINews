@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from services.industry.profile import get_active_industry_id
+from services.ingestion.hot_radar_boards import board_is_enabled, board_provider
 from src.utils.config import Config
 
 HOT_RADAR_BASE_PATH = Config.ROOT_DIR / "config" / "hot_radar.yaml"
@@ -205,7 +206,7 @@ def resolve_tophub_access_key(config: dict[str, Any] | None = None) -> str:
 
 def enabled_boards(config: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     cfg = config or load_merged_hot_radar_config()
-    return [b for b in cfg.get("boards") or [] if b.get("enabled", True) and b.get("hashid")]
+    return [b for b in cfg.get("boards") or [] if board_is_enabled(b)]
 
 
 def public_hot_radar_settings() -> dict[str, Any]:
@@ -257,10 +258,30 @@ def public_hot_radar_settings() -> dict[str, Any]:
     }
 
 
+def _catalog_board_by_id() -> dict[str, dict[str, Any]]:
+    return {
+        str(board.get("id") or "").strip(): board
+        for board in load_hot_radar_base().get("boards") or []
+        if str(board.get("id") or "").strip()
+    }
+
+
 def _normalize_board_row(row: dict[str, Any]) -> dict[str, Any]:
     hashid = str(row.get("hashid") or "").strip()
     board_id = str(row.get("id") or hashid).strip()
+    catalog = _catalog_board_by_id()
+    catalog_row = catalog.get(board_id) or {}
     if not hashid:
+        if board_id and board_provider(catalog_row) == "aiera":
+            if not re.fullmatch(r"[A-Za-z0-9_]+", board_id):
+                raise ValueError(f"无效热榜 id: {board_id}")
+            return {
+                "id": board_id,
+                "hashid": "",
+                "name": str(row.get("name") or catalog_row.get("name") or board_id).strip(),
+                "display": str(row.get("display") or catalog_row.get("display") or "").strip(),
+                "enabled": bool(row.get("enabled", True)),
+            }
         raise ValueError("每个热榜必须填写 hashid")
     if not re.fullmatch(r"[A-Za-z0-9]+", hashid):
         raise ValueError(f"无效 hashid: {hashid}")
@@ -301,7 +322,8 @@ def _apply_selected_payload(local: dict[str, Any], payload_boards: list[Any]) ->
     selected: list[dict[str, Any]] = []
     for row in payload_boards:
         hashid = str((row or {}).get("hashid") or "").strip()
-        resolved_id = hash_to_id.get(hashid) or str((row or {}).get("id") or hashid).strip()
+        payload_id = str((row or {}).get("id") or "").strip()
+        resolved_id = hash_to_id.get(hashid) or payload_id or hashid
         normalized = _normalize_board_row({**(row or {}), "id": resolved_id, "hashid": hashid})
         selected.append({"id": normalized["id"], "enabled": normalized["enabled"]})
         if normalized["id"] not in repo_ids:
@@ -311,7 +333,8 @@ def _apply_selected_payload(local: dict[str, Any], payload_boards: list[Any]) ->
                 "name": normalized["name"],
                 "display": normalized["display"],
             }
-            hash_to_id[normalized["hashid"]] = normalized["id"]
+            if normalized["hashid"]:
+                hash_to_id[normalized["hashid"]] = normalized["id"]
     local["boards"] = list(extras.values())
     selected_map = copy.deepcopy(local.get("selected_by_industry") or {})
     if not isinstance(selected_map, dict):

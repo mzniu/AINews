@@ -47,6 +47,34 @@ def db_session(tmp_path, monkeypatch):
     session.close()
 
 
+def test_reload_article_video_draft_after_patch(db_session):
+    from services.ingestion.media_pipeline import reload_article_video_draft
+
+    article = db_session.get(IngestedArticle, "art1")
+    article.video_draft_json = json.dumps({"main_line1": "用户改过的标题", "summary": "小牛说：x"})
+    db_session.commit()
+
+    reloaded = reload_article_video_draft(db_session, article)
+    assert reloaded is not None
+    assert reloaded["main_line1"] == "用户改过的标题"
+
+
+def test_normalize_legacy_title_field_on_draft():
+    from services.ingestion.media_pipeline import _parse_existing_draft
+    from src.db.models.ingestion import IngestedArticle
+
+    row = IngestedArticle(
+        id="x",
+        source_id="src1",
+        canonical_url="https://example.com/x",
+        title="文章标题",
+        video_draft_json=json.dumps({"title": "旧版|副标题拼接", "summary": "x"}),
+    )
+    parsed = _parse_existing_draft(row)
+    assert parsed is not None
+    assert parsed["main_line1"] == "旧版"
+
+
 def test_build_manual_media_retry_config():
     cfg = build_manual_media_retry_config(include_story_images=True, has_video_draft=True)
     assert cfg["include_story_images"] is True

@@ -170,6 +170,10 @@ def _recommend_action(
 ) -> tuple[PublishAction, str]:
     industry_min = thresholds.get("industry_min_grade", "A")
     industry_passes = _grade_meets(industry_grade, industry_min)
+    if _grade_meets(viral_grade, "S"):
+        return "publish", "recommend.publish.viral_s"
+    if _grade_meets(industry_grade, "S"):
+        return "publish", "recommend.publish.industry_s"
 
     if platform == "wechat_channels":
         viral_min = thresholds.get("viral_min_grade", "A")

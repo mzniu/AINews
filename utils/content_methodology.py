@@ -121,8 +121,8 @@ STAGE_1_INFER = """【阶段 1：定位锚定（先内化推断，再按阶段 2
 - 流量钩子类型（traffic_hook）：优先「观众想看看真假」「观众想证明自己」；人事/并购/打脸用这两类。其次才考虑纠正你/看你翻车/看结果/给你出招/带入自己；若内容没有强钩子，回显空字符串 ""。
 """
 
-STAGE_2_HEAD = """【阶段 2：按公式生成各字段】
-须同时遵守上方【禁限词与合规约束】；与夸赞/钩子技巧冲突时，合规优先。
+STAGE_2_HEAD = """【阶段 2：生成各 JSON 字段】
+须遵守【禁限词与合规约束】与宪法；标题结构与口吻遵守消息末尾的【打法】或【默认打法】。
 """
 
 STAGE_2_MAIN_LINE1 = """1. main_line1（主标题第一行，事实抓眼 + 话题引入）：12-16 个汉字当量（汉字计 1，英文字母/数字计 0.5）。用主体/动作/数字点明新闻，允许疑问；禁止感叹词硬开头（突发！/炸裂！/爽了！等）和程度夸张、误导性表述；须与正文事实一致；主体同时取自标题和摘要，摘要写明用 AI/模型做成时必须点出 AI 或模型名，不能只留人物钩子；不含 emoji。抖音用这一行，可保留问号。
@@ -131,9 +131,9 @@ STAGE_2_MAIN_LINE1 = """1. main_line1（主标题第一行，事实抓眼 + 话�
 STAGE_2_SHORT_TITLE = """2. short_title（视频号短标题）：不超过 16 个字（空格计入）。专门给微信视频号投稿标题，必须能单独成句（谁+做了什么）；可从主标题压缩，不要只截半句；小数点写成「点」（GPT-4.5 → GPT4点5），横杠和其他标点去掉；不含 emoji；禁止夸张误导与感叹硬开头。
 """
 
-STAGE_2_MID = """3. main_line2（主标题第二行，网友锐评）：仅当正文有明确争议钩子时写，9-12 个汉字当量。有则**以「网友：」开头**接尖锐短评并挂 content_hooks；**没有争议钩子时必须填空字符串 ""**，不要硬编。不得人身攻击、地域歧视、低俗辱骂；不含 emoji。
-4. sub_title（副标题第一行，轻观点收尾）：11-15 个汉字当量。创作者视角 1 句行业观点或轻干货；**句式必须从【副标题句式库】8 种里挑 1 种**，且不得与 main_line2 同口吻；不含 emoji。
-5. sub_title2（副标题第二行，流量钩子）：11-15 个汉字当量。优先「观众想看看真假」「观众想证明自己」；不得与 sub_title / main_line2 同句式；内容没有强钩子时填空字符串 ""；不含 emoji。
+STAGE_2_MID = """3. main_line2：9-12 汉字当量；无内容则 ""；不含 emoji。
+4. sub_title：11-15 汉字当量；无内容则 ""；不含 emoji。
+5. sub_title2：11-15 汉字当量；无内容则 ""；不含 emoji。
 """
 
 DEFAULT_STAGE2_SUMMARY = """6. summary（摘要）：100-130 字。以「小牛说：」开头，按 话题引入→关键事实→轻观点 凝缩；客观理性带适度幽默；不含 emoji。"""
@@ -146,11 +146,11 @@ DEFAULT_SUMMARY_PATTERNS = """【摘要 summary 写法】
 - 不含 emoji；highlight_keywords 必须从摘要原文连续截取
 """
 
-STAGE_2_AFTER_SUMMARY = """7. tags（标签）：严格 10 个，每个以 # 开头、空格分隔，顺序固定：第1赛道/第2垂直/第3精准/第4热点/第5个人IP（#小牛说 或 #小牛说AI）/第6-10其他补充。
-8. voiceover_script（口播稿）：与摘要有区分，完整配音长稿。中文按字符计数，长度严格在 {vmin}~{vmax} 字之间（含边界）。**不要以「小牛说：」开头**；**前3秒（约前12-16字）必须点出主体+数字+冲突**；「小牛说」放到第二句或结尾口播署名。分层：主体事实+数字+冲突 → 关键细节 → 「小牛说」轻观点 → **最后一句留可回答的争议/评论开口**（可与可选「网友：」同题）。禁止「点赞关注」和先夸观众；口语化、适合朗读；不含 emoji。
-9. highlight_keywords（摘要高亮）：JSON 数组，3-5 个字符串。每个必须是「摘要」原文中的连续子串（一字不差）。中文片段每个不超过 5 个字符；纯英文单词整词输出。
-10. traffic_hook（回显）：把阶段 1 推断的流量钩子类型中文名回显到这里（如「观众想看看真假」）；若 sub_title2 为空则此处也为空字符串 ""。
-11. 长度约束以「语义完整」为优先：宁可略超上限 1-2 个汉字当量，也不要在词或句子中间硬截断（如「往」「级」单字收尾属严重缺陷）。
+STAGE_2_AFTER_SUMMARY = """7. tags：10 个，# 开头、空格分隔，第 5 位 #小牛说 或 #小牛说AI。
+8. voiceover_script：{vmin}~{vmax} 字；不要以「小牛说：」开头；口语化；禁止点赞关注；不含 emoji。
+9. highlight_keywords：JSON 数组，3-5 个摘要连续子串。
+10. traffic_hook：回显 sub_title2 钩子类型中文名；sub_title2 为空则 "".
+11. 长度宁可略超 1-2 汉字当量，勿在词或句中间硬截断。
 """
 
 
@@ -189,60 +189,84 @@ def build_methodology_prompt_section(*, vmin: int, vmax: int, json_template: str
         vmin/vmax: 口播稿字数边界（来自请求或默认值）。
         json_template: JSON 输出模板字符串（含 target_audience/praise_tags 等字段占位）。
     """
-    from services.content_prompts import get_title_prompts
+    from services.content_prompts import fill_prompt_bounds, get_title_prompts
 
     pack_section = _effective_pack_methodology_section()
     prompts = get_title_prompts()
-    content_formula = prompts.get("content_formula") or CONTENT_FORMULA
-    main_line1_patterns = prompts.get("main_line1_patterns") or MAIN_LINE1_HOOK_PATTERNS
-    stage2_main_line1 = prompts.get("stage2_main_line1") or STAGE_2_MAIN_LINE1
-    stage2_short_title = prompts.get("stage2_short_title") or STAGE_2_SHORT_TITLE
-    summary_patterns = prompts.get("summary_patterns") or DEFAULT_SUMMARY_PATTERNS
-    stage2_summary = prompts.get("stage2_summary") or DEFAULT_STAGE2_SUMMARY
-    short_title_patterns = prompts.get("short_title_patterns") or ""
+
+    # Stylistic blocks live in default_copy_playbook / playbook versions — no Python fallback.
+    _PLAYBOOK_ONLY_KEYS = frozenset(
+        {
+            "methodology_core",
+            "six_techniques_note",
+            "praise_tag_candidates",
+            "netizen_comment_examples",
+            "main_line2_patterns",
+            "subtitle_patterns",
+            "traffic_hook_patterns",
+        }
+    )
+
+    def _seg(key: str, fallback: str) -> str:
+        value = str(prompts.get(key) or "").strip()
+        if value:
+            return value
+        if key in _PLAYBOOK_ONLY_KEYS:
+            return ""
+        return fallback
+
+    content_formula = _seg("content_formula", CONTENT_FORMULA)
+    main_line1_patterns = _seg("main_line1_patterns", MAIN_LINE1_HOOK_PATTERNS)
+    stage2_main_line1 = _seg("stage2_main_line1", STAGE_2_MAIN_LINE1)
+    stage2_short_title = _seg("stage2_short_title", STAGE_2_SHORT_TITLE)
+    summary_patterns = _seg("summary_patterns", DEFAULT_SUMMARY_PATTERNS)
+    stage2_summary = _seg("stage2_summary", DEFAULT_STAGE2_SUMMARY)
+    short_title_patterns = _seg("short_title_patterns", "")
+    methodology_core = _seg("methodology_core", METHODOLOGY_CORE)
+    praise_tag_candidates = _seg("praise_tag_candidates", PRAISE_TAG_CANDIDATES)
+    netizen_comment_examples = _seg("netizen_comment_examples", NETIZEN_COMMENT_EXAMPLES)
+    main_line2_patterns = _seg("main_line2_patterns", MAIN_LINE2_NETIZEN_PATTERNS)
+    subtitle_patterns = _seg("subtitle_patterns", SUBTITLE_PATTERNS)
+    traffic_hook_patterns = _seg("traffic_hook_patterns", TRAFFIC_HOOK_PATTERNS)
+    six_techniques_note = _seg("six_techniques_note", SIX_TECHNIQUES_NOTE)
+    stage1_infer = _seg("stage1_infer", STAGE_1_INFER)
+    stage2_head = _seg("stage2_head", STAGE_2_HEAD)
+    stage2_mid = _seg("stage2_mid", STAGE_2_MID)
+    stage2_after = fill_prompt_bounds(
+        _seg("stage2_after_summary", STAGE_2_AFTER_SUMMARY),
+        vmin=vmin,
+        vmax=vmax,
+    )
     stage2 = (
-        STAGE_2_HEAD
+        stage2_head.rstrip()
+        + "\n"
         + stage2_main_line1.rstrip()
         + "\n"
         + stage2_short_title.rstrip()
         + "\n"
-        + STAGE_2_MID.rstrip()
+        + stage2_mid.rstrip()
         + "\n"
         + stage2_summary.rstrip()
         + "\n"
-        + STAGE_2_AFTER_SUMMARY.format(vmin=vmin, vmax=vmax)
+        + stage2_after
     )
-    return (
-        METHODOLOGY_CORE
-        + "\n"
-        + pack_section
-        + content_formula
-        + "\n"
-        + PRAISE_TAG_CANDIDATES
-        + "\n"
-        + NETIZEN_COMMENT_EXAMPLES
-        + "\n"
-        + main_line1_patterns
-        + "\n"
-        + short_title_patterns
-        + "\n"
-        + summary_patterns
-        + "\n"
-        + (prompts.get("first_comment_patterns") or "")
-        + "\n"
-        + MAIN_LINE2_NETIZEN_PATTERNS
-        + "\n"
-        + SUBTITLE_PATTERNS
-        + "\n"
-        + TRAFFIC_HOOK_PATTERNS
-        + "\n"
-        + SIX_TECHNIQUES_NOTE
-        + "\n"
-        + build_forbidden_words_prompt_section()
-        + "\n"
-        + STAGE_1_INFER
-        + "\n"
-        + stage2
-        + "\n"
-        + json_template
-    )
+    parts = [
+        methodology_core,
+        pack_section,
+        content_formula,
+        praise_tag_candidates,
+        netizen_comment_examples,
+        main_line1_patterns,
+        short_title_patterns,
+        summary_patterns,
+        str(prompts.get("first_comment_patterns") or "").strip(),
+        main_line2_patterns,
+        subtitle_patterns,
+        traffic_hook_patterns,
+        six_techniques_note,
+        build_forbidden_words_prompt_section(),
+        stage1_infer,
+        stage2,
+        json_template,
+    ]
+    return "\n".join(part for part in parts if part and str(part).strip()) + "\n"

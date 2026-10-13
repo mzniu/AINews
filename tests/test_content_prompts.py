@@ -5,10 +5,13 @@ import yaml
 
 from services.content_prompts import (
     get_system_role,
+    get_title_prompt_settings,
     get_title_prompts,
     json_main_line1_hint,
+    json_main_line2_hint,
     json_short_title_hint,
     json_summary_hint,
+    local_title_override_is_stale,
     reset_title_prompts,
     save_title_prompts,
 )
@@ -26,52 +29,52 @@ def _patch_paths(tmp_path, monkeypatch, *, base: dict, local: dict | None = None
     return base_path, local_path
 
 
-def test_default_title_prompt_forbids_hype_and_requires_facts():
+def _ignore_local_overrides(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "services.content_prompts.PROMPTS_LOCAL_PATH",
+        tmp_path / "content_prompts.local.yaml",
+    )
+
+
+def test_default_title_prompt_forbids_hype_and_requires_facts(tmp_path, monkeypatch):
+    _ignore_local_overrides(tmp_path, monkeypatch)
     prompts = get_title_prompts()
     blob = "\n".join(prompts.values())
-    assert "事实抓眼" in blob
+    assert "宪法" in blob or "汉字当量" in blob
     assert "禁止" in blob and "误导" in blob
     assert "必须以感叹词开头" not in blob
-    assert "炸裂！" in blob  # mentioned as forbidden example
     assert json_main_line1_hint()
-    assert "夸张" in json_main_line1_hint() or "误导" in json_main_line1_hint()
     assert "12" in json_main_line1_hint() and "16" in json_main_line1_hint()
-    assert "摘要" in prompts["main_line1_patterns"]
-    assert "ChatGPT" in prompts["main_line1_patterns"] or "人物钩子" in prompts["main_line1_patterns"]
+    assert "网友：" not in json_main_line2_hint()
+    assert "人物钩子" in prompts["main_line1_patterns"] or "AI" in prompts["main_line1_patterns"]
     assert json_short_title_hint()
-    assert "短标题" in json_short_title_hint() or "视频号" in json_short_title_hint()
-    assert "单独成句" in json_short_title_hint() or "单独成句" in prompts["short_title_patterns"]
+    assert "16" in json_short_title_hint()
     assert prompts["short_title_patterns"]
-    assert "小牛说" in prompts["summary_patterns"] or "摘要" in prompts["summary_patterns"]
-    assert "summary" in prompts["stage2_summary"].lower() or "摘要" in prompts["stage2_summary"]
+    assert "小牛说" in prompts["summary_patterns"]
     assert json_summary_hint()
-    assert "摘要" in json_summary_hint()
-    assert "感叹" in get_system_role() or "事实" in get_system_role()
-    assert "炸裂" in get_system_role() or "禁止" in get_system_role()
-    assert "争议" in prompts["content_formula"] or "可空" in prompts["content_formula"]
+    assert "小牛说" in json_summary_hint()
+    assert "事实" in get_system_role() or "素材" in get_system_role()
+    assert "打法" in get_system_role()
+    assert not prompts["main_line2_patterns"]
+    assert not prompts["methodology_core"]
 
 
-def test_methodology_prompt_uses_factual_title_rules():
+def test_methodology_prompt_uses_constitution_only(tmp_path, monkeypatch):
+    _ignore_local_overrides(tmp_path, monkeypatch)
     prompt = build_methodology_prompt_section(
         vmin=70,
         vmax=90,
         json_template='{"summary": "test"}',
     )
-    assert "事实抓眼" in prompt
     assert "必须以感叹词开头" not in prompt
     assert "100-130 字" in prompt
-    assert "网友锐评" in prompt
-    assert "没有争议钩子" in prompt or "无争议钩子" in prompt
+    assert "网友锐评" not in prompt
     assert "12-16" in prompt or "12～16" in prompt
-    assert "摘要" in prompt
-    assert "人物钩子" in prompt or "ChatGPT" in prompt
-    assert "前3秒" in prompt or "前 3 秒" in prompt
+    assert "小牛说" in prompt
     assert "不要以「小牛说」开头" in prompt or "不要以「小牛说：" in prompt
-    assert "可回答的争议" in prompt or "评论开口" in prompt
-    assert "观众想看看真假" in prompt
-    assert prompt.index("观众想看看真假") < prompt.index("观众想看结果")
     assert "点赞关注" in prompt
-    assert "抖音" in prompt and "标点" in prompt
+    assert "禁限词" in prompt
+    assert "社交货币" not in prompt
 
 
 def test_local_override_appears_in_methodology_prompt(tmp_path, monkeypatch):
@@ -181,3 +184,110 @@ def test_json_summary_hint_syncs_with_stage2_length(tmp_path, monkeypatch):
         }
     )
     assert "100-130字" in json_summary_hint()
+
+
+def test_default_yaml_exposes_constitution_keys(tmp_path, monkeypatch):
+    _ignore_local_overrides(tmp_path, monkeypatch)
+    prompts = get_title_prompts()
+    assert not prompts["methodology_core"]
+    assert not prompts["main_line2_patterns"]
+    assert not prompts["subtitle_patterns"]
+    assert "{vmin}" in prompts["stage2_after_summary"]
+    assert "{vmax}" in prompts["stage2_after_summary"]
+    assert prompts["comment_reply_patterns"]
+    assert "小牛" in prompts["comment_reply_patterns"]
+
+
+def test_save_new_methodology_key_appears_in_prompt(tmp_path, monkeypatch):
+    _patch_paths(
+        tmp_path,
+        monkeypatch,
+        base={
+            "title": {
+                "system_role": "默认角色",
+                "content_formula": "默认公式",
+                "main_line1_patterns": "默认主标题规则",
+                "stage2_main_line1": "1. 默认字段",
+                "stage2_short_title": "2. 默认短标题",
+                "stage2_summary": "6. 默认摘要规则",
+                "json_main_line1_hint": "默认hint",
+                "json_short_title_hint": "默认短标题hint",
+                "json_summary_hint": "默认摘要hint",
+                "methodology_core": "默认方法论",
+            }
+        },
+    )
+    save_title_prompts({"methodology_core": "本地覆盖：方法论改写"})
+    prompt = build_methodology_prompt_section(vmin=40, vmax=80, json_template="{}")
+    assert "本地覆盖：方法论改写" in prompt
+    assert "默认方法论" not in prompt
+    reset_title_prompts()
+    assert get_title_prompts()["methodology_core"] == "默认方法论"
+
+
+def test_missing_keys_fall_back_to_builtin_constitution(tmp_path, monkeypatch):
+    _patch_paths(
+        tmp_path,
+        monkeypatch,
+        base={
+            "title": {
+                "system_role": "默认角色",
+                "content_formula": "默认公式",
+                "main_line1_patterns": "默认主标题规则",
+                "stage2_main_line1": "1. 默认字段",
+                "stage2_short_title": "2. 默认短标题",
+                "stage2_summary": "6. 默认摘要规则",
+                "json_main_line1_hint": "默认hint",
+                "json_short_title_hint": "默认短标题hint",
+                "json_summary_hint": "默认摘要hint",
+            }
+        },
+    )
+    prompt = build_methodology_prompt_section(vmin=70, vmax=90, json_template="{}")
+    assert "网友锐评" not in prompt
+    assert "70" in prompt and "90" in prompt
+
+
+def test_stale_local_title_override_ignored_when_bundle_version_newer(tmp_path, monkeypatch):
+    _patch_paths(
+        tmp_path,
+        monkeypatch,
+        base={
+            "version": 2,
+            "title": {
+                "system_role": "宪法v2角色",
+                "content_formula": "宪法v2公式",
+                "main_line1_patterns": "宪法主标题",
+                "stage2_main_line1": "1. 宪法",
+                "stage2_short_title": "2. 短标题",
+                "stage2_summary": "6. 摘要",
+                "json_main_line1_hint": "hint",
+                "json_short_title_hint": "短hint",
+                "json_summary_hint": "摘要hint",
+            },
+        },
+        local={
+            "title": {
+                "system_role": "旧版本地角色",
+                "content_formula": "旧公式",
+            }
+        },
+    )
+    assert local_title_override_is_stale() is True
+    assert get_title_prompts()["system_role"] == "宪法v2角色"
+    settings = get_title_prompt_settings()
+    assert settings["stale_local_title_override"] is True
+    assert settings["has_local_override"] is False
+
+
+def test_preview_route_returns_assembled_prompt(tmp_path, monkeypatch):
+    _ignore_local_overrides(tmp_path, monkeypatch)
+    from api.routes.crawler_routes import preview_content_prompts_route
+
+    data = preview_content_prompts_route()
+    assert data["success"] is True
+    assert data["vmin"] == 70
+    assert data["vmax"] == 90
+    assert "宪法" in data["prompt"] or "汉字当量" in data["prompt"]
+    assert "【默认打法】" in data["prompt"]
+    assert "70" in data["prompt"] and "90" in data["prompt"]

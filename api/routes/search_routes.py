@@ -59,7 +59,7 @@ def global_search(
                 "title": row.title,
                 "source_id": row.source_id,
                 "score_grade": row.score_grade,
-                "href": f"/ingestion-library?article={row.id}",
+                "href": f"/ingestion-library?article_id={row.id}",
             }
             for row in article_rows
         ],

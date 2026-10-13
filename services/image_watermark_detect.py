@@ -1,10 +1,9 @@
-"""Lightweight watermark region detection (shared by API and image scoring)."""
+"""Watermark region detection (OpenCV corner smart + merge helper)."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
-from loguru import logger
+from services.watermark_detect import detect_watermark_regions as _detect_regions_cv
 
 
 def merge_regions(regions: list[dict[str, int]]) -> list[dict[str, int]]:
@@ -37,74 +36,35 @@ def merge_regions(regions: list[dict[str, int]]) -> list[dict[str, int]]:
     return merged
 
 
+def detect_watermark_regions_with_options(
+    image_path: Path | str,
+    *,
+    mode: str = "smart",
+    corners: str = "all",
+    force_corner: bool = False,
+    width_ratio: float | None = None,
+    height_ratio: float | None = None,
+    padding_px: int | None = None,
+) -> list[dict[str, int]]:
+    from services.watermark_detect import DetectConfig, parse_corners
+
+    corner_list = tuple(parse_corners(corners))
+    effective_mode = "rect" if force_corner else mode
+    if effective_mode not in ("smart", "rect"):
+        effective_mode = "smart"
+    cfg = DetectConfig(
+        mode=effective_mode,
+        corners=corner_list,
+        width_ratio=width_ratio if width_ratio is not None else 0.32,
+        height_ratio=height_ratio if height_ratio is not None else 0.20,
+        padding_px=padding_px if padding_px is not None else 6,
+    )
+    return merge_regions(_detect_regions_cv(image_path, config=cfg))
+
+
 def detect_watermark_regions(image_path: Path | str) -> list[dict[str, int]]:
     """检测图片中可能的水印区域，失败时返回空列表。"""
-    path = Path(image_path)
-    if not path.exists():
-        return []
-
-    try:
-        import cv2
-    except ImportError:
-        logger.warning("opencv 未安装，跳过水印检测")
-        return []
-
-    img = cv2.imread(str(path))
-    if img is None:
-        return []
-
-    h, w = img.shape[:2]
-    regions: list[dict[str, int]] = []
-
-    corner_regions = [
-        (int(w * 0.65), int(h * 0.90), int(w * 0.35), int(h * 0.10)),
-        (0, int(h * 0.90), int(w * 0.35), int(h * 0.10)),
-        (int(w * 0.65), 0, int(w * 0.35), int(h * 0.08)),
-        (0, 0, int(w * 0.35), int(h * 0.08)),
-    ]
-
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
-    for rx, ry, rw, rh in corner_regions:
-        roi = gray[ry : ry + rh, rx : rx + rw]
-        if roi.size == 0:
-            continue
-
-        edges = cv2.Canny(roi, 50, 150)
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (15, 5))
-        dilated = cv2.dilate(edges, kernel, iterations=2)
-        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-        for cnt in contours:
-            cx, cy, cw, ch = cv2.boundingRect(cnt)
-            area = cw * ch
-            roi_area = rw * rh
-            if area < roi_area * 0.01 or area > roi_area * 0.9:
-                continue
-            if cw < 20 or ch < 8:
-                continue
-
-            pad = 8
-            abs_x = max(0, rx + cx - pad)
-            abs_y = max(0, ry + cy - pad)
-            abs_w = min(w - abs_x, cw + pad * 2)
-            abs_h = min(h - abs_y, ch + pad * 2)
-            regions.append({"x": abs_x, "y": abs_y, "width": abs_w, "height": abs_h})
-
-    regions = merge_regions(regions)
-
-    if not regions:
-        _, bright = cv2.threshold(gray, 240, 255, cv2.THRESH_BINARY)
-        kernel2 = cv2.getStructuringElement(cv2.MORPH_RECT, (20, 10))
-        bright_dilated = cv2.dilate(bright, kernel2, iterations=2)
-        contours2, _ = cv2.findContours(bright_dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for cnt in contours2:
-            x, y, bw, bh = cv2.boundingRect(cnt)
-            area = bw * bh
-            if area > 500 and bw > 30 and bh > 15:
-                regions.append({"x": x, "y": y, "width": bw, "height": bh})
-
-    return regions
+    return merge_regions(_detect_regions_cv(image_path))
 
 
 def has_likely_watermark(

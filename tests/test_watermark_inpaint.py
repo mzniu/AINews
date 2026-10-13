@@ -25,6 +25,22 @@ def test_inpaint_writes_sidecar(tmp_path, monkeypatch):
     assert out.is_file()
 
 
+def test_get_lama_model_without_torch_returns_mock(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "torch":
+            raise ModuleNotFoundError("No module named 'torch'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    from services.watermark_inpaint import get_lama_model, is_mock_lama
+
+    assert is_mock_lama(get_lama_model())
+
+
 def test_auto_path_rejects_mock(tmp_path, monkeypatch):
     src = tmp_path / "shot.jpg"
     Image.new("RGB", (40, 40), (1, 2, 3)).save(src)

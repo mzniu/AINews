@@ -155,6 +155,7 @@ def render_ingested_video(
     clip_duration_sec: float = 2.5,
     template: dict[str, Any] | None = None,
     renderer: str | None = None,
+    clip_durations: list[float] | None = None,
 ) -> dict[str, Any]:
     from services.ingestion.render_image_utils import is_renderable_local_image
 
@@ -177,7 +178,10 @@ def render_ingested_video(
     except (TypeError, ValueError):
         min_total = MIN_VIDEO_DURATION_SEC
 
-    durations = resolve_ingested_clip_durations(len(renderable_paths), template=template)
+    if clip_durations and len(clip_durations) == len(renderable_paths):
+        durations = [float(x) for x in clip_durations]
+    else:
+        durations = resolve_ingested_clip_durations(len(renderable_paths), template=template)
     if len(durations) < len(renderable_paths):
         durations = durations + [clip_duration_sec] * (len(renderable_paths) - len(durations))
     durations = ensure_min_total_duration(durations, min_total=min_total)
@@ -241,7 +245,9 @@ def render_ingested_video(
         ImageWithDuration(path=_normalize_image_path(p), duration=durations[index])
         for index, p in enumerate(image_paths)
     ]
-    typo = (template or {}).get("typography") or {}
+    from services.ingestion.media_fonts import resolve_typography_fonts
+
+    typo = resolve_typography_fonts((template or {}).get("typography") or {})
     video_cfg = (template or {}).get("video") or {}
     request = CreateAnimatedVideoRequest(
         summary=draft.get("summary") or "",
@@ -256,6 +262,9 @@ def render_ingested_video(
         summary_highlight_keywords=draft.get("highlight_keywords") or [],
         show_summary=bool(video_cfg.get("show_summary", True)),
         summary_scroll_mode=str(video_cfg.get("summary_scroll_mode") or "line_uniform"),
+        title_font_id=typo.get("title_font_id"),
+        subtitle_font_id=typo.get("subtitle_font_id"),
+        summary_font_id=typo.get("summary_font_id"),
         title_font_size=typo.get("title_font_size"),
         subtitle_font_size=typo.get("subtitle_font_size"),
         summary_font_size=typo.get("summary_font_size"),

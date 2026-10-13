@@ -19,6 +19,7 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconEvent, TrayIconBuilder},
     Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
+    webview::Color,
 };
 
 const DEFAULT_PORT: u16 = 8088;
@@ -568,6 +569,7 @@ pub fn run() {
                 .title("AINews")
                 .inner_size(1280.0, 800.0)
                 .maximized(true)
+                .background_color(Color(15, 23, 42, 255))
                 .icon(window_icon.clone())?
                 .build()?;
             window.show()?;

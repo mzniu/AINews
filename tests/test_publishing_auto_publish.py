@@ -12,7 +12,7 @@ from services.publishing.auto_publish import (
 )
 from src.db.engine import init_db
 from src.db.models.ingestion import IngestedArticle, IngestionSource
-from src.db.models.publishing import PublishJob, PublisherAccount
+from src.db.models.publishing import AutoPublishCandidate, PublishJob, PublisherAccount
 
 _AUTO_PUBLISH_CFG = {
     "post_score_automation": {
@@ -235,6 +235,67 @@ def test_auto_publish_skips_below_min_grade(db_session, tmp_path):
     assert result["skipped"] is True
     assert result["reason"] == "grade_below_threshold"
     assert db_session.query(PublishJob).count() == 0
+
+
+def test_viral_s_enters_candidate_pool_without_legacy_jobs(db_session, tmp_path, monkeypatch):
+    article = IngestedArticle(
+        id="art_viral_s",
+        source_id="src1",
+        canonical_url="https://example.com/viral-s",
+        title="传播S",
+        score_grade="A",
+        score_total=80.0,
+        generated_video_path=_seed_video(tmp_path, "art_viral_s"),
+        video_draft_json=json.dumps({"main_line1": "传播S"}, ensure_ascii=False),
+        score_breakdown_json=json.dumps(
+            {
+                "industry": {"grade": "A", "total": 80},
+                "viral": {"grade": "S", "total": 90},
+            }
+        ),
+    )
+    db_session.add(article)
+    _add_account(db_session, account_id="acc_dy", platform="douyin")
+    db_session.commit()
+    monkeypatch.setattr(
+        "services.publishing.candidate_queue.eligible_video_platform_ids",
+        lambda: ["douyin"],
+    )
+
+    result = maybe_enqueue_auto_publish_jobs(
+        db_session,
+        article,
+        config={
+            "publish_policy": {
+                "enabled": False,
+                "policy_version": 1,
+                "shadow_mode": True,
+                "platforms": {
+                    "douyin": {
+                        "enabled": False,
+                        "shadow_mode": True,
+                        "thresholds": {
+                            "industry_min_grade": "A",
+                            "viral_min_grade": "B",
+                        },
+                        "weights": {"industry_total": 0.35, "viral_total": 0.40},
+                    }
+                },
+            },
+            "post_score_automation": {
+                "auto_publish": {"enabled": True, "skip_if_exists": True, "min_grade": "S"},
+                "story_gate": {"enabled": False},
+            },
+        },
+    )
+
+    assert result["skipped"] is True
+    assert result["reason"] == "grade_below_threshold"
+    assert result["candidate_evaluation"] is True
+    assert db_session.query(PublishJob).count() == 0
+    row = db_session.query(AutoPublishCandidate).one()
+    assert row.article_id == "art_viral_s"
+    assert row.priority == pytest.approx(85.0)
 
 
 def test_auto_publish_allows_grade_at_threshold(db_session, tmp_path):

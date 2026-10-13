@@ -78,12 +78,19 @@ class QqNewsAdapter:
         base_url: str,
         channel_id: str | None = None,
         list_referer: str | None = None,
+        list_theme: str | None = None,
+        list_keywords: list[str] | None = None,
         **_: object,
     ) -> None:
         self.source_id = source_id
         self.base_url = base_url.rstrip("/")
         self.channel_id = channel_id or "news_news_fx"
         self.list_referer = list_referer or f"{self.base_url}/ch/fx"
+        self.list_theme = (list_theme or "财经").strip() or "财经"
+        base_kw = list_keywords if list_keywords else ["财经", "腾讯新闻"]
+        self.list_keywords = [str(k).strip() for k in base_kw if str(k).strip()]
+        if not self.list_keywords:
+            self.list_keywords = ["财经", "腾讯新闻"]
 
     def _headers(self, *, referer: str | None = None) -> dict[str, str]:
         origin = "https://news.qq.com"
@@ -167,8 +174,8 @@ class QqNewsAdapter:
                         title=title,
                         summary=summary,
                         published_at=published_at,
-                        theme="财经",
-                        keywords=["财经", "腾讯新闻"],
+                        theme=self.list_theme,
+                        keywords=list(self.list_keywords),
                         cover_image_url=cover,
                         extra={
                             "article_id": article_id,
@@ -226,8 +233,8 @@ class QqNewsAdapter:
             summary=None,
             author=None,
             published_at=None,
-            theme="财经",
-            keywords=["财经", "腾讯新闻"],
+            theme=self.list_theme,
+            keywords=list(self.list_keywords),
             images=images,
             cover_image_url=images[0] if images else None,
         )
@@ -265,7 +272,7 @@ class QqNewsAdapter:
                 content_html = str(content_el)
                 content_text = content_el.get_text("\n", strip=True)
 
-        keywords = ["财经", "腾讯新闻"]
+        keywords = list(self.list_keywords)
         for tag in (data.get("tags") or [])[:8]:
             text = str(tag).strip()
             if text and text not in keywords:
@@ -279,7 +286,7 @@ class QqNewsAdapter:
             summary=summary,
             author=author,
             published_at=published_at,
-            theme="财经",
+            theme=self.list_theme,
             keywords=keywords,
             images=images,
             cover_image_url=cover,

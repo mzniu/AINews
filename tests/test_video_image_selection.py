@@ -1,6 +1,7 @@
 """Video flash image selection: A/B only, own → story → library."""
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -163,7 +164,20 @@ def test_selection_skips_cd_and_uses_story_before_library(selection_db):
     assert all(img.get("relevance_grade") != "C" for img in result.images)
 
 
-def test_library_not_used_without_content_match(selection_db):
+def _phrase_filter_on():
+    return {
+        "include_asset_library": True,
+        "library_phrase_required": True,
+        "library_min_token_hits": 2,
+        "library_sort_mode": "relevance_first",
+    }
+
+
+def test_library_not_used_without_content_match(selection_db, monkeypatch):
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        _phrase_filter_on,
+    )
     article = selection_db.get(IngestedArticle, "art_main")
     result = select_video_flash_images(
         selection_db,
@@ -174,6 +188,42 @@ def test_library_not_used_without_content_match(selection_db):
     )
     assert result.ok is True
     assert all(img.get("selection_tier") != "library" for img in result.images)
+
+
+def test_library_disabled_skips_asset_library_tier(selection_db, monkeypatch):
+    lib_ev = selection_db.get(ImageRelevanceEvaluation, "ev_l_a")
+    lib_ev.content_description = "英伟达发布新 GPU 架构供应链配图"
+    selection_db.commit()
+    article = selection_db.get(IngestedArticle, "art_main")
+    kwargs = {"max_count": 4, "min_count": 1, "include_story_images": False}
+    enabled = select_video_flash_images(selection_db, article, **kwargs)
+    assert enabled.ok is True
+    assert any(img.get("selection_tier") == "library" for img in enabled.images)
+
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {"include_asset_library": False},
+    )
+    disabled = select_video_flash_images(selection_db, article, **kwargs)
+    assert disabled.stats.get("include_asset_library") is False
+    assert all(img.get("selection_tier") != "library" for img in disabled.images)
+
+
+def test_library_trace_in_stats_when_library_enabled(selection_db):
+    lib_ev = selection_db.get(ImageRelevanceEvaluation, "ev_l_a")
+    lib_ev.content_description = "英伟达发布新 GPU 架构供应链配图"
+    selection_db.commit()
+    article = selection_db.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=4,
+        min_count=1,
+        include_story_images=False,
+    )
+    trace = result.stats.get("library_trace")
+    assert isinstance(trace, dict)
+    assert trace.get("library_sort_mode") == "relevance_first"
 
 
 def test_library_used_when_search_matches_topic(selection_db):
@@ -192,8 +242,12 @@ def test_library_used_when_search_matches_topic(selection_db):
     assert any(img.get("selection_tier") == "library" for img in result.images)
 
 
-def test_library_ignores_global_top_score_without_text_match(selection_db):
+def test_library_ignores_global_top_score_without_text_match(selection_db, monkeypatch):
     """URL-only SQL hit must not count; no story/own A/B on main article."""
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        _phrase_filter_on,
+    )
     lib_ev = selection_db.get(ImageRelevanceEvaluation, "ev_l_a")
     lib_ev.original_url = "https://cdn.example/英伟达发布新GPU架构.jpg"
     lib_ev.content_description = "无关宏观数据图表"
@@ -213,7 +267,11 @@ def test_library_ignores_global_top_score_without_text_match(selection_db):
     assert all(img.get("selection_tier") != "library" for img in result.images)
 
 
-def test_library_requires_multiple_token_hits(selection_db):
+def test_library_requires_multiple_token_hits(selection_db, monkeypatch):
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        _phrase_filter_on,
+    )
     lib_ev = selection_db.get(ImageRelevanceEvaluation, "ev_l_a")
     lib_ev.content_description = "仅命中英伟达一词"
     lib_ev.caption = "宏观"
@@ -293,3 +351,214 @@ def test_selection_fails_when_no_ab(selection_db):
     assert result.ok is False
     assert result.reason
     assert "B 级及以上" in result.reason or "A/B" in result.reason
+
+
+def test_slot_queries_prefer_matching_library_caption(selection_db):
+    lib_ev = selection_db.get(ImageRelevanceEvaluation, "ev_l_a")
+    lib_ev.content_description = "实验室特写显微镜镜头"
+    lib_ev.caption = "实验室特写"
+    selection_db.commit()
+    article = selection_db.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=2,
+        min_count=1,
+        include_story_images=False,
+        slot_queries=["实验室特写"],
+    )
+    assert result.ok is True
+    assert int(result.stats.get("picked_slot_query") or 0) >= 1
+    assert any(img.get("library_search_mode") == "slot_query" for img in result.images)
+
+
+def _patch_vector_search(monkeypatch, *, hits):
+    from services.ingestion.image_search.index import ImageSearchHit
+
+    monkeypatch.setattr(
+        "services.ingestion.image_search.capability.get_image_search_capability",
+        lambda: "pgvector",
+    )
+    monkeypatch.setattr(
+        "services.ingestion.embedding_service.embed_query",
+        lambda _text: [0.1] * 8,
+    )
+
+    def _knn(*_args, **kwargs):
+        grade = str(kwargs.get("grade") or "A").upper()
+        return [
+            ImageSearchHit(
+                eval_id=hit["eval_id"],
+                cosine_distance=float(hit.get("cosine_distance", 0.1)),
+                relevance_score=hit.get("relevance_score"),
+                source_article_title=hit.get("source_article_title", "宏观周报"),
+            )
+            for hit in hits
+            if str(hit.get("grade") or "A").upper() == grade
+        ]
+
+    monkeypatch.setattr(
+        "services.ingestion.image_search.index.knn_image_evaluations",
+        _knn,
+    )
+
+
+def test_slot_query_uses_vector_when_available(selection_db, monkeypatch):
+    lib_ev = selection_db.get(ImageRelevanceEvaluation, "ev_l_a")
+    lib_ev.content_description = "实验室特写显微镜镜头"
+    lib_ev.caption = "实验室特写"
+    selection_db.commit()
+    _patch_vector_search(
+        monkeypatch,
+        hits=[
+            {
+                "eval_id": "ev_l_a",
+                "grade": "A",
+                "cosine_distance": 0.08,
+                "relevance_score": 85.0,
+            }
+        ],
+    )
+    article = selection_db.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=2,
+        min_count=1,
+        include_story_images=False,
+        slot_queries=["实验室特写"],
+    )
+    assert result.ok is True
+    assert int(result.stats.get("picked_slot_query") or 0) >= 1
+    assert any(img.get("library_search_mode") == "vector" for img in result.images)
+
+
+def test_selection_resolves_local_path_from_article_image(selection_db, monkeypatch):
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {"include_asset_library": False},
+    )
+    ev = selection_db.get(ImageRelevanceEvaluation, "ev_m_c")
+    ev.relevance_grade = "B"
+    ev.relevance_score = 72.0
+    ev.local_path = None
+    ev.breakdown_json = '{"frame_verdict":"readable"}'
+    selection_db.commit()
+    article = selection_db.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=3,
+        min_count=1,
+        include_story_images=False,
+    )
+    assert result.ok is True
+    assert any(img.get("source_id") == "m1" for img in result.images)
+
+
+def test_selection_includes_weak_for_spread_when_ab_graded(selection_db, monkeypatch):
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {"include_asset_library": False},
+    )
+    breakdown = {
+        "schema": "spread-eval-v1",
+        "frames": {
+            "9:16": {
+                "chronicle": {
+                    "aspect": "9:16",
+                    "slot": "chronicle",
+                    "verdict": "weak_for_spread",
+                    "spread_score": 40,
+                    "levels": {},
+                }
+            }
+        },
+        "frame_verdict": "weak_for_spread",
+    }
+    ev = selection_db.get(ImageRelevanceEvaluation, "ev_m_c")
+    ev.relevance_grade = "A"
+    ev.relevance_score = 70.0
+    ev.local_path = "data/ingested/src1/art_main/m1.jpg"
+    ev.breakdown_json = json.dumps(breakdown, ensure_ascii=False)
+    selection_db.commit()
+    article = selection_db.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=3,
+        min_count=1,
+        include_story_images=False,
+    )
+    assert result.ok is True
+    assert any(img.get("source_id") == "m1" for img in result.images)
+
+
+def test_selection_uses_chronicle_verdict_not_stale_top_level_weak(selection_db, monkeypatch):
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {"include_asset_library": False},
+    )
+    chronicle_frame = {
+        "aspect": "9:16",
+        "slot": "chronicle",
+        "verdict": "readable",
+        "spread_score": 78,
+        "levels": {},
+        "why": "ok",
+        "fix_hint": "none",
+    }
+    breakdown = {
+        "schema": "spread-eval-v1",
+        "frames": {"9:16": {"chronicle": chronicle_frame}},
+        "frame_verdict": "weak_for_spread",
+    }
+    ev = selection_db.get(ImageRelevanceEvaluation, "ev_m_c")
+    ev.relevance_grade = "B"
+    ev.relevance_score = 80.0
+    ev.local_path = "data/ingested/src1/art_main/m1.jpg"
+    ev.scorer_version = "2.0"
+    ev.breakdown_json = json.dumps(breakdown, ensure_ascii=False)
+    selection_db.commit()
+    article = selection_db.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=3,
+        min_count=1,
+        include_story_images=False,
+    )
+    assert result.ok is True
+    assert result.images[0].get("source_id") == "m1"
+
+
+def test_library_vector_empty_falls_back_to_keyword(selection_db, monkeypatch):
+    """pgvector KNN with cosine filter yielding zero must not block keyword library."""
+    lib_ev = selection_db.get(ImageRelevanceEvaluation, "ev_l_a")
+    lib_ev.content_description = "英伟达发布新 GPU 架构供应链配图"
+    selection_db.commit()
+    article = selection_db.get(IngestedArticle, "art_main")
+
+    def empty_vector(*args, **kwargs):
+        trace = kwargs.get("library_trace")
+        if trace is not None:
+            trace["a_vector_knn"] = 10
+            trace["a_vector_pooled"] = 0
+        return []
+
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._library_grade_pool_vector",
+        empty_vector,
+    )
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=4,
+        min_count=1,
+        include_story_images=False,
+    )
+    assert result.ok is True
+    assert any(img.get("selection_tier") == "library" for img in result.images)
+    trace = result.stats.get("library_trace") or {}
+    assert trace.get("a_vector_empty_fallback") is True
+    assert int(trace.get("a_keyword_matched") or 0) >= 1

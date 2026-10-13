@@ -72,6 +72,33 @@ def test_resolve_should_not_run_llm_when_rule_below_trigger():
     )
 
 
+def test_resolve_should_run_llm_when_viral_s_even_if_industry_below():
+    cfg = _scoring_cfg()
+    assert resolve_should_run_llm_review(
+        cfg=cfg,
+        rule_grade="B",
+        rule_total=60.0,
+        use_llm=False,
+        auto_llm_for_sa=False,
+        viral_grade="S",
+    )
+
+
+def test_resolve_post_score_eligible_when_viral_s_with_llm():
+    cfg = _scoring_cfg()
+    ok, reason = resolve_post_score_automation_eligible(
+        cfg=cfg,
+        rule_grade="A",
+        rule_total=75.0,
+        final_grade="A",
+        final_total=75.0,
+        llm_payload={"comment": "ok"},
+        viral_grade="S",
+    )
+    assert ok is True
+    assert reason is None
+
+
 def test_resolve_post_score_requires_llm_payload_when_rule_eligible():
     cfg = _scoring_cfg()
     ok, reason = resolve_post_score_automation_eligible(

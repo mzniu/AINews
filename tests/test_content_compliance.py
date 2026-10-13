@@ -93,6 +93,76 @@ def test_empty_content_exhausted_includes_finish_reason():
     assert client.chat.completions.create.call_count == 3
 
 
+_TRUNCATED_JSON = """{
+  "target_audience": "美国车市观察者xxxxxxxxxxxxxxxxxxxxxxxx", 
+  "praise_tags": [],
+  \""""
+
+
+def test_retries_truncated_json_then_succeeds():
+    client = MagicMock()
+    client.chat.completions.create.side_effect = [
+        _response(_TRUNCATED_JSON, finish_reason="length", reasoning_content="think " * 50),
+        _response(_OK_JSON),
+    ]
+
+    result, compliance = invoke_json_llm_with_compliance(
+        client=client,
+        model="deepseek-v4-pro",
+        messages=[{"role": "user", "content": "hi"}],
+        temperature=0.5,
+        max_tokens=8192,
+        registry=_registry(),
+    )
+
+    assert result["main_line1"].startswith("突发")
+    assert client.chat.completions.create.call_count == 2
+    second_kwargs = client.chat.completions.create.call_args_list[1].kwargs
+    assert second_kwargs["max_tokens"] > 8192
+    assert compliance.tokens_used == 20
+
+
+def test_parses_json_from_reasoning_when_content_truncated():
+    client = MagicMock()
+    client.chat.completions.create.return_value = _response(
+        _TRUNCATED_JSON,
+        finish_reason="length",
+        reasoning_content=_OK_JSON,
+    )
+
+    result, compliance = invoke_json_llm_with_compliance(
+        client=client,
+        model="deepseek-v4-pro",
+        messages=[{"role": "user", "content": "hi"}],
+        temperature=0.5,
+        max_tokens=8192,
+        registry=_registry(),
+    )
+
+    assert result["main_line1"].startswith("突发")
+    assert client.chat.completions.create.call_count == 1
+    assert compliance.tokens_used == 10
+
+
+def test_truncated_json_exhausted_keeps_decode_error():
+    client = MagicMock()
+    client.chat.completions.create.return_value = _response(
+        _TRUNCATED_JSON, finish_reason="length"
+    )
+
+    with pytest.raises(json.JSONDecodeError, match="Unterminated string"):
+        invoke_json_llm_with_compliance(
+            client=client,
+            model="deepseek-v4-pro",
+            messages=[{"role": "user", "content": "hi"}],
+            temperature=0.5,
+            max_tokens=8192,
+            registry=_registry(),
+        )
+
+    assert client.chat.completions.create.call_count == 3
+
+
 def test_compliance_retry_preserves_reasoning_content():
     client = MagicMock()
     client.chat.completions.create.side_effect = [

@@ -34,6 +34,9 @@ class ArticleImageOut(BaseModel):
     cover_fit_score: Optional[float] = None
     figure_prominence_score: Optional[float] = None
     flash_fit_score: Optional[float] = None
+    spread_score: Optional[float] = None
+    frame_verdict: Optional[str] = None
+    intended_message: Optional[str] = None
     orientation: Optional[str] = None
     is_animated: Optional[bool] = None
     width: Optional[int] = None
@@ -91,6 +94,61 @@ class BatchScoreRequest(BaseModel):
     limit: int = Field(default=50, ge=1, le=200)
 
 
+class MediaGenerationJobSummary(BaseModel):
+    id: str
+    article_id: str
+    article_title: Optional[str] = None
+    status: str
+    trigger_reason: Optional[str] = None
+    created_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    error_message: Optional[str] = None
+    success: Optional[bool] = None
+    video_rendered: Optional[bool] = None
+    render_template_id: Optional[str] = None
+    layout_kind: Optional[str] = None
+
+
+class MediaGenerationJobListResponse(BaseModel):
+    success: bool = True
+    total: int
+    active_count: int
+    pending_count: int = 0
+    running_count: int = 0
+    items: List[MediaGenerationJobSummary]
+
+
+class MediaGenerationJobCancelResponse(BaseModel):
+    success: bool = True
+    job_id: str
+    article_id: str
+    was_running: bool = False
+
+
+class MediaGenerationJobRetryResponse(BaseModel):
+    success: bool = True
+    job_id: Optional[str] = None
+    article_id: str
+    source_job_id: str
+    already_running: bool = False
+    enqueued: bool = True
+
+
+class MediaGenerationJobDetailResponse(BaseModel):
+    success: bool = True
+    job: Dict[str, Any]
+
+
+class MediaJobLogTailResponse(BaseModel):
+    success: bool = True
+    text: str = ""
+    truncated: bool = False
+    path: Optional[str] = None
+    matched_lines: int = 0
+    log_files_scanned: List[str] = Field(default_factory=list)
+
+
 class JobOut(BaseModel):
     id: str
     job_type: str
@@ -116,6 +174,8 @@ class HotRadarItemOut(BaseModel):
     board_id: Optional[str] = None
     board_hashid: Optional[str] = None
     board_label: Optional[str] = None
+    matched_article_id: Optional[str] = None
+    ingested: bool = False
 
 
 class HotRadarBoardSnapshotOut(BaseModel):
@@ -188,6 +248,13 @@ class HotRadarArticleMatchOut(BaseModel):
 
 
 class PatchVideoDraftRequest(BaseModel):
+    main_line1: Optional[str] = None
+    main_line2: Optional[str] = None
+    short_title: Optional[str] = None
+    sub_title: Optional[str] = None
+    sub_title2: Optional[str] = None
+    summary: Optional[str] = None
+    tags: Optional[str] = None
     first_comment: Optional[str] = None
 
 
@@ -225,6 +292,12 @@ class ImageRelevanceOut(BaseModel):
     content_description: Optional[str] = None
     verdict: Optional[str] = None
     auto_selected: bool = False
+    spread_score: Optional[float] = None
+    frame_verdict: Optional[str] = None
+    intended_message: Optional[str] = None
+    cover_fit_score: Optional[float] = None
+    figure_prominence_score: Optional[float] = None
+    flash_fit_score: Optional[float] = None
     breakdown: Optional[Dict[str, Any]] = None
 
 
@@ -240,6 +313,14 @@ class ScoreImagesResponse(BaseModel):
     from_cache: bool = False
     images: List[ImageRelevanceOut] = Field(default_factory=list)
     summary: Dict[str, Any] = Field(default_factory=dict)
+
+
+class DeleteArticleImageResponse(BaseModel):
+    success: bool
+    article_image_id: str
+    article_id: str
+    deleted_evaluations: int = 0
+    deleted_files: List[str] = Field(default_factory=list)
 
 
 class ImageAssetOut(BaseModel):
@@ -261,11 +342,28 @@ class ImageAssetOut(BaseModel):
     cover_fit_score: Optional[float] = None
     figure_prominence_score: Optional[float] = None
     flash_fit_score: Optional[float] = None
+    spread_score: Optional[float] = None
+    frame_verdict: Optional[str] = None
+    intended_message: Optional[str] = None
     orientation: Optional[str] = None
     is_animated: Optional[bool] = None
     width: Optional[int] = None
     height: Optional[int] = None
     score_breakdown: Optional[Dict[str, Any]] = None
+    cosine_distance: Optional[float] = Field(
+        None, description="pgvector cosine distance when search_mode=vector"
+    )
+
+
+class RescoreImageAssetResponse(BaseModel):
+    success: bool
+    article_id: str
+    scored_count: int
+    skipped_count: int
+    vl_calls: int
+    duration_ms: int
+    scorer_version: str
+    item: ImageAssetOut
 
 
 class ImageAssetListResponse(BaseModel):
@@ -275,6 +373,7 @@ class ImageAssetListResponse(BaseModel):
     items: List[ImageAssetOut] = Field(default_factory=list)
     search_mode: Optional[str] = None
     total_is_approximate: bool = False
+    sort_applied: Optional[str] = None
 
 
 class StoryOut(BaseModel):

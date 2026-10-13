@@ -125,7 +125,16 @@ async def generate_summary(request: GenerateSummaryRequest):
 
         vmin = request.voiceover_min_chars
         vmax = request.voiceover_max_chars
-        from services.content_prompts import get_system_role, json_main_line1_hint, json_short_title_hint, json_summary_hint
+        from services.content_prompts import (
+            get_system_role,
+            json_main_line1_hint,
+            json_main_line2_hint,
+            json_short_title_hint,
+            json_sub_title2_hint,
+            json_sub_title_hint,
+            json_summary_hint,
+            json_voiceover_hint,
+        )
         from utils.title_units import resolve_short_title
         from utils.content_methodology import build_methodology_prompt_section
 
@@ -137,12 +146,12 @@ async def generate_summary(request: GenerateSummaryRequest):
   "traffic_hook": "流量钩子类型中文名（优先「观众想看看真假」或「观众想证明自己」），可空字符串",
   "main_line1": "{json_main_line1_hint()}",
   "short_title": "{json_short_title_hint()}",
-  "main_line2": "主标题第二行（有争议钩子才写，以「网友：」开头；没有争议钩子必须空字符串）",
-  "sub_title": "副标题第一行（11~15汉字当量，轻观点收尾，不含emoji）",
-  "sub_title2": "副标题第二行（11~15汉字当量，七种流量钩子之一，可空字符串）",
+  "main_line2": "{json_main_line2_hint()}",
+  "sub_title": "{json_sub_title_hint()}",
+  "sub_title2": "{json_sub_title2_hint()}",
   "summary": "{json_summary_hint()}",
   "tags": "#赛道标签 #垂直标签 #精准标签 #热点标签 #小牛说 #其他标签1 #其他标签2 #其他标签3 #其他标签4 #其他标签5",
-  "voiceover_script": "口播稿全文（{vmin}~{vmax}字，前3秒点出主体+数字+冲突，不要以「小牛说：」开头，结尾留可回答争议，禁止点赞关注）",
+  "voiceover_script": "{json_voiceover_hint(vmin, vmax)}",
   "highlight_keywords": ["摘要中连续子串1", "子串2", "子串3"]
 }}
 
@@ -313,3 +322,18 @@ def reset_content_prompts_route():
 
     reset_title_prompts()
     return {"success": True, "message": "已恢复默认标题与摘要提示词", **get_title_prompt_settings()}
+
+
+@router.get("/content-prompts/preview")
+def preview_content_prompts_route():
+    from services.copy_agent.compose import append_playbook_to_user_message
+    from utils.content_methodology import build_methodology_prompt_section
+
+    vmin, vmax = 70, 90
+    constitution = build_methodology_prompt_section(
+        vmin=vmin,
+        vmax=vmax,
+        json_template="【输出 JSON 格式】（预览省略输入正文）",
+    )
+    prompt = append_playbook_to_user_message(constitution, None)
+    return {"success": True, "prompt": prompt, "vmin": vmin, "vmax": vmax}

@@ -16,15 +16,29 @@ defaults:
     story_cluster_llm_on_ingest: true
   story_cluster:
     enabled: true
-    title_threshold: 0.72
+    title_threshold: 0.70
     hours_window: 72
-    gray_low: 0.55
+    gray_low: 0.52
+    story_match:
+      enabled: true
+      compare_representative: true
+      max_members: 5
+      industry_scope: true
+      match_margin: 0.0
     embedding:
       enabled: true
       method: hashing
       rule_weight: 0.55
       embedding_weight: 0.45
+      local_model: BAAI/bge-small-zh-v1.5
       dimensions: 256
+      refine:
+        enabled: true
+        method: local
+        blended_low: 0.50
+        blended_high: 0.82
+        rule_weight: 0.42
+        embedding_weight: 0.58
     llm:
       enabled: true
       gray_low: 0.55
@@ -107,6 +121,26 @@ sources:
     requires_playwright: false
     max_list_pages: 2
 
+  - id: qq_news_tech
+    slug: qq_news_tech
+    display_name: 腾讯新闻·科技
+    enabled: true
+    adapter: qq_news
+    base_url: https://news.qq.com
+    list_url: https://news.qq.com/ch/tech
+    channel_id: news_news_tech
+    list_theme: 科技
+    list_keywords:
+      - 科技
+      - 腾讯新闻
+    list_pagination:
+      type: query_page_zero
+      param: page
+      start: 0
+    schedule_cron: "6 * * * *"
+    requires_playwright: false
+    max_list_pages: 2
+
   - id: ithome_it
     slug: ithome_it
     display_name: IT之家·IT资讯
@@ -185,5 +219,33 @@ sources:
     list_pagination:
       type: single_page
     schedule_cron: "52 * * * *"
+    requires_playwright: false
+    max_list_pages: 1
+
+  - id: aiera_articles
+    slug: aiera_articles
+    display_name: 新智元·启示录
+    enabled: true
+    adapter: aiera_articles
+    base_url: https://aiera.com.cn
+    list_url: https://aiera.com.cn/wp-json/wp/v2/posts
+    list_pagination:
+      type: query_paged
+      param: page
+      start: 1
+    schedule_cron: "25 * * * *"
+    requires_playwright: false
+    max_list_pages: 1
+
+  - id: aiera_asi
+    slug: aiera_asi
+    display_name: 新智元·秒追
+    enabled: true
+    adapter: aiera_asi
+    base_url: https://aiera.com.cn
+    list_url: https://aiera.com.cn/feed.json
+    list_pagination:
+      type: single_page
+    schedule_cron: "7,27,47 * * * *"
     requires_playwright: false
     max_list_pages: 1

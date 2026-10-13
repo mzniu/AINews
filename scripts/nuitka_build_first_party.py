@@ -15,6 +15,11 @@ from pathlib import Path
 FIRST_PARTY_PACKAGES = ("api", "services", "src", "utils")
 DEV_TREE_DIRS = ("tests", "scripts", "docs", "build")
 DEFAULT_OUTPUT = Path("build/nuitka-pilot")
+# Isolated Fun-ASR venv must exec these as real .py (not inside web_server.exe).
+KEEP_STANDALONE_SCRIPTS = (
+    Path("services") / "funasr_worker.py",
+    Path("services") / "funasr_bootstrap.py",
+)
 
 
 def repo_root() -> Path:
@@ -29,7 +34,11 @@ def strip_bundled_app_sources(app_dir: Path) -> int:
         if root.is_dir():
             shutil.rmtree(root)
             removed += 1
+    keep = {p.as_posix() for p in KEEP_STANDALONE_SCRIPTS}
     for path in list(app_dir.rglob("*.py")):
+        rel = path.relative_to(app_dir).as_posix()
+        if rel in keep:
+            continue
         path.unlink(missing_ok=True)
         removed += 1
     cmd = app_dir / "web_server.cmd"
@@ -53,7 +62,8 @@ def verify_bundled_backend(app_dir: Path) -> None:
         raise SystemExit(f"Missing web_server.bin under {app_dir}")
     if not (app_dir / "web_server.py").is_file():
         raise SystemExit(f"Missing web_server.py launcher under {app_dir}")
-    extra = [p for p in app_dir.rglob("*.py") if p.name != "web_server.py"]
+    keep = {p.as_posix() for p in KEEP_STANDALONE_SCRIPTS} | {"web_server.py"}
+    extra = [p for p in app_dir.rglob("*.py") if p.relative_to(app_dir).as_posix() not in keep]
     if extra:
         raise SystemExit(f"Bundled app still contains extra .py; first: {extra[0]}")
 
@@ -166,6 +176,12 @@ def main(argv: list[str] | None = None) -> int:
             n = strip_bundled_app_sources(target)
             print(f"Removed {n} application source artifact(s) from {target}")
             install_launcher(target)
+            for rel in KEEP_STANDALONE_SCRIPTS:
+                src = repo_root() / rel
+                dst = target / rel
+                if src.is_file():
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
         if args.verify:
             verify_bundled_backend(target)
 

@@ -23,6 +23,7 @@
             label: '内容',
             items: [
                 { href: '/ingestion-library', label: '资讯库', icon: 'library' },
+                { href: '/media-jobs', label: '出片任务', icon: 'queue' },
                 { href: '/image-asset-library', label: '配图素材库', icon: 'images' },
                 { href: '/hot-radar', label: '热榜雷达', icon: 'radar' },
             ],
@@ -31,6 +32,7 @@
             label: '制作',
             items: [
                 { href: '/pattern-lab', label: '打法学习', icon: 'playbook' },
+                { href: '/viral-ref', label: '爆款拆解', icon: 'film' },
                 { href: '/video-maker', label: '视频制作', icon: 'film' },
                 { href: '/github-video-maker', label: 'GitHub', icon: 'github' },
                 { href: '/digital-human', label: '数字人', icon: 'user' },
@@ -53,28 +55,14 @@
                 { href: '/candidate-pool', label: '候选池', icon: 'pool' },
             ],
         },
-        {
-            label: '系统',
-            items: [
-                {
-                    href: '/settings',
-                    label: '系统配置',
-                    icon: 'settings',
-                    match: (p) => p === '/settings' || p === '/model-settings',
-                },
-                {
-                    href: '/system-logs',
-                    label: '系统日志',
-                    icon: 'log',
-                    match: (p) => p === '/system-logs',
-                },
-            ],
-        },
     ];
 
     const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
-    const NAV_COLLAPSE_KEY = 'ainews-nav-collapsed';
     const APP_VERSION_FALLBACK = '1.0.19';
+    const SETTINGS_ITEM = {
+        href: '/settings',
+        match: (p) => p === '/settings' || p === '/model-settings',
+    };
     let userMenuOpen = false;
     let userMenuDocListenerBound = false;
 
@@ -118,47 +106,6 @@
         window.location.replace(url.toString());
     }
 
-    function getNavCollapsed() {
-        try {
-            return localStorage.getItem(NAV_COLLAPSE_KEY) === '1';
-        } catch (_) {
-            return false;
-        }
-    }
-
-    function setNavCollapsed(collapsed) {
-        const isCollapsed = Boolean(collapsed);
-        document.body.classList.toggle('nav-collapsed', isCollapsed);
-        document.body.dataset.navCollapsed = isCollapsed ? 'true' : 'false';
-        try {
-            localStorage.setItem(NAV_COLLAPSE_KEY, isCollapsed ? '1' : '0');
-        } catch (_) {
-            /* ignore */
-        }
-        const btn = document.getElementById('app-nav-collapse');
-        if (btn) {
-            const iconName = isCollapsed ? 'sidebar-expand' : 'sidebar-collapse';
-            btn.innerHTML = navIcon(iconName);
-            btn.setAttribute('aria-pressed', isCollapsed ? 'true' : 'false');
-            btn.title = isCollapsed ? '展开侧栏' : '收起侧栏';
-            btn.setAttribute('aria-label', btn.title);
-        }
-    }
-
-    function toggleNavCollapse() {
-        setNavCollapsed(!getNavCollapsed());
-    }
-
-    function bindNavCollapseButton(root) {
-        const btn = root.querySelector('#app-nav-collapse');
-        if (!btn || btn.dataset.bound === '1') return;
-        btn.dataset.bound = '1';
-        btn.addEventListener('click', (event) => {
-            event.preventDefault();
-            toggleNavCollapse();
-        });
-    }
-
     function bindRefreshButton(root) {
         const btn = root.querySelector('#app-nav-refresh');
         if (!btn) return;
@@ -194,9 +141,9 @@
                 <button type="button" class="nav-refresh-btn" id="app-nav-refresh" title="强制刷新" aria-label="强制刷新">
                     ${navIcon('refresh')}
                 </button>
-                <button type="button" class="nav-collapse-btn" id="app-nav-collapse" title="收起侧栏" aria-label="收起侧栏" aria-pressed="false">
-                    ${navIcon('sidebar-collapse')}
-                </button>
+                <a href="/settings" class="nav-refresh-btn${isActive(SETTINGS_ITEM, pathname) ? ' active' : ''}" id="app-nav-settings" title="系统配置" aria-label="系统配置">
+                    ${navIcon('settings')}
+                </a>
             </div>
             <div class="nav-top-bar" aria-label="快捷导航">
                 ${NAV_ITEMS.map((item) => {
@@ -239,8 +186,8 @@
     </nav>`;
 
         bindRefreshButton(root);
-        bindNavCollapseButton(root);
-        setNavCollapsed(getNavCollapsed());
+        document.body.classList.remove('nav-collapsed');
+        delete document.body.dataset.navCollapsed;
         bindUserMenu(root);
         bindIndustryChip(root);
         bindAuthStatusListener(root);
@@ -347,8 +294,7 @@
                     <div class="nav-user-dropdown-subtitle">浏览器直接访问，无需云账号</div>
                 </div>
                 <div class="nav-user-dropdown-body">
-                    ${renderDropdownItem({ label: '系统配置', action: 'settings', href: '/settings' })}
-                    ${renderDropdownItem({ label: '系统日志', action: 'system-logs', href: '/system-logs' })}
+                    ${renderDropdownItem({ label: '日志', action: 'system-logs', href: '/system-logs' })}
                     ${renderDropdownItem({ label: '强制刷新', action: 'refresh' })}
                 </div>`;
         }
@@ -361,6 +307,7 @@
                 </div>
                 <div class="nav-user-dropdown-body">
                     ${renderDropdownItem({ label: '登录账号', action: 'login' })}
+                    ${renderDropdownItem({ label: '日志', action: 'system-logs', href: '/system-logs' })}
                     ${renderDropdownItem({ label: '强制刷新', action: 'refresh' })}
                 </div>`;
         }
@@ -381,6 +328,7 @@
         if (status.mode === 'online') {
             items.push(renderDropdownItem({ label: '刷新登录状态', action: 'refresh-auth' }));
         }
+        items.push(renderDropdownItem({ label: '日志', action: 'system-logs', href: '/system-logs' }));
         items.push(renderDropdownItem({ label: '强制刷新', action: 'refresh' }));
         items.push(renderDropdownItem({ label: '退出登录', action: 'logout', danger: true }));
 
@@ -405,6 +353,10 @@
             if (!item) return;
             const action = item.dataset.action;
             closeUserMenu(root);
+            if (item instanceof HTMLAnchorElement && item.getAttribute('href')) {
+                window.location.assign(item.href);
+                return;
+            }
             if (action === 'refresh') {
                 forceRefresh();
                 return;
@@ -603,8 +555,5 @@
         normalizePath,
         isActive,
         forceRefresh,
-        getNavCollapsed,
-        setNavCollapsed,
-        toggleNavCollapse,
     };
 })();

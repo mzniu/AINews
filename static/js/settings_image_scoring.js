@@ -57,8 +57,11 @@
     function renderWeights(data) {
         const list = $('imageScoringWeightsList');
         if (!list) return;
-        const dimensions = data.dimensions || [];
-        list.innerHTML = dimensions.map((dim) => {
+        const note = data.spread_note
+            ? `<p class="hint">${escapeHtml(data.spread_note)}</p>`
+            : '';
+        const dimensions = (data.editorial_dimensions || data.dimensions || []).filter((dim) => !dim.retired);
+        list.innerHTML = note + dimensions.map((dim) => {
             const value = Number((data.weights || {})[dim.key] || 0);
             return `
                 <div class="scoring-weight-row" data-key="${escapeAttr(dim.key)}">
@@ -94,6 +97,51 @@
         $('imageGradeThresholdC').value = grades.C ?? 40;
     }
 
+    function renderVideoSelection(data) {
+        const vs = data.video_selection || {};
+        const box = $('videoIncludeAssetLibrary');
+        if (box) box.checked = (vs.include_asset_library ?? data.video_include_asset_library) !== false;
+        const sortMode = $('videoLibrarySortMode');
+        if (sortMode) sortMode.value = vs.library_sort_mode || 'relevance_first';
+        const minScore = $('videoLibraryMinScore');
+        if (minScore) {
+            minScore.value = vs.library_min_relevance_score ?? vs.library_min_score ?? 60;
+        }
+        const minCos = $('videoLibraryMinCosine');
+        if (minCos) {
+            minCos.value = vs.library_min_cosine != null && vs.library_min_cosine !== ''
+                ? String(vs.library_min_cosine)
+                : '';
+        }
+        const cooldown = $('videoLibraryCooldownDays');
+        if (cooldown) cooldown.value = vs.library_usage_cooldown_days ?? 7;
+        const maxPer = $('videoLibraryMaxPerArticle');
+        if (maxPer) maxPer.value = vs.library_max_per_source_article ?? 2;
+        const mmr = $('videoLibraryMmrEnabled');
+        if (mmr) mmr.checked = vs.library_mmr_enabled !== false;
+        const hard = $('videoLibraryUsageHardExclude');
+        if (hard) hard.checked = !!vs.library_usage_hard_exclude;
+    }
+
+    function collectVideoSelection() {
+        const minCosRaw = ($('videoLibraryMinCosine')?.value || '').trim();
+        const payload = {
+            include_asset_library: !!$('videoIncludeAssetLibrary')?.checked,
+            library_sort_mode: $('videoLibrarySortMode')?.value || 'relevance_first',
+            library_min_relevance_score: Number($('videoLibraryMinScore')?.value || 60),
+            library_mmr_enabled: !!$('videoLibraryMmrEnabled')?.checked,
+            library_usage_cooldown_days: Number($('videoLibraryCooldownDays')?.value || 0),
+            library_usage_hard_exclude: !!$('videoLibraryUsageHardExclude')?.checked,
+            library_max_per_source_article: Number($('videoLibraryMaxPerArticle')?.value || 2),
+        };
+        if (minCosRaw !== '') {
+            payload.library_min_cosine = Number(minCosRaw);
+        } else {
+            payload.library_min_cosine = null;
+        }
+        return payload;
+    }
+
     function renderGifBoost(data) {
         const box = $('imagePreferGifBoost');
         if (box) box.checked = !!data.prefer_gif_boost;
@@ -123,7 +171,7 @@
         if (!preset) return;
         document.querySelectorAll('.image-scoring-weight-slider').forEach((slider) => {
             const key = slider.dataset.weightKey;
-            const value = Number((preset.weights || {})[key] || 0);
+            const value = Number((preset.editorial_weights || preset.weights || {})[key] || 0);
             slider.value = Math.round(value * 100);
             const pctEl = document.querySelector(`[data-pct-for="${key}"]`);
             if (pctEl) pctEl.textContent = `${pct(value)}%`;
@@ -141,6 +189,7 @@
         renderPresetOptions(data);
         renderWeights(data);
         renderGrades(data);
+        renderVideoSelection(data);
         renderGifBoost(data);
     }
 
@@ -199,12 +248,34 @@
     });
 
     $('imagePreferGifBoost')?.addEventListener('change', () => markDirty());
+    [
+        'videoIncludeAssetLibrary',
+        'videoLibrarySortMode',
+        'videoLibraryMinScore',
+        'videoLibraryMinCosine',
+        'videoLibraryCooldownDays',
+        'videoLibraryMaxPerArticle',
+        'videoLibraryMmrEnabled',
+        'videoLibraryUsageHardExclude',
+    ].forEach((id) => {
+        const el = $(id);
+        if (!el) return;
+        el.addEventListener('change', () => markDirty());
+        el.addEventListener('input', () => markDirty());
+    });
 
     $('saveImageScoringBtn')?.addEventListener('click', () => {
         const preset = $('imageScoringPresetSelect').value;
-        const payload = { grades: collectGrades(), prefer_gif_boost: !!$('imagePreferGifBoost')?.checked };
+        const videoSel = collectVideoSelection();
+        const payload = {
+            grades: collectGrades(),
+            prefer_gif_boost: !!$('imagePreferGifBoost')?.checked,
+            video_include_asset_library: videoSel.include_asset_library,
+            video_selection: videoSel,
+        };
         if (preset === 'custom') {
             payload.profile = 'custom';
+            payload.editorial_weights = collectWeights();
             payload.weights = collectWeights();
         } else {
             payload.profile = preset;

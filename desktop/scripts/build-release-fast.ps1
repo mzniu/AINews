@@ -1,5 +1,5 @@
 param(
-    [string]$AppVersion = "1.0.24",
+    [string]$AppVersion = "",
     [switch]$IncludeEmbeddedPostgres
 )
 
@@ -17,7 +17,13 @@ $PythonExe = Join-Path $BundleRoot "python\Scripts\python.exe"
 
 $PipExe = Join-Path $BundleRoot "python\Scripts\pip.exe"
 
+if (-not $AppVersion) {
+    $AppVersion = (Get-Content (Join-Path $RepoRoot "config\app_version.txt") -Raw).Trim()
+}
+
 Write-Host "==> AINews fast release build $AppVersion"
+
+& (Join-Path $PSScriptRoot "stage-ffmpeg.ps1") -BundleRoot $BundleRoot
 
 $PgCtl = Join-Path $BundleRoot "pgsql\bin\pg_ctl.exe"
 if ($IncludeEmbeddedPostgres) {
@@ -98,6 +104,7 @@ $PythonRoot = Split-Path (Split-Path $PythonExe -Parent) -Parent
 
 Copy-Item (Join-Path $PSScriptRoot "repair-installed-pyvenv.ps1") (Join-Path $BundleRoot "repair-installed-pyvenv.ps1") -Force
 Copy-Item (Join-Path $PSScriptRoot "stop-ainews.ps1") (Join-Path $BundleRoot "stop-ainews.ps1") -Force
+Copy-Item (Join-Path $PSScriptRoot "wait-install-unlock.ps1") (Join-Path $BundleRoot "wait-install-unlock.ps1") -Force
 
 Write-Host "==> Pruning bundled python __pycache__ / .pyc (smaller NSIS script)..."
 Get-ChildItem -Path $PythonRoot -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
@@ -133,8 +140,27 @@ try {
         Write-Warning "No signing key at $env:USERPROFILE\.tauri\ainews.key — bundle may fail after NSIS if pubkey is set in tauri.conf.json. Prefer: build-release-update.ps1"
     }
 
+    $NsisTmp = Join-Path $PSScriptRoot "..\.nsis-tmp"
+    New-Item -ItemType Directory -Force -Path $NsisTmp | Out-Null
+    $prevTemp = $env:TEMP
+    $prevTmp = $env:TMP
+    $env:TEMP = $NsisTmp
+    $env:TMP = $NsisTmp
+    Get-ChildItem $env:TEMP -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -match '^(nsis|nst|makensis)' -or $_.Name -like '*nsis*'
+    } | ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    $sysNsis = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) "NSIS\makensis.exe"
+    if (Test-Path $sysNsis) {
+        & (Join-Path $PSScriptRoot "upgrade-tauri-nsis.ps1")
+    }
+
     cargo tauri bundle --bundles nsis 2>&1 | Out-Host
     $bundleExit = $LASTEXITCODE
+    $env:TEMP = $prevTemp
+    $env:TMP = $prevTmp
     $ErrorActionPreference = $prevEap
 
 } finally {
@@ -170,6 +196,20 @@ if (Test-Path $Installer) {
 
     Write-Host "==> NSIS installer: $Installer"
     Write-Host "==> Copied to: $DistInstaller"
+    foreach ($helper in @(
+            "upgrade-ainews.ps1",
+            "install-dist-once.ps1",
+            "ensure-ainews-stopped-for-install.ps1"
+        )) {
+        Copy-Item (Join-Path $PSScriptRoot $helper) (Join-Path $DistDir $helper) -Force
+    }
+    @"
+Upgrade (recommended — stops tray app before overwrite):
+  powershell -ExecutionPolicy Bypass -File "$DistDir\upgrade-ainews.ps1"
+
+Do NOT double-click the setup exe while AINews is running in the system tray.
+Use Quit from the tray icon, or run upgrade-ainews.ps1 first.
+"@ | Set-Content (Join-Path $DistDir "UPGRADE-README.txt") -Encoding UTF8
     if (-not (Test-Path $Sig)) {
         Write-Warning "Missing $Sig — run sign-release-installer.ps1 before publish-update.ps1"
     }

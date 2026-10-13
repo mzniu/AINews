@@ -43,6 +43,12 @@ boards:
     display: 人工智能
     enabled: true
     weight: 0.85
+  - id: aiera_baodian
+    provider: aiera
+    name: 新智元
+    display: ASI爆点
+    enabled: true
+    weight: 1.0
 
 scoring:
   unmatched: 0.0
@@ -52,8 +58,9 @@ scoring:
   rank_21_50: 5.5
 
 bonuses:
-  top3_points: 3
-  top10_points: 1
+  top3_points: 5
+  top10_points: 2
+  heat_million_top3_points: 4
 
 matching:
   min_confidence: 0.6
@@ -110,3 +117,5 @@ discovery:
     - zhihu.com
     - douyin.com
     - baidu.com
+    - x.com
+    - twitter.com

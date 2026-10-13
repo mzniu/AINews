@@ -112,6 +112,7 @@ def test_preview_candidate_matches_platform_fields(client, tmp_path):
     assert preview["publish"]["first_comment"] == "你怎么看？"
     assert preview["media"]["video_url"].endswith(".mp4")
     assert preview["media"]["cover_note"]
+    assert preview["links"]["ingestion_article"] == f"/ingestion-library?article_id={preview['article_id']}"
 
 
 def test_preview_candidate_includes_compliance(client, tmp_path):

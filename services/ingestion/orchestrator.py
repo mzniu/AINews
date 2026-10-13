@@ -47,6 +47,62 @@ def _load_keywords_json(raw: str | None) -> list:
         return []
 
 
+def _download_article_images(
+    *,
+    image_urls: list[str],
+    video_urls: list[str],
+    images_dir: Path,
+    page_url: str,
+    cfg: dict,
+) -> list[dict]:
+    max_images = int(cfg.get("max_images_per_article", 20))
+    max_bytes = int(cfg.get("max_image_bytes", 10 * 1024 * 1024))
+    downloaded: list[dict] = []
+    if cfg.get("download_images", True):
+        for idx, image_url in enumerate(image_urls[:max_images], start=1):
+            result = download_image(
+                image_url,
+                images_dir,
+                index=idx,
+                max_bytes=max_bytes,
+                referer=page_url,
+            )
+            image_record = {
+                "original_url": image_url,
+                "sort_order": idx,
+                "origin": "cover" if idx == 1 else "article_body",
+                "download_status": "ok" if result.get("success") else "failed",
+                "local_path": result.get("local_path"),
+            }
+            if image_record["download_status"] == "ok":
+                image_record.update(
+                    process_post_download_intake(
+                        original_url=image_record["original_url"],
+                        download_status=image_record["download_status"],
+                        local_path=image_record["local_path"],
+                    )
+                )
+            downloaded.append(image_record)
+
+    if cfg.get("download_embedded_videos", True) and video_urls:
+        from services.ingestion.article_video_intake import intake_embedded_videos
+
+        start_order = max((row.get("sort_order") or 0) for row in downloaded) if downloaded else 0
+        max_videos = int(cfg.get("max_embedded_videos_per_article", 1))
+        max_frames = int(cfg.get("max_frames_per_embedded_video", 3))
+        downloaded.extend(
+            intake_embedded_videos(
+                video_urls,
+                images_dir=images_dir,
+                referer=page_url,
+                start_sort_order=start_order,
+                max_videos=max_videos,
+                max_frames_per_video=max_frames,
+            )
+        )
+    return downloaded
+
+
 class IngestionOrchestrator:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -245,14 +301,18 @@ class IngestionOrchestrator:
                 image_urls = [detail.cover_image_url]
             elif article.cover_image_url:
                 image_urls = [article.cover_image_url]
+            video_urls = list(detail.video_urls) if detail and detail.video_urls else []
 
-            max_images = int(cfg.get("max_images_per_article", 20))
-            max_bytes = int(cfg.get("max_image_bytes", 10 * 1024 * 1024))
             images_dir = article_dir / "images"
             images_dir.mkdir(parents=True, exist_ok=True)
             for path in images_dir.iterdir():
                 if path.is_file():
                     path.unlink()
+            videos_dir = article_dir / "videos"
+            if videos_dir.exists():
+                for path in videos_dir.iterdir():
+                    if path.is_file():
+                        path.unlink()
 
             self.session.query(ArticleImage).filter_by(article_id=article_id).delete()
             self.session.query(ImageRelevanceEvaluation).filter_by(article_id=article_id).delete()
@@ -263,32 +323,13 @@ class IngestionOrchestrator:
             if prep_meta.exists():
                 prep_meta.unlink()
 
-            downloaded_images: list[dict] = []
-            if cfg.get("download_images", True):
-                for idx, image_url in enumerate(image_urls[:max_images], start=1):
-                    result = download_image(
-                        image_url,
-                        images_dir,
-                        index=idx,
-                        max_bytes=max_bytes,
-                        referer=url,
-                    )
-                    image_record = {
-                        "original_url": image_url,
-                        "sort_order": idx,
-                        "origin": "cover" if idx == 1 else "article_body",
-                        "download_status": "ok" if result.get("success") else "failed",
-                        "local_path": result.get("local_path"),
-                    }
-                    if image_record["download_status"] == "ok":
-                        image_record.update(
-                            process_post_download_intake(
-                                original_url=image_record["original_url"],
-                                download_status=image_record["download_status"],
-                                local_path=image_record["local_path"],
-                            )
-                        )
-                    downloaded_images.append(image_record)
+            downloaded_images = _download_article_images(
+                image_urls=image_urls,
+                video_urls=video_urls,
+                images_dir=images_dir,
+                page_url=url,
+                cfg=cfg,
+            )
 
             article.title = (detail.title if detail else article.title) or article.title
             article.summary = (detail.summary if detail else None) or article.summary
@@ -488,38 +529,20 @@ class IngestionOrchestrator:
         image_urls: list[str] = []
         if detail and detail.images:
             image_urls = detail.images
+        elif detail and detail.cover_image_url:
+            image_urls = [detail.cover_image_url]
         elif ref.cover_image_url:
             image_urls = [ref.cover_image_url]
+        video_urls = list(detail.video_urls) if detail and detail.video_urls else []
 
-        max_images = int(cfg.get("max_images_per_article", 20))
-        max_bytes = int(cfg.get("max_image_bytes", 10 * 1024 * 1024))
         images_dir = article_dir / "images"
-        downloaded_images: list[dict] = []
-        if cfg.get("download_images", True):
-            for idx, image_url in enumerate(image_urls[:max_images], start=1):
-                result = download_image(
-                    image_url,
-                    images_dir,
-                    index=idx,
-                    max_bytes=max_bytes,
-                    referer=url,
-                )
-                image_record = {
-                    "original_url": image_url,
-                    "sort_order": idx,
-                    "origin": "cover" if idx == 1 else "article_body",
-                    "download_status": "ok" if result.get("success") else "failed",
-                    "local_path": result.get("local_path"),
-                }
-                if image_record["download_status"] == "ok":
-                    image_record.update(
-                        process_post_download_intake(
-                            original_url=image_record["original_url"],
-                            download_status=image_record["download_status"],
-                            local_path=image_record["local_path"],
-                        )
-                    )
-                downloaded_images.append(image_record)
+        downloaded_images = _download_article_images(
+            image_urls=image_urls,
+            video_urls=video_urls,
+            images_dir=images_dir,
+            page_url=url,
+            cfg=cfg,
+        )
 
         from services.industry.profile import get_active_industry_id
 

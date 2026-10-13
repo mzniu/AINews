@@ -1,0 +1,37 @@
+[
+  {
+    "id": 118075,
+    "date": "2026-10-11T09:00:00",
+    "date_gmt": "2026-10-11T01:00:00",
+    "link": "https://aiera.com.cn/2026/10/11/other/admin/118075/old-slug/",
+    "slug": "grok-lego",
+    "title": {"rendered": "Grok 全自动买乐高"},
+    "excerpt": {"rendered": "<p>摘要一段</p>"},
+    "content": {
+      "rendered": "<p>正文开篇</p><img src=\"/wp-content/uploads/2026/10/body.webp\" alt=\"\" /><p>正文结尾</p>"
+    },
+    "featured_media": 99,
+    "_embedded": {
+      "wp:featuredmedia": [
+        {
+          "id": 99,
+          "source_url": "https://aiera.com.cn/wp-content/uploads/2026/10/cover.webp"
+        }
+      ]
+    }
+  },
+  {
+    "id": 118076,
+    "date": "2026-10-11T08:00:00",
+    "date_gmt": "2026-10-11T00:00:00",
+    "link": "https://aiera.com.cn/2026/10/11/other/admin/118076/short/",
+    "slug": "short",
+    "title": {"rendered": "大模型"},
+    "excerpt": {"rendered": "<p>短文</p>"},
+    "content": {
+      "rendered": "<p>短中文正文</p><img src=\"https://aiera.com.cn/wp-content/uploads/2026/10/first.webp\" />"
+    },
+    "featured_media": 0,
+    "_embedded": {}
+  }
+]

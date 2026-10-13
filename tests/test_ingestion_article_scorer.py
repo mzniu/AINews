@@ -122,6 +122,36 @@ def test_relevance_uses_summary_not_just_title():
     assert not any("非AI" in p["reason"] for p in result.penalties)
 
 
+def test_hot_radar_front_row_softens_off_topic_and_image_penalty():
+    from services.ingestion.hot_radar_service import HotRadarMatch
+
+    cfg = _base_scoring_config()
+    match = HotRadarMatch(
+        rank=1,
+        effective_rank=1,
+        heat_label="213万",
+        heat_value=2_130_000,
+        hot_title="网传马德里洪水视频系AI生成",
+        hot_url="https://k.sina.cn/article_x.html",
+        match_method="title",
+        board="MZd77QpdrO",
+        source="tophub",
+    )
+    result = score_article(
+        title="网传马德里洪水视频系AI生成",
+        summary="网传马德里洪水视频系AI生成，实为旧素材拼接。",
+        content_text="西班牙马德里强降雨引发关注，网传洪水视频经核实为AI生成或旧视频误导。",
+        published_at=datetime.utcnow() - timedelta(hours=4),
+        image_count=0,
+        hot_radar_match=match,
+        config=cfg,
+    )
+    assert not any("配图不足" in p["reason"] for p in result.penalties)
+    assert _dimension(result, "relevance").score >= 5
+    assert not any("非AI选题" in p["reason"] for p in result.penalties)
+    assert result.total > 35
+
+
 def test_off_topic_non_ai_story_is_penalized_off_s():
     result = score_article(
         title="绝了？液态玻璃登安卓",

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AINews · 爆款拆解</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
+    <link rel="stylesheet" href="/static/css/viral_ref.css?v=20261010b">
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
+    <script src="/static/js/viral_ref.js?v=20261010b" defer></script>
+</head>
+<body class="app-page">
+    <div id="app-nav-root"></div>
+    <div class="viral-ref-shell">
+        <header class="viral-ref-header">
+            <div>
+                <h1>爆款拆解</h1>
+                <p class="viral-ref-lead">上传参考片，或直接粘贴口播文案。系统拆出分镜结构（视频会做语音与关键帧理解）。之后在资讯库绑定选题、按分镜选图并生成草稿；不会复用原片像素或原声。</p>
+            </div>
+        </header>
+
+        <section class="card viral-ref-upload">
+            <div class="source-tabs" role="tablist" aria-label="拆解来源">
+                <button type="button" class="source-tab active" id="tabVideoBtn" data-tab="video">上传视频</button>
+                <button type="button" class="source-tab" id="tabScriptBtn" data-tab="script">粘贴文案</button>
+            </div>
+            <form id="uploadForm" class="upload-form">
+                <h2>上传源片</h2>
+                <div class="form-row">
+                    <label for="titleInput">标题（可选）</label>
+                    <input id="titleInput" class="form-control" type="text" maxlength="120" placeholder="例如：某条抖音爆款">
+                </div>
+                <div class="form-row">
+                    <label for="platformSelect">来源</label>
+                    <select id="platformSelect" class="form-control">
+                        <option value="douyin">抖音</option>
+                        <option value="channels">视频号</option>
+                        <option value="other" selected>其他</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label for="videoFile">视频文件</label>
+                    <input id="videoFile" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.mov,.webm,.mkv" required>
+                    <p class="hint">支持 MP4 / MOV / WebM / MKV，单文件 ≤ 200MB</p>
+                </div>
+                <button type="submit" class="btn btn-primary" id="uploadBtn">上传并开始拆解</button>
+            </form>
+            <form id="scriptForm" class="upload-form" hidden>
+                <h2>粘贴文案</h2>
+                <div class="form-row">
+                    <label for="scriptTitleInput">标题（可选）</label>
+                    <input id="scriptTitleInput" class="form-control" type="text" maxlength="120" placeholder="例如：某条爆款口播">
+                </div>
+                <div class="form-row">
+                    <label for="scriptPlatformSelect">来源</label>
+                    <select id="scriptPlatformSelect" class="form-control">
+                        <option value="douyin">抖音</option>
+                        <option value="channels">视频号</option>
+                        <option value="other" selected>其他</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label for="scriptText">口播 / 文案</label>
+                    <textarea id="scriptText" class="form-control script-textarea" rows="8" maxlength="4000" placeholder="直接粘贴口播稿，至少 40 字。系统会拆 hook / body / cta，并按分镜去素材库找图。" required></textarea>
+                    <p class="hint">40–4000 字。拆解后去资讯库绑定文章，再生成草稿。</p>
+                </div>
+                <button type="submit" class="btn btn-primary" id="scriptBtn">拆解文案</button>
+            </form>
+            <p id="uploadStatus" class="status-line" hidden></p>
+        </section>
+
+        <section class="viral-ref-layout">
+            <aside class="card viral-ref-list-wrap">
+                <div class="list-head">
+                    <h2>历史任务</h2>
+                    <button type="button" class="btn btn-soft btn-sm" id="refreshListBtn">刷新</button>
+                </div>
+                <ul id="jobList" class="job-list"></ul>
+            </aside>
+            <main class="card viral-ref-detail" id="detailPanel">
+                <p class="empty-hint" id="detailEmpty">选择左侧任务，或上传视频 / 粘贴文案。</p>
+                <div id="detailContent" hidden>
+                    <div class="detail-head">
+                        <h2 id="detailTitle"></h2>
+                        <span id="detailStatus" class="badge"></span>
+                    </div>
+                    <p class="meta-line" id="detailMeta"></p>
+                    <video id="detailVideo" class="detail-video" controls playsinline></video>
+                    <pre id="scriptPreview" class="blueprint-pre script-preview" hidden></pre>
+                    <div class="detail-actions">
+                        <button type="button" class="btn btn-soft" id="analyzeBtn">重新拆解</button>
+                        <button type="button" class="btn btn-soft" id="deleteBtn">删除任务</button>
+                        <a class="btn btn-soft" id="ingestionLink" href="/ingestion-library">打开资讯库</a>
+                    </div>
+                    <section id="nextStepPanel" class="next-step" hidden>
+                        <h3>下一步 · 成片</h3>
+                        <ol class="next-steps" id="nextStepList">
+                            <li class="done">1. 拆解结构</li>
+                            <li id="stepBind">2. 选资讯选题</li>
+                            <li id="stepMatch">3. 按分镜配图</li>
+                            <li id="stepRender">4. 一键渲染</li>
+                        </ol>
+                        <p class="hint">配图不会打开「配图素材库」让你手搜。选定资讯后，系统按每镜的找图词从素材库自动配图并写入草稿。</p>
+                        <div class="form-row">
+                            <label for="articleSearch">搜索资讯库文章</label>
+                            <div class="inline-search">
+                                <input id="articleSearch" class="form-control" type="search" maxlength="80" placeholder="输入标题关键词">
+                                <button type="button" class="btn btn-soft" id="articleSearchBtn">搜索</button>
+                            </div>
+                        </div>
+                        <ul id="articlePickList" class="article-pick-list"></ul>
+                        <p id="pickedArticle" class="meta-line" hidden></p>
+                        <div class="detail-actions">
+                            <button type="button" class="btn btn-primary" id="matchAssetsBtn" disabled>按分镜配图（生成草稿）</button>
+                            <a class="btn btn-soft" id="renderInLibraryLink" hidden>去资讯库一键渲染</a>
+                        </div>
+                        <p id="matchStatus" class="hint"></p>
+                        <div id="matchedThumbs" class="matched-thumbs" hidden></div>
+                    </section>
+                    <h3>分镜拆解</h3>
+                    <ol id="segmentTimeline" class="segment-timeline" hidden></ol>
+                    <h3>结构蓝图</h3>
+                    <pre id="blueprintPreview" class="blueprint-pre"></pre>
+                </div>
+            </main>
+        </section>
+    </div>
+</body>
+</html>

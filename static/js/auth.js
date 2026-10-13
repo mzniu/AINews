@@ -350,11 +350,25 @@
 
     let lastDiagnosticsReport = '';
 
+    function hideAuthCard() {
+        const card = $('auth-card');
+        if (!card) return;
+        card.hidden = true;
+        card.setAttribute('aria-hidden', 'true');
+    }
+
+    function showAuthCard() {
+        const card = $('auth-card');
+        if (!card) return;
+        card.hidden = false;
+        card.removeAttribute('aria-hidden');
+    }
+
     function showStartupError(title, summary, detail) {
         const overlay = $('startup-loading');
         if (!overlay) return;
         overlay.hidden = false;
-        $('auth-card')?.setAttribute('aria-hidden', 'true');
+        hideAuthCard();
         $('startup-body')?.classList.add('is-error');
         setHidden('startup-status', true);
         setHidden('startup-hint', true);
@@ -418,7 +432,7 @@
         bindStartupProgressListeners();
         clearStartupError();
         overlay.hidden = false;
-        $('auth-card')?.setAttribute('aria-hidden', 'true');
+        hideAuthCard();
         ensureStartupStepsUi();
         const hint = $('startup-hint');
         if (hint) hint.hidden = false;
@@ -436,7 +450,7 @@
     function hideStartupLoading() {
         const overlay = $('startup-loading');
         if (overlay) overlay.hidden = true;
-        $('auth-card')?.removeAttribute('aria-hidden');
+        showAuthCard();
         clearStartupError();
         if (startupStatusTimer) {
             clearInterval(startupStatusTimer);

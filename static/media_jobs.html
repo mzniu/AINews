@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AINews · 出片任务</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
+    <link rel="stylesheet" href="/static/css/media_jobs.css?v=20261013a">
+    <script src="/static/js/shared/datetime.js?v=20260813f"></script>
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20261012a" defer></script>
+    <script src="/static/js/media_jobs.js?v=20261014a" defer></script>
+</head>
+<body class="app-page">
+    <div id="app-nav-root"></div>
+
+    <div class="media-jobs-shell">
+        <header class="media-jobs-header">
+            <div>
+                <h1>出片任务</h1>
+                <p class="media-jobs-lead">查看媒体流水线排队与执行状态、步骤诊断与相关运行日志。</p>
+            </div>
+            <div class="media-jobs-header-actions">
+                <label class="small mb-0 d-inline-flex align-items-center gap-1">
+                    <input type="checkbox" id="autoRefreshCheck" checked />
+                    自动刷新
+                </label>
+                <button type="button" class="btn btn-soft" id="refreshJobsBtn">刷新</button>
+                <a class="btn btn-soft" href="/ingestion-library">资讯库</a>
+            </div>
+        </header>
+
+        <section class="soft-card media-jobs-summary" id="jobsSummary">
+            <div class="summary-grid summary-grid-4">
+                <div><span class="meta-label">执行中</span><span id="runningCount">—</span></div>
+                <div><span class="meta-label">排队中</span><span id="pendingCount">—</span></div>
+                <div><span class="meta-label">符合筛选总数</span><span id="listTotal">—</span></div>
+                <div><span class="meta-label">筛选</span><span id="filterHint">全部</span></div>
+            </div>
+            <p class="summary-note small text-muted mb-0">「排队中」为等待 worker 的任务；通常只有 1 条「执行中」在跑流水线。</p>
+        </section>
+
+        <div class="media-jobs-layout">
+            <section class="soft-card media-jobs-list-panel">
+                <div class="panel-head">
+                    <h2 class="panel-title">任务列表</h2>
+                    <select id="statusFilter" class="form-control form-control-sm" style="max-width:140px;">
+                        <option value="">全部状态</option>
+                        <option value="pending">排队中</option>
+                        <option value="running">执行中</option>
+                        <option value="succeeded">已成功</option>
+                        <option value="failed">失败</option>
+                    </select>
+                </div>
+                <div class="table-wrap">
+                    <table class="media-jobs-table">
+                        <thead>
+                            <tr>
+                                <th>状态</th>
+                                <th>文章</th>
+                                <th>触发</th>
+                                <th>创建</th>
+                                <th class="col-actions">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="jobsTableBody">
+                            <tr><td colspan="5" class="empty-cell">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="list-footer">
+                    <button type="button" class="btn btn-soft btn-sm" id="loadMoreJobsBtn" hidden>加载更多</button>
+                </div>
+            </section>
+
+            <section class="soft-card media-jobs-detail-panel" id="jobDetailPanel">
+                <div class="panel-head">
+                    <h2 class="panel-title">任务详情</h2>
+                    <span class="small text-muted" id="detailJobId"></span>
+                </div>
+                <div id="jobDetailBody" class="job-detail-body">
+                    <p class="text-muted small">在左侧选择一条出片任务查看步骤与日志。</p>
+                </div>
+            </section>
+        </div>
+    </div>
+</body>
+</html>

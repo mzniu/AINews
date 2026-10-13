@@ -38,6 +38,7 @@ def test_enabled_boards_follow_effective_pack(tmp_path, monkeypatch: pytest.Monk
     board_ids = {b["id"] for b in boards}
     assert "sina_ai" in board_ids
     assert "kr36_ai" in board_ids
+    assert "aiera_baodian" in board_ids
     assert len(board_ids) == 7
 
 
@@ -133,6 +134,30 @@ def test_selected_new_board_not_in_pack_add_is_enabled(tmp_path, monkeypatch: py
     cfg = load_merged_hot_radar_config()
     ids = {b["id"] for b in enabled_boards(cfg)}
     assert ids == {"WnBe01o371"}
+
+
+def test_aiera_refs_isolated_to_tech_ai_pack(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("AINEWS_DATA_DIR", str(tmp_path))
+    from src.utils.paths import get_data_dir
+
+    get_data_dir.cache_clear()
+    tech = build_effective_config("tech/ai")
+    macro = build_effective_config("finance/macro")
+
+    def _enabled_ids(cfg: dict, section: str, key: str) -> set[str]:
+        rows = (cfg.get(section) or {}).get(key) or []
+        return {row["id"] for row in rows if row.get("enabled")}
+
+    tech_sources = _enabled_ids(tech, "ingestion", "sources")
+    tech_boards = _enabled_ids(tech, "hot_radar", "boards")
+    macro_sources = _enabled_ids(macro, "ingestion", "sources")
+    macro_boards = _enabled_ids(macro, "hot_radar", "boards")
+
+    assert {"aiera_articles", "aiera_asi"} <= tech_sources
+    assert "aiera_baodian" in tech_boards
+    assert "aiera_articles" not in macro_sources
+    assert "aiera_asi" not in macro_sources
+    assert "aiera_baodian" not in macro_boards
 
 
 def test_public_without_selected_shows_pack_add_subset(tmp_path, monkeypatch: pytest.MonkeyPatch):

@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AINews · 模型配置</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
-    <link rel="stylesheet" href="/static/css/app_shell.css?v=20260917">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
-    <script src="/static/js/shared/app_nav.js?v=20260926a" defer></script>
-    <link rel="stylesheet" href="/static/css/model_settings.css?v=20260917">
+    <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
+    <link rel="stylesheet" href="/static/css/model_settings.css?v=20261009f">
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -17,7 +17,7 @@
 <div class="container">
         <div class="page-hero">
             <h1>模型配置</h1>
-            <p>管理语言模型与视觉模型，为摘要生成、评分评语与后续图片分析做准备。配置保存在 <code>config/models.local.yaml</code>（不提交 Git）。</p>
+            <p>管理语言模型、视觉模型与 Fun-ASR 语音识别。配置保存在 <code>config/models.local.yaml</code>（不提交 Git）。</p>
         </div>
 
         <div class="card">
@@ -53,6 +53,30 @@
         </div>
 
         <div class="card">
+            <div class="section-head">
+                <h2>语音识别 · 本地 Fun-ASR</h2>
+            </div>
+            <p class="section-desc">使用阿里 Fun-ASR-Nano 本机模型，<strong>不打进安装包</strong>。在本页下载到 <code>data/funasr</code>（运行环境 + 权重约数 GB），测试通过后才会用于爆款拆解口播识别。</p>
+            <p id="funAsrStatus" class="hint">加载状态…</p>
+            <div id="funAsrProgressWrap" class="funasr-progress" hidden>
+                <div class="funasr-progress-meta">
+                    <strong id="funAsrPercent">0%</strong>
+                    <span id="funAsrStepLabel"></span>
+                </div>
+                <div class="funasr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="funAsrBar">
+                    <div id="funAsrBarFill"></div>
+                </div>
+                <p id="funAsrDetail" class="hint"></p>
+                <ol id="funAsrStepList" class="funasr-steps"></ol>
+            </div>
+            <div class="footer-actions">
+                <button type="button" class="btn" id="downloadFunAsrBtn">下载模型</button>
+                <button type="button" class="btn btn-outline" id="cancelFunAsrBtn" hidden>取消下载</button>
+                <button type="button" class="btn btn-outline" id="testSpeechBtn">测试并启用</button>
+            </div>
+        </div>
+
+        <div class="card">
             <div class="footer-actions">
                 <button type="button" class="btn" id="saveBtn">保存配置</button>
                 <button type="button" class="btn btn-outline" id="reloadBtn">重新加载</button>
@@ -62,6 +86,6 @@
         </div>
     </div>
 
-    <script src="/static/js/model_settings.js?v=20260801b"></script>
+    <script src="/static/js/model_settings.js?v=20261009f"></script>
 </body>
 </html>

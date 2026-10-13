@@ -39,6 +39,17 @@ def _checkpoint(session: Session) -> None:
     session.commit()
 
 
+def _normalize_video_draft_dict(data: dict[str, Any]) -> dict[str, Any]:
+    """Map legacy LLM fields (title / main_title) onto main_line1 for render."""
+    if not str(data.get("main_line1") or "").strip():
+        legacy = str(data.get("main_title") or data.get("title") or "").strip()
+        if "|" in legacy:
+            legacy = legacy.split("|", 1)[0].strip()
+        if legacy:
+            data["main_line1"] = legacy
+    return data
+
+
 def _parse_existing_draft(article: IngestedArticle) -> dict[str, Any] | None:
     raw = article.video_draft_json
     if not raw:
@@ -47,9 +58,22 @@ def _parse_existing_draft(article: IngestedArticle) -> dict[str, Any] | None:
         data = json.loads(raw)
     except json.JSONDecodeError:
         return None
-    if isinstance(data, dict) and (data.get("main_line1") or data.get("title")):
+    if not isinstance(data, dict):
+        return None
+    data = _normalize_video_draft_dict(data)
+    if data.get("main_line1") or data.get("title"):
         return data
     return None
+
+
+def article_has_persisted_video_draft(article: IngestedArticle) -> bool:
+    return _parse_existing_draft(article) is not None
+
+
+def reload_article_video_draft(session: Session, article: IngestedArticle) -> dict[str, Any] | None:
+    """Re-read video_draft_json from DB (e.g. after user PATCH before manual re-render)."""
+    session.refresh(article, attribute_names=["video_draft_json", "video_draft_generated_at"])
+    return _parse_existing_draft(article)
 
 
 def _fallback_draft(article: IngestedArticle) -> dict[str, Any]:
@@ -263,13 +287,23 @@ def run_media_pipeline(
         else:
             _checkpoint(session)
     else:
-        draft = _parse_existing_draft(article)
+        draft = reload_article_video_draft(session, article)
         if draft:
             steps["generate_content"] = {"skipped": True, "reused_existing_draft": True}
 
     image_selection_ok = True
     if cfg.get("prepare_video", True):
         try:
+            reused = []
+            if cfg.get("reuse_selected_images") and article.selected_images_json:
+                try:
+                    reused = json.loads(article.selected_images_json)
+                except json.JSONDecodeError:
+                    reused = []
+                if isinstance(reused, list):
+                    reused = filter_renderable_image_dicts(reused)
+                else:
+                    reused = []
             prep = prepare_video_metadata(
                 session,
                 article.id,
@@ -279,29 +313,45 @@ def run_media_pipeline(
             )
             max_n = int(cfg.get("max_selected_images", 5))
             min_renderable = min(int(cfg.get("min_selected_images", 3)), max_n)
-            selection = select_video_flash_images(
-                session,
-                article,
-                max_count=max_n,
-                min_count=min_renderable,
-                include_story_images=bool(cfg.get("include_story_images", True)),
-            )
-            selected_images = filter_renderable_image_dicts(selection.images)[:max_n]
-            image_selection_ok = selection.ok and bool(selected_images)
-            steps["prepare_video"] = {
-                "auto_selected_count": len(selected_images),
-                "selection_mode": "ab_own_story_library",
-                "metadata_path": prep.get("metadata_path"),
-                "renderable_count": len(selected_images),
-                "image_selection": selection.as_dict(),
-            }
+            if reused:
+                selected_images = reused[:max_n]
+                image_selection_ok = bool(selected_images)
+                steps["prepare_video"] = {
+                    "auto_selected_count": len(selected_images),
+                    "selection_mode": "reuse_selected_images",
+                    "metadata_path": prep.get("metadata_path"),
+                    "renderable_count": len(selected_images),
+                    "reused": True,
+                }
+            else:
+                selection = select_video_flash_images(
+                    session,
+                    article,
+                    max_count=max_n,
+                    min_count=min_renderable,
+                    include_story_images=bool(cfg.get("include_story_images", True)),
+                )
+                selected_images = filter_renderable_image_dicts(selection.images)[:max_n]
+                image_selection_ok = selection.ok and bool(selected_images)
+                steps["prepare_video"] = {
+                    "auto_selected_count": len(selected_images),
+                    "selection_mode": "ab_own_story_library",
+                    "metadata_path": prep.get("metadata_path"),
+                    "renderable_count": len(selected_images),
+                    "image_selection": selection.as_dict(),
+                }
             if not image_selection_ok:
-                reason = selection.reason or "配图不足，无法制作视频"
+                reason = "配图不足，无法制作视频"
+                if not reused:
+                    reason = selection.reason or reason
                 errors.append(f"prepare_video: {reason}")
                 steps["prepare_video"]["skipped"] = True
                 selected_images = []
             else:
                 article.selected_images_json = json.dumps(selected_images, ensure_ascii=False)
+                from services.ingestion.library_image_usage import record_video_library_usage
+
+                record_video_library_usage(session, selected_images)
         except Exception as exc:
             logger.warning(f"media_pipeline prepare_video failed: {exc}")
             errors.append(f"prepare_video: {exc}")
@@ -388,10 +438,35 @@ def run_media_pipeline(
         }
 
     if cfg.get("render_video", True) and draft and image_paths and image_selection_ok:
+        fresh = reload_article_video_draft(session, article)
+        if fresh is not None:
+            draft = fresh
         if cfg.get("random_bgm", True):
             bgm_path = pick_random_bgm(cfg.get("bgm_dir", "static/music"))
             article.selected_bgm_path = bgm_path
         try:
+            aligned = False
+            try:
+                from services.viral_ref.links import get_link, snapshot_is_aligned
+                from services.viral_ref import jobs as viral_jobs
+
+                link = get_link(session, article_id=article.id)
+                job = viral_jobs.get_job(link["job_id"]) if link else None
+                aligned = snapshot_is_aligned(
+                    link=link,
+                    snapshot=(draft or {}).get("viral_ref") if isinstance(draft, dict) else None,
+                    job=job,
+                )
+            except Exception:
+                aligned = False
+            from services.viral_ref.durations import clip_durations_for_render
+
+            clip_durations = clip_durations_for_render(
+                image_count=len(image_paths),
+                template=cfg.get("render_template"),
+                draft=draft if isinstance(draft, dict) else None,
+                aligned=aligned,
+            )
             render_result = render_ingested_video(
                 article_id=article.id,
                 draft=draft,
@@ -400,6 +475,7 @@ def run_media_pipeline(
                 background_image=str(cfg.get("background_image", "static/imgs/bg.png")),
                 clip_duration_sec=float(cfg.get("clip_duration_sec", 2.5)),
                 template=cfg.get("render_template"),
+                clip_durations=clip_durations,
             )
             if render_result.get("success"):
                 video_path = render_result.get("video_path")
@@ -408,7 +484,7 @@ def run_media_pipeline(
                 steps["render_video"] = {
                     "video_path": video_path,
                     "duration": render_result.get("duration"),
-                    "clip_durations": resolve_ingested_clip_durations(len(image_paths)),
+                    "clip_durations": clip_durations,
                     "image_count": len(image_paths),
                     "renderer": render_result.get("renderer"),
                     "fallback_from": render_result.get("fallback_from"),

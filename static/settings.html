@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AINews · 系统配置</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
-    <link rel="stylesheet" href="/static/css/app_shell.css?v=20260920a">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
-    <script src="/static/js/shared/app_nav.js?v=20260926a" defer></script>
-    <link rel="stylesheet" href="/static/css/model_settings.css?v=20260917">
+    <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
+    <link rel="stylesheet" href="/static/css/model_settings.css?v=20261013c">
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -70,6 +70,30 @@
             </div>
 
             <div class="card">
+                <div class="section-head">
+                    <h2>语音识别 · 本地 Fun-ASR</h2>
+                </div>
+                <p class="section-desc">使用阿里 Fun-ASR-Nano 本机模型，<strong>不打进安装包</strong>。在本页下载到 <code>data/funasr</code>（运行环境 + 权重约数 GB），测试通过后才会用于爆款拆解口播识别。</p>
+                <p id="funAsrStatus" class="hint">加载状态…</p>
+                <div id="funAsrProgressWrap" class="funasr-progress" hidden>
+                    <div class="funasr-progress-meta">
+                        <strong id="funAsrPercent">0%</strong>
+                        <span id="funAsrStepLabel"></span>
+                    </div>
+                    <div class="funasr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="funAsrBar">
+                        <div id="funAsrBarFill"></div>
+                    </div>
+                    <p id="funAsrDetail" class="hint"></p>
+                    <ol id="funAsrStepList" class="funasr-steps"></ol>
+                </div>
+                <div class="footer-actions">
+                    <button type="button" class="btn" id="downloadFunAsrBtn">下载模型</button>
+                    <button type="button" class="btn btn-outline" id="cancelFunAsrBtn" hidden>取消下载</button>
+                    <button type="button" class="btn btn-outline" id="testSpeechBtn">测试并启用</button>
+                </div>
+            </div>
+
+            <div class="card">
                 <div class="footer-actions">
                     <button type="button" class="btn" id="saveModelsBtn">保存模型配置</button>
                     <button type="button" class="btn btn-outline" id="reloadModelsBtn">重新加载</button>
@@ -81,56 +105,37 @@
 
         <div id="panel-title-prompts" class="settings-panel" hidden>
             <div class="card">
-                <p class="section-desc">打法版本在打法学习页发布，这里的保存不会写入打法。</p>
-                <h2>标题生成提示词</h2>
-                <p class="section-desc">控制主标题怎么写。默认已改为「事实抓眼」：不强制突发！/炸裂！，并禁止夸张、误导。修改后立即作用于主页、资讯库与 GitHub 成片。网友锐评、副标题等其余段落仍走内置方法论。</p>
-                <div>
-                    <label class="field-label" for="titlePromptSystemRole">系统角色</label>
-                    <textarea id="titlePromptSystemRole" class="form-control prompt-textarea" rows="6"></textarea>
-                </div>
-                <div class="mt-3">
-                    <label class="field-label" for="titlePromptFormula">创作公式（标题相关）</label>
-                    <textarea id="titlePromptFormula" class="form-control prompt-textarea" rows="6"></textarea>
-                </div>
-                <div class="mt-3">
-                    <label class="field-label" for="titlePromptMainLine1">主标题风格与禁令</label>
-                    <textarea id="titlePromptMainLine1" class="form-control prompt-textarea prompt-textarea-lg" rows="12"></textarea>
-                </div>
-                <div class="mt-3">
-                    <label class="field-label" for="titlePromptStage2">主标题字段规则</label>
-                    <textarea id="titlePromptStage2" class="form-control prompt-textarea" rows="5"></textarea>
-                </div>
-                <div class="mt-3">
-                    <label class="field-label" for="titlePromptShortTitle">视频号短标题风格</label>
-                    <textarea id="titlePromptShortTitle" class="form-control prompt-textarea" rows="6"></textarea>
-                </div>
-                <div class="mt-3">
-                    <label class="field-label" for="titlePromptStage2Short">短标题字段规则</label>
-                    <textarea id="titlePromptStage2Short" class="form-control prompt-textarea" rows="4"></textarea>
-                </div>
-                <div class="mt-3">
-                    <label class="field-label" for="titlePromptJsonHint">JSON 字段说明（main_line1）</label>
-                    <input id="titlePromptJsonHint" class="form-control" type="text">
-                </div>
-                <div class="mt-3">
-                    <label class="field-label" for="titlePromptJsonShortHint">JSON 字段说明（short_title）</label>
-                    <input id="titlePromptJsonShortHint" class="form-control" type="text">
-                    <label class="field-label" for="titlePromptFirstComment">首评提示词（first_comment_patterns）</label>
-                    <textarea id="titlePromptFirstComment" class="form-control" rows="6"></textarea>
-                </div>
+                <h2>标题与成片文案提示词</h2>
+                <p class="section-desc">按成片字段分组编辑发给模型的全部提示词。保存后立即作用于主页、资讯库与 GitHub 成片。打法版本在打法学习页发布，这里不会写入打法。禁限词与垂类行业包仍走各自配置。</p>
             </div>
+            <div id="titlePromptsSections"></div>
             <div class="card">
+                <div class="section-head">
+                    <h2>拼装预览</h2>
+                    <button type="button" class="btn btn-outline btn-sm" id="refreshTitlePromptsPreviewBtn">刷新预览</button>
+                </div>
+                <p class="section-desc">已保存配置按生成链路拼装（口播字数按 70–90 预览）。未保存的编辑不会出现在这里。</p>
+                <pre id="titlePromptsPreview" class="title-prompts-preview" aria-live="polite">加载中…</pre>
+            </div>
+            <div class="card title-prompts-sticky">
                 <div class="footer-actions">
                     <button type="button" class="btn" id="saveTitlePromptsBtn">保存标题提示词</button>
                     <button type="button" class="btn btn-outline" id="reloadTitlePromptsBtn">重新加载</button>
                     <button type="button" class="btn btn-outline" id="resetTitlePromptsBtn">恢复默认</button>
                 </div>
                 <div id="titlePromptsStatusBar" class="status-bar"></div>
-                <p class="hint">覆盖项保存在 <code>config/content_prompts.local.yaml</code>（不提交 Git）。</p>
+                <p class="hint">此处为「宪法」（长度、格式、事实与合规）。结构与口吻的默认写法在仓库 <code>config/default_copy_playbook.yaml</code>，可另建 <code>data/config/default_copy_playbook.local.yaml</code> 覆盖。宪法覆盖保存在 <code>data/config/content_prompts.local.yaml</code>（不提交 Git）。口播段落请保留 <code>{vmin}</code> 与 <code>{vmax}</code> 占位符。</p>
             </div>
         </div>
 
         <div id="panel-scoring" class="settings-panel" hidden>
+            <nav class="scoring-subnav settings-tabs" aria-label="文章评分子页">
+                <button type="button" class="settings-tab scoring-subtab active" data-scoring-sub="overview">总览</button>
+                <button type="button" class="settings-tab scoring-subtab" data-scoring-sub="signals">信号词表</button>
+                <button type="button" class="settings-tab scoring-subtab" data-scoring-sub="preview">试算</button>
+            </nav>
+
+            <div id="scoring-subpanel-overview">
             <div class="card">
                 <h2>评分风格预设</h2>
                 <p class="section-desc">选择适合账号定位的评分模型。预设会调整各维度权重与等级分数线，入库文章将按新规则重新定级（已有文章需手动批量重评）。</p>
@@ -208,6 +213,35 @@
                 <div id="scoringStatusBar" class="status-bar"></div>
                 <p class="hint">覆盖项保存在 <code>config/article_scoring.local.yaml</code>。修改后可用 <code>python scripts/backfill_article_scores.py</code> 批量重评。</p>
             </div>
+            </div>
+
+            <div id="scoring-subpanel-signals" hidden>
+            <div class="card">
+                <h2>信号与实体词表</h2>
+                <p class="section-desc">每行一个词，或用逗号分隔。保存时<strong>仅覆盖本组</strong>到 local 配置，不会改写仓库默认 YAML。来源标记：base=默认，local=已覆盖。</p>
+                <div id="scoringSignalListsRoot" class="scoring-signal-lists"></div>
+                <div class="footer-actions mt-2">
+                    <button type="button" class="btn" id="saveScoringRulesBtn">保存词表</button>
+                    <button type="button" class="btn btn-outline" id="reloadScoringRulesBtn">重新加载</button>
+                </div>
+                <div id="scoringRulesStatusBar" class="status-bar"></div>
+            </div>
+            </div>
+
+            <div id="scoring-subpanel-preview" hidden>
+            <div class="card">
+                <h2>评分试算</h2>
+                <p class="section-desc">不写入数据库，用于调试词表与权重。可选 rules_patch 仅影响本次试算（不落盘）。</p>
+                <label class="field-label" for="scoringPreviewTitle">标题</label>
+                <input id="scoringPreviewTitle" class="form-control" type="text" placeholder="文章标题">
+                <label class="field-label mt-2" for="scoringPreviewSummary">摘要</label>
+                <textarea id="scoringPreviewSummary" class="form-control" rows="3" placeholder="摘要或导语"></textarea>
+                <div class="footer-actions mt-2">
+                    <button type="button" class="btn" id="runScoringPreviewBtn">试算</button>
+                </div>
+                <pre id="scoringPreviewOutput" class="scoring-preview-output hint"></pre>
+            </div>
+            </div>
         </div>
 
         <div id="panel-image-scoring" class="settings-panel" hidden>
@@ -249,6 +283,48 @@
                         <input id="imageGradeThresholdC" class="form-control" type="number" min="1" max="99" step="1">
                     </div>
                 </div>
+            </div>
+
+            <div class="card">
+                <h2>成片素材库</h2>
+                <p class="section-desc">自动出片在本文/同题配图不足时，从配图素材库补充。默认按语义相关 + 主题分排序，并做多样性去重。</p>
+                <label class="field-label" style="display:flex;align-items:center;gap:8px;font-weight:500;">
+                    <input type="checkbox" id="videoIncludeAssetLibrary" checked>
+                    启用素材库补充
+                </label>
+                <div class="form-grid scoring-grade-grid" style="margin-top:12px;">
+                    <div>
+                        <label class="field-label" for="videoLibrarySortMode">库内排序</label>
+                        <select id="videoLibrarySortMode" class="form-control">
+                            <option value="relevance_first">相关性优先</option>
+                            <option value="score_first">综合分优先（旧）</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="videoLibraryMinScore">库内最低综合分</label>
+                        <input id="videoLibraryMinScore" class="form-control" type="number" min="0" max="100" step="1">
+                    </div>
+                    <div>
+                        <label class="field-label" for="videoLibraryMinCosine">最低语义相似度（空=全局）</label>
+                        <input id="videoLibraryMinCosine" class="form-control" type="number" min="0" max="1" step="0.01" placeholder="默认">
+                    </div>
+                    <div>
+                        <label class="field-label" for="videoLibraryCooldownDays">跨稿复用冷却（天）</label>
+                        <input id="videoLibraryCooldownDays" class="form-control" type="number" min="0" max="90" step="1">
+                    </div>
+                    <div>
+                        <label class="field-label" for="videoLibraryMaxPerArticle">同源文章最多张数</label>
+                        <input id="videoLibraryMaxPerArticle" class="form-control" type="number" min="0" max="10" step="1">
+                    </div>
+                </div>
+                <label class="field-label" style="display:flex;align-items:center;gap:8px;font-weight:500;margin-top:8px;">
+                    <input type="checkbox" id="videoLibraryMmrEnabled" checked>
+                    MMR 多样性重排
+                </label>
+                <label class="field-label" style="display:flex;align-items:center;gap:8px;font-weight:500;">
+                    <input type="checkbox" id="videoLibraryUsageHardExclude">
+                    冷却期内硬排除（否则仅降权）
+                </label>
             </div>
 
             <div class="card">
@@ -430,11 +506,126 @@
                         </select>
                     </div>
                     <div>
-                        <label class="field-label" for="storyClusterEmbeddingMethod">向量方法</label>
+                        <label class="field-label" for="storyClusterEmbeddingMethod">初筛向量方法</label>
                         <select id="storyClusterEmbeddingMethod" class="form-control">
                             <option value="hashing">本地 hashing（无 API 费用）</option>
                             <option value="api">Embedding API（更准，有费用）</option>
                         </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterEmbeddingRuleWeight">初筛规则权重</label>
+                        <input id="storyClusterEmbeddingRuleWeight" class="form-control" type="number" min="0.2" max="0.9" step="0.01" value="0.55">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterEmbeddingVecWeight">初筛向量权重</label>
+                        <input id="storyClusterEmbeddingVecWeight" class="form-control" type="number" min="0.1" max="0.8" step="0.01" value="0.45">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterEmbeddingDimensions">Hashing 维度</label>
+                        <input id="storyClusterEmbeddingDimensions" class="form-control" type="number" min="64" max="512" step="1" value="256">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterLocalModel">本地精排模型（fastembed）</label>
+                        <input id="storyClusterLocalModel" class="form-control" type="text" value="BAAI/bge-small-zh-v1.5">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterLlmEnabled">启用 LLM 灰区判断</label>
+                        <select id="storyClusterLlmEnabled" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterLlmGrayHigh">LLM 灰区上限（预留）</label>
+                        <input id="storyClusterLlmGrayHigh" class="form-control" type="number" min="0.7" max="0.99" step="0.01" value="0.85">
+                    </div>
+                </div>
+
+                <h3 class="settings-subheading">Story 级匹配</h3>
+                <p class="hint">新稿与整棵同题树（代表标题 + 多篇成员）比对，减少「只对得上 follow-up、对不上 primary」的漏并。</p>
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="storyClusterStoryMatchEnabled">启用 Story 级匹配</label>
+                        <select id="storyClusterStoryMatchEnabled" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterCompareRepresentative">比对 Story 代表画像</label>
+                        <select id="storyClusterCompareRepresentative" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterMaxMembers">每 Story 最多比对成员数</label>
+                        <input id="storyClusterMaxMembers" class="form-control" type="number" min="1" max="12" step="1" value="5">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterIndustryScope">仅同垂类 industry</label>
+                        <select id="storyClusterIndustryScope" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterMatchMargin">双 Story 分差门槛（0=不拦）</label>
+                        <input id="storyClusterMatchMargin" class="form-control" type="number" min="0" max="0.2" step="0.01" value="0">
+                    </div>
+                </div>
+
+                <h3 class="settings-subheading">向量精排（灰区）</h3>
+                <p class="hint">混合分落在精排带内时，用本地 bge 等模型重算相似度，偏向提高召回。</p>
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="storyClusterRefineEnabled">启用精排</label>
+                        <select id="storyClusterRefineEnabled" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterRefineMethod">精排方法</label>
+                        <select id="storyClusterRefineMethod" class="form-control">
+                            <option value="local">本地 fastembed</option>
+                            <option value="api">Embedding API</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterRefineBlendedLow">精排带下限</label>
+                        <input id="storyClusterRefineBlendedLow" class="form-control" type="number" min="0.35" max="0.75" step="0.01" value="0.50">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterRefineBlendedHigh">精排带上限</label>
+                        <input id="storyClusterRefineBlendedHigh" class="form-control" type="number" min="0.65" max="0.95" step="0.01" value="0.82">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterRefineRuleWeight">精排规则权重</label>
+                        <input id="storyClusterRefineRuleWeight" class="form-control" type="number" min="0.2" max="0.8" step="0.01" value="0.42">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterRefineVecWeight">精排向量权重</label>
+                        <input id="storyClusterRefineVecWeight" class="form-control" type="number" min="0.2" max="0.8" step="0.01" value="0.58">
+                    </div>
+                </div>
+
+                <h3 class="settings-subheading">事后复核（合并建议）</h3>
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="storyClusterReviewEnabled">启用 Story 复核扫描</label>
+                        <select id="storyClusterReviewEnabled" class="form-control">
+                            <option value="true">是</option>
+                            <option value="false">否</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterReviewScanLimit">单次扫描 Story 数</label>
+                        <input id="storyClusterReviewScanLimit" class="form-control" type="number" min="5" max="100" step="1" value="30">
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterMergeThreshold">跨 Story 合并候选阈值</label>
+                        <input id="storyClusterMergeThreshold" class="form-control" type="number" min="0.45" max="0.85" step="0.01" value="0.62">
                     </div>
                 </div>
             </div>
@@ -646,18 +837,19 @@
         </div>
         </div>
     </div>
-    <script src="/static/js/model_settings.js?v=20260813d"></script>
-    <script src="/static/js/settings_content_prompts.js?v=20260815b"></script>
+    <script src="/static/js/model_settings.js?v=20261009f"></script>
+    <script src="/static/js/settings_content_prompts.js?v=20261011a"></script>
     <script src="/static/js/settings_scoring.js?v=20260927c"></script>
-    <script src="/static/js/settings_image_scoring.js?v=20260814a"></script>
+    <script src="/static/js/settings_scoring_rules.js?v=20261008a"></script>
+    <script src="/static/js/settings_image_scoring.js?v=20261009b"></script>
     <script src="/static/js/settings_render_templates.js?v=20260924a"></script>
     <script src="/static/js/settings_video_renderer.js?v=20260924d"></script>
-    <script src="/static/js/settings_ingestion.js?v=20260927c"></script>
+    <script src="/static/js/settings_ingestion.js?v=20261013c"></script>
     <script src="/static/js/settings_hot_radar.js?v=20260919a"></script>
     <script src="/static/js/settings_media_pipeline.js?v=20260813d"></script>
     <script src="/static/js/settings_token_usage.js?v=20260824a"></script>
     <script src="/static/js/settings_industry.js?v=20260919"></script>
     <script src="/static/js/settings_app_update.js?v=20261003b"></script>
-    <script src="/static/js/settings_tabs.js?v=20261001"></script>
+    <script src="/static/js/settings_tabs.js?v=20261008f"></script>
 </body>
 </html>

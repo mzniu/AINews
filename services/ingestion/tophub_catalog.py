@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,12 +19,14 @@ _CACHE_FILENAME = "tophub_nodes.json"
 _TTL_SECONDS = 24 * 60 * 60
 # TopHub returns up to 100 nodes per page (was 20 in older API docs).
 _PAGE_SIZE = 100
-_REQUEST_TIMEOUT_SEC = 30
-_WALL_CLOCK_SEC = 75
+_REQUEST_TIMEOUT_SEC = (5, 15)
+_WALL_CLOCK_SEC = 30
+_MAX_PAGES = 80
+_PARALLEL_BATCH = 8
 
 
 class TophubAuthError(Exception):
-    """Raised when the TopHub API key is missing."""
+    """Raised when the TopHub API key is missing or rejected."""
 
 
 class TophubCatalogError(Exception):
@@ -91,34 +94,126 @@ def _catalog_from_cache(cache: dict[str, Any], *, stale: bool) -> TophubNodeCata
     )
 
 
+def _payload_error_message(payload: dict[str, Any]) -> str | None:
+    error = payload.get("error")
+    status = payload.get("status")
+    if error is True or status in (100201, "100201"):
+        return str(payload.get("msg") or "TopHub 返回错误").strip() or "TopHub 返回错误"
+    return None
+
+
+def _rows_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _fetch_page(*, base: str, headers: dict[str, str], page: int) -> dict[str, Any]:
+    response = requests.get(
+        f"{base}/nodes",
+        params={"p": page},
+        headers=headers,
+        timeout=_REQUEST_TIMEOUT_SEC,
+    )
+    response.raise_for_status()
+    payload = response.json() or {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _append_unique(
+    items: list[dict[str, Any]],
+    seen: set[str],
+    rows: list[dict[str, Any]],
+) -> None:
+    for raw in rows:
+        item = _public_item(raw)
+        hashid = item["hashid"]
+        if not hashid or hashid in seen:
+            continue
+        seen.add(hashid)
+        items.append(item)
+
+
+def _consume_payload(
+    payload: dict[str, Any],
+    *,
+    items: list[dict[str, Any]],
+    seen: set[str],
+) -> str:
+    """Ingest one page. Return 'more', 'last', or 'empty'."""
+    message = _payload_error_message(payload)
+    if message:
+        if items:
+            return "empty"
+        if payload.get("status") in (100201, "100201") or "授权" in message:
+            raise TophubAuthError(message)
+        raise TophubCatalogError(message)
+    rows = _rows_from_payload(payload)
+    if not rows:
+        return "empty"
+    _append_unique(items, seen, rows)
+    if len(rows) < _PAGE_SIZE:
+        return "last"
+    return "more"
+
+
 def _fetch_all_pages(*, access_key: str, api_base_url: str) -> list[dict[str, Any]]:
     base = str(api_base_url or "").rstrip("/")
     headers = {"Authorization": access_key}
     items: list[dict[str, Any]] = []
-    page = 1
+    seen: set[str] = set()
     deadline = time.monotonic() + _WALL_CLOCK_SEC
-    while True:
-        if time.monotonic() > deadline:
-            raise TophubCatalogError("TopHub 目录拉取超时")
-        response = requests.get(
-            f"{base}/nodes",
-            params={"p": page},
-            headers=headers,
-            timeout=_REQUEST_TIMEOUT_SEC,
-        )
-        response.raise_for_status()
-        payload = response.json() or {}
-        rows = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(rows, list) or not rows:
+
+    def request_page(page: int) -> dict[str, Any]:
+        return _fetch_page(base=base, headers=headers, page=page)
+
+    try:
+        first = request_page(1)
+    except TophubAuthError:
+        raise
+    except Exception as exc:
+        raise TophubCatalogError(str(exc) or "TopHub 目录拉取失败") from exc
+
+    state = _consume_payload(first, items=items, seen=seen)
+    if state != "more":
+        return items
+
+    page = 2
+    while page <= _MAX_PAGES:
+        if time.monotonic() >= deadline:
+            return items
+        batch_end = min(page + _PARALLEL_BATCH - 1, _MAX_PAGES)
+        pages = list(range(page, batch_end + 1))
+        results: dict[int, dict[str, Any] | Exception] = {}
+        with ThreadPoolExecutor(max_workers=min(len(pages), _PARALLEL_BATCH)) as pool:
+            futures = {pool.submit(request_page, number): number for number in pages}
+            for future in as_completed(futures):
+                number = futures[future]
+                try:
+                    results[number] = future.result()
+                except Exception as exc:
+                    results[number] = exc
+
+        stop = False
+        for number in pages:
+            result = results.get(number)
+            if isinstance(result, Exception):
+                if items:
+                    return items
+                raise TophubCatalogError(str(result) or "TopHub 目录拉取失败") from result
+            try:
+                state = _consume_payload(result or {}, items=items, seen=seen)
+            except (TophubAuthError, TophubCatalogError):
+                if items:
+                    return items
+                raise
+            if state != "more":
+                stop = True
+                break
+        if stop:
             break
-        for raw in rows:
-            if isinstance(raw, dict):
-                item = _public_item(raw)
-                if item["hashid"]:
-                    items.append(item)
-        if len(rows) < _PAGE_SIZE:
-            break
-        page += 1
+        page = batch_end + 1
     return items
 
 
@@ -145,6 +240,8 @@ def list_tophub_nodes(
 
     try:
         items = _fetch_all_pages(access_key=key, api_base_url=api_base_url)
+        if not items:
+            raise TophubCatalogError("TopHub 目录为空")
         fetched_at = datetime.now(timezone.utc).isoformat()
         _write_cache(items, fetched_at)
         return TophubNodeCatalog(items=items, stale=False, fetched_at=fetched_at)

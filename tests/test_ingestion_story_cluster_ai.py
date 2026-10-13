@@ -56,7 +56,9 @@ def test_load_story_cluster_config_has_ai_sections():
     assert "embedding" in cfg
     assert "llm" in cfg
     assert "review" in cfg
+    assert "story_match" in cfg
     assert cfg["embedding"]["enabled"] is True
+    assert (cfg.get("embedding") or {}).get("refine", {}).get("enabled") is True
 
 
 def test_hashing_embedding_is_deterministic():

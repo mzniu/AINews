@@ -114,3 +114,8 @@ def test_auth_html_theme_script_uses_tauri_asset_path():
     html = _read(AUTH_HTML)
     assert re.search(r'src="(?:\.?/)?js/shared/theme\.js', html)
     assert "/static/js/shared/theme.js" not in html
+    assert 'href="css/design-system/fonts.css"' in html
+    assert "/static/css/design-system/" not in html
+    assert 'id="auth-card" hidden' in html
+    assert 'id="startup-loading" class="startup-loading" role=' in html
+    assert 'id="startup-loading" class="startup-loading" hidden' not in html

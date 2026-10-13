@@ -43,10 +43,20 @@ def _evaluation_extra_fields(evaluation: ImageRelevanceEvaluation | None) -> dic
             orientation = "portrait"
         else:
             orientation = "square"
+    spread = breakdown.get("spread_score")
+    named = (breakdown.get("editorial") or {}).get("named_figure")
+    figure_score = figure.get("score")
+    if named not in (None, "", "n/a"):
+        figure_score = figure_score or 80
+    else:
+        figure_score = None
     return {
-        "cover_fit_score": cover.get("score"),
-        "figure_prominence_score": figure.get("score"),
-        "flash_fit_score": flash.get("score"),
+        "cover_fit_score": spread if spread is not None else cover.get("score"),
+        "figure_prominence_score": figure_score,
+        "flash_fit_score": spread if spread is not None else flash.get("score"),
+        "spread_score": spread,
+        "frame_verdict": breakdown.get("frame_verdict"),
+        "intended_message": breakdown.get("intended_message"),
         "orientation": orientation,
         "width": width or None,
         "height": height or None,
@@ -86,6 +96,9 @@ def _evaluation_snapshot(evaluation: ImageRelevanceEvaluation | None) -> dict | 
         "relevance_score": evaluation.relevance_score,
         "relevance_grade": evaluation.relevance_grade,
         "relevance_rank": evaluation.relevance_rank,
+        "spread_score": (breakdown or {}).get("spread_score", evaluation.relevance_score),
+        "frame_verdict": (breakdown or {}).get("frame_verdict"),
+        "intended_message": (breakdown or {}).get("intended_message"),
         "caption": evaluation.caption,
         "content_description": _resolve_content_description(evaluation),
         "verdict": evaluation.verdict,
@@ -501,6 +514,10 @@ def prepare_video_metadata(
         )
         image_selection = selection.as_dict()
         auto_selected_images = selection.images if selection.ok else []
+        if selection.ok and auto_selected_images:
+            from services.ingestion.library_image_usage import record_video_library_usage
+
+            record_video_library_usage(session, auto_selected_images)
 
     if sort_by_relevance and evaluations:
         image_paths = _sort_images_by_relevance(image_paths)

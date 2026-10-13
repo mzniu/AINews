@@ -1,7 +1,10 @@
 """Tests for ingestion job enqueue helpers."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from services.ingestion.job_enqueue import (
+    claim_next_ingestion_job,
     enqueue_article_recrawl,
     enqueue_ingestion_job,
     find_active_article_recrawl_job,
@@ -63,3 +66,47 @@ def test_enqueue_article_recrawl_is_idempotent(tmp_path, monkeypatch):
     assert job1.id == job2.id
     assert job1.job_type == "article_recrawl"
     assert find_active_article_recrawl_job(session, "art1") is not None
+
+
+def _source(session, source_id: str) -> None:
+    session.add(
+        IngestionSource(
+            id=source_id,
+            slug=source_id,
+            display_name=source_id,
+            adapter_class="test",
+            enabled=True,
+        )
+    )
+
+
+def test_overdue_source_crawl_outranks_hot_radar_discovery(tmp_path, monkeypatch):
+    db_path = tmp_path / "claim_priority.db"
+    monkeypatch.setenv("INGESTION_DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+    init_db()
+    session = get_session_factory()()
+    _source(session, "aiera_asi")
+    _source(session, "sina_tech")
+    session.commit()
+
+    now = datetime.utcnow()
+    discovery = IngestionJob(
+        job_type="hot_radar_discovery",
+        source_id="sina_tech",
+        status="pending",
+    )
+    discovery.created_at = now
+    scheduled = IngestionJob(
+        job_type="scheduled",
+        source_id="aiera_asi",
+        status="pending",
+    )
+    scheduled.created_at = now - timedelta(minutes=10)
+    session.add_all([discovery, scheduled])
+    session.commit()
+
+    claimed = claim_next_ingestion_job(session)
+    assert claimed is not None
+    assert claimed.source_id == "aiera_asi"
+    assert claimed.job_type == "scheduled"
+    assert claimed.status == "running"

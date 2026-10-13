@@ -65,6 +65,27 @@
         }
     }
 
+    function ingestionArticleIdForHotItem(item) {
+        return item.matched_article_id || item.article_id || null;
+    }
+
+    function ingestionLibraryHref(articleId) {
+        return `/ingestion-library?article_id=${encodeURIComponent(articleId)}&from=hot-radar`;
+    }
+
+    function renderHotTitleCell(item) {
+        const title = escapeHtml(item.title || '—');
+        const articleId = ingestionArticleIdForHotItem(item);
+        const ingested = Boolean(item.ingested || articleId);
+        const badge = ingested
+            ? '<span class="hot-ingested-badge" title="已在资讯库抓取">已抓取</span>'
+            : '';
+        if (articleId) {
+            return `<td class="hot-title"><span class="hot-title-cell"><a class="hot-title-link" href="${ingestionLibraryHref(articleId)}">${title}</a>${badge}</span></td>`;
+        }
+        return `<td class="hot-title"><span class="hot-title-cell">${title}${badge}</span></td>`;
+    }
+
     function renderItemRows(items) {
         const body = $('hotListBody');
         const filter = $('boardFilter')?.value || '';
@@ -80,18 +101,17 @@
         body.innerHTML = filtered.map((item) => {
             const rankCls = item.rank <= 3 ? 'rank-top' : '';
             const link = item.url
-                ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">打开</a>`
+                ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">原文</a>`
                 : '—';
-            const libraryLink = item.matched_article_id
-                ? `<a class="library-link" href="/ingestion-library?article_id=${encodeURIComponent(item.matched_article_id)}&from=hot-radar">资讯库</a>`
-                : (item.article_id
-                    ? `<a class="library-link" href="/ingestion-library?article_id=${encodeURIComponent(item.article_id)}&from=hot-radar">资讯库</a>`
-                    : '');
+            const articleId = ingestionArticleIdForHotItem(item);
+            const libraryLink = articleId
+                ? `<a class="library-link" href="${ingestionLibraryHref(articleId)}">资讯库</a>`
+                : '';
             const actions = [link, libraryLink].filter(Boolean).join(' · ') || '—';
             return `<tr>
                 <td class="small">${escapeHtml(item.board_label || '—')}</td>
                 <td class="${rankCls}">${item.rank}</td>
-                <td class="hot-title">${escapeHtml(item.title)}</td>
+                ${renderHotTitleCell(item)}
                 <td class="hot-heat">${escapeHtml(item.heat_label || '—')}</td>
                 <td>${actions}</td>
             </tr>`;

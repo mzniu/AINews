@@ -43,6 +43,13 @@ def main(argv: list[str] | None = None) -> int:
         batches += 1
         print(f"batch {batches}: embedded {n} (total {total})")
 
+    if total > 0:
+        from services.ingestion.image_search.index_job import ensure_hnsw_index
+        from src.db.engine import get_engine
+
+        status = ensure_hnsw_index(get_engine())
+        print(f"hnsw_index: {status}")
+
     print(f"done total={total}")
     return 0
 

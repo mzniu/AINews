@@ -31,11 +31,15 @@ def _empty_section() -> dict[str, Any]:
     return {"active_id": None, "profiles": []}
 
 
+_KIND_KEYS = ("language", "vision", "speech")
+
+
 def _default_local_config() -> dict[str, Any]:
     return {
         "version": 1,
         "language": _empty_section(),
         "vision": _empty_section(),
+        "speech": _empty_section(),
     }
 
 
@@ -83,6 +87,7 @@ def load_models_config(*, migrate_env: bool = True) -> dict[str, Any]:
             cfg.update(loaded)
             cfg.setdefault("language", _empty_section())
             cfg.setdefault("vision", _empty_section())
+            cfg.setdefault("speech", _empty_section())
 
     if migrate_env:
         cfg = _migrate_from_env(cfg)
@@ -98,6 +103,7 @@ def save_models_config(cfg: dict[str, Any]) -> None:
         "version": cfg.get("version", 1),
         "language": cfg.get("language") or _empty_section(),
         "vision": cfg.get("vision") or _empty_section(),
+        "speech": cfg.get("speech") or _empty_section(),
     }
     with open(MODELS_LOCAL_PATH, "w", encoding="utf-8") as handle:
         yaml.dump(payload, handle, allow_unicode=True, sort_keys=False)
@@ -167,6 +173,10 @@ def get_active_vision_profile() -> dict[str, Any] | None:
     return get_active_profile("vision")
 
 
+def get_active_speech_profile() -> dict[str, Any] | None:
+    return get_active_profile("speech")
+
+
 def build_openai_client(profile: dict[str, Any] | None) -> OpenAI | None:
     if not profile:
         return None
@@ -186,10 +196,15 @@ def get_vision_client() -> tuple[OpenAI | None, dict[str, Any] | None]:
     return build_openai_client(profile), profile
 
 
+def get_speech_client() -> tuple[OpenAI | None, dict[str, Any] | None]:
+    profile = get_active_speech_profile()
+    return build_openai_client(profile), profile
+
+
 def public_config(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     raw = copy.deepcopy(cfg or load_models_config())
     template = load_models_template()
-    for kind in ("language", "vision"):
+    for kind in _KIND_KEYS:
         section = raw.setdefault(kind, _empty_section())
         public_profiles = []
         for item in section.get("profiles") or []:
@@ -202,9 +217,11 @@ def public_config(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         "version": raw.get("version", 1),
         "language": raw["language"],
         "vision": raw["vision"],
+        "speech": raw["speech"],
         "providers": template.get("providers") or {},
         "language_presets": template.get("language_presets") or [],
         "vision_presets": template.get("vision_presets") or [],
+        "speech_presets": template.get("speech_presets") or [],
         "defaults": template.get("defaults") or {},
         "config_path": str(MODELS_LOCAL_PATH),
         "has_local_file": MODELS_LOCAL_PATH.exists(),
@@ -216,7 +233,10 @@ def merge_incoming_config(payload: dict[str, Any]) -> dict[str, Any]:
     merged = _default_local_config()
     merged["version"] = payload.get("version", 1)
 
-    for kind in ("language", "vision"):
+    for kind in _KIND_KEYS:
+        if kind not in payload:
+            merged[kind] = copy.deepcopy(current.get(kind) or _empty_section())
+            continue
         incoming = payload.get(kind) or {}
         prev_section = current.get(kind) or _empty_section()
         prev_by_id = {p.get("id"): p for p in prev_section.get("profiles") or [] if p.get("id")}
@@ -299,3 +319,9 @@ def test_vision_model() -> dict[str, Any]:
         }
     except Exception as exc:
         return {"success": False, "message": f"视觉模型测试失败：{exc}"}
+
+
+def test_speech_model() -> dict[str, Any]:
+    from services.funasr_local.infer import probe_local
+
+    return probe_local()

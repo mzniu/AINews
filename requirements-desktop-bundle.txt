@@ -11,6 +11,7 @@ playwright==1.62.0
 
 # AI integration (DeepSeek API - OpenAI compatible)
 openai>=1.10.0
+fastembed>=0.4.2
 
 # Video processing (requires MoviePy 2.x)
 moviepy>=2.0.0

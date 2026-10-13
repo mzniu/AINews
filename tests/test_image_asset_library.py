@@ -19,13 +19,17 @@ def _reset_db_engine() -> None:
     engine_mod._SessionLocal = None
 
 
-def _load_ingestion_router():
+def _load_ingestion_module():
     path = Path(__file__).resolve().parents[1] / "api" / "routes" / "ingestion_routes.py"
     spec = importlib.util.spec_from_file_location("ingestion_routes_assets", path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
-    return module.router
+    return module
+
+
+def _load_ingestion_router():
+    return _load_ingestion_module().router
 
 
 @pytest.fixture
@@ -118,8 +122,11 @@ def asset_client(tmp_path, monkeypatch):
     session.commit()
     session.close()
     app = FastAPI()
-    app.include_router(_load_ingestion_router())
-    return TestClient(app)
+    module = _load_ingestion_module()
+    app.include_router(module.router)
+    client = TestClient(app)
+    client.ingestion_module = module
+    return client
 
 
 def test_image_assets_summary_scoped_to_active_industry(asset_client):
@@ -169,3 +176,76 @@ def test_image_asset_library_page_exists():
     )
     assert "配图素材库" in html
     assert "image_asset_library.js" in html
+
+
+def test_image_preview_shows_unique_eval_id():
+    js = (Path(__file__).resolve().parents[1] / "static" / "js" / "image_asset_library.js").read_text(
+        encoding="utf-8"
+    )
+    assert "配图 ID" in js
+    assert "data-copy-id" in js
+    assert "img.id" in js
+    assert "renderIdRow" in js
+    assert js.index("function renderSpreadEvalBody") < js.index("${renderIdRow(img)}")
+
+
+def test_image_asset_library_has_rescore_button():
+    js = (Path(__file__).resolve().parents[1] / "static" / "js" / "image_asset_library.js").read_text(
+        encoding="utf-8"
+    )
+    html = (Path(__file__).resolve().parents[1] / "static" / "image_asset_library.html").read_text(
+        encoding="utf-8"
+    )
+    assert "重新评估" in js
+    assert "/image-assets/" in js and "/rescore" in js
+    assert "imagePreviewRescoreBtn" in html
+
+
+def test_rescore_image_asset_keeps_eval_id(asset_client, monkeypatch):
+    captured = {}
+
+    def fake_score(db, article_id, *, force=False, include_story_images=True, only_keys=None):
+        import json as json_mod
+
+        captured["article_id"] = article_id
+        captured["force"] = force
+        captured["only_keys"] = only_keys
+        ev = db.get(ImageRelevanceEvaluation, "ev-a")
+        ev.relevance_score = 91.0
+        ev.relevance_grade = "A"
+        ev.scorer_version = "2.0"
+        ev.verdict = "rescored"
+        ev.breakdown_json = json_mod.dumps(
+            {
+                "schema": "spread-eval-v1",
+                "spread_score": 88,
+                "frame_verdict": "readable",
+                "intended_message": "芯片机柜主体",
+            },
+            ensure_ascii=False,
+        )
+        db.commit()
+        return {
+            "success": True,
+            "article_id": article_id,
+            "scored_count": 1,
+            "skipped_count": 0,
+            "vl_calls": 1,
+            "duration_ms": 12,
+            "scorer_version": "2.0",
+        }
+
+    monkeypatch.setattr(asset_client.ingestion_module, "score_article_images", fake_score)
+    resp = asset_client.post("/api/ingestion/image-assets/ev-a/rescore")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert captured["article_id"] == "art-chip"
+    assert captured["force"] is True
+    assert captured["only_keys"] == [("article_image", "img1")]
+    assert body["item"]["id"] == "ev-a"
+    assert body["item"]["spread_score"] == 88
+    assert body["item"]["frame_verdict"] == "readable"
+    assert body["scorer_version"] == "2.0"
+
+    missing = asset_client.post("/api/ingestion/image-assets/missing-eval/rescore")
+    assert missing.status_code == 404

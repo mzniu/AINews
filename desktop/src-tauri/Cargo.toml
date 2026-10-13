@@ -1,6 +1,6 @@
 [package]
 name = "ainews-desktop"
-version = "1.0.38"
+version = "1.0.53"
 description = "AINews desktop shell"
 authors = ["AINews"]
 edition = "2021"

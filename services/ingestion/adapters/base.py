@@ -31,5 +31,6 @@ class ArticleDetail:
     theme: str | None = None
     keywords: list[str] = field(default_factory=list)
     images: list[str] = field(default_factory=list)
+    video_urls: list[str] = field(default_factory=list)
     cover_image_url: str | None = None
     view_count: int | None = None

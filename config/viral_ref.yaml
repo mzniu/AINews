@@ -1,0 +1,35 @@
+upload:
+  max_bytes: 209715200
+  max_duration_sec: 600
+  allowed_ext:
+    - ".mp4"
+    - ".mov"
+    - ".webm"
+    - ".mkv"
+
+analyze:
+  scene_threshold: 0.32
+  fallback_segment_sec: 3.5
+  min_segment_sec: 0.2
+  max_segment_sec: 12.0
+  extract_keyframes: true
+
+understand:
+  asr: true
+  vision: true
+  asr_model: fun-asr-flash
+
+remix:
+  max_flash_slots: 5
+  duration_scale_cap: 1.0
+  max_total_sec: 90
+  prefer_playbook: true
+  auto_render_on_draft: false
+
+script:
+  min_chars: 40
+  max_chars: 4000
+  chars_per_sec: 4.5
+
+dashboard:
+  recent_jobs_limit: 5

@@ -12,7 +12,7 @@ from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from services.ingestion.article_scorer import load_scoring_config
+from services.ingestion.article_scorer import grade_meets_minimum, load_scoring_config
 from services.publishing.auto_publish import (
     SOURCE_TYPE,
     create_ingestion_publish_job,
@@ -65,6 +65,26 @@ def _score_inputs(article: IngestedArticle) -> dict[str, Any]:
     }
 
 
+def _combined_topic_priority(industry_total: Any, viral_total: Any) -> float:
+    """Rank candidates by equal industry + viral scores (0-100)."""
+    try:
+        industry = float(industry_total or 0)
+    except (TypeError, ValueError):
+        industry = 0.0
+    try:
+        viral = float(viral_total or 0)
+    except (TypeError, ValueError):
+        viral = 0.0
+    return round(max(0.0, min(100.0, 0.5 * industry + 0.5 * viral)), 2)
+
+
+def _meets_candidate_intake(inputs: dict[str, Any]) -> bool:
+    """Industry S or viral S may enter the candidate pool."""
+    return grade_meets_minimum(
+        str(inputs.get("industry_grade") or ""), "S"
+    ) or grade_meets_minimum(str(inputs.get("viral_grade") or ""), "S")
+
+
 def _recent_story_count(
     session: Session,
     article: IngestedArticle,
@@ -109,17 +129,17 @@ def evaluate_article_candidates(
 ) -> dict[str, Any]:
     """Evaluate and idempotently persist one candidate per eligible platform."""
     policy = config.get("publish_policy") or {}
-    if not policy.get("enabled", False):
-        return {
-            "candidate_evaluation": False,
-            "skipped": True,
-            "reason": "publish_policy_disabled",
-            "candidates": [],
-        }
-
     evaluated_at = parse_schedule_datetime(now or datetime.utcnow())
     recent_count = _recent_story_count(session, article, now=evaluated_at)
     inputs = _score_inputs(article)
+    if not policy.get("enabled", False) and not _meets_candidate_intake(inputs):
+        return {
+            "candidate_evaluation": False,
+            "skipped": True,
+            "reason": "candidate_intake_below_s",
+            "candidates": [],
+        }
+
     configured = policy.get("platforms") or {}
     requested = set(platforms) if platforms is not None else None
     selected_platforms = [
@@ -163,6 +183,12 @@ def evaluate_article_candidates(
             "defer": "deferred",
             "skip": "skipped",
         }[decision.action]
+        priority = _combined_topic_priority(
+            inputs.get("industry_total"),
+            inputs.get("viral_total"),
+        )
+        reasons = list(decision.reasons) + [f"priority.combined_topic:{priority}"]
+        reasons_json = json.dumps(reasons, ensure_ascii=False)
         if row is None:
             row = AutoPublishCandidate(
                 article_id=article.id,
@@ -170,8 +196,8 @@ def evaluate_article_candidates(
                 policy_version=version,
                 action=decision.action,
                 recommended_action=decision.recommended_action,
-                priority=decision.priority,
-                reasons_json=json.dumps(decision.reasons, ensure_ascii=False),
+                priority=priority,
+                reasons_json=reasons_json,
                 status=status,
                 evaluated_at=evaluated_at,
                 industry_id=article.industry_id,
@@ -181,8 +207,8 @@ def evaluate_article_candidates(
             row.industry_id = article.industry_id
             row.action = decision.action
             row.recommended_action = decision.recommended_action
-            row.priority = decision.priority
-            row.reasons_json = json.dumps(decision.reasons, ensure_ascii=False)
+            row.priority = priority
+            row.reasons_json = reasons_json
             row.status = status
             row.evaluated_at = evaluated_at
             row.scheduled_date = None

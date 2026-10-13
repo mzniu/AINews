@@ -1,4 +1,4 @@
-"""P2 UI/UX redesign — sidebar collapse, metrics charts/export, library thumbnails, design system."""
+"""P2 UI/UX redesign — sidebar chrome, metrics charts/export, library thumbnails, design system."""
 
 from __future__ import annotations
 
@@ -53,14 +53,15 @@ def _publishing_client() -> TestClient:
     return TestClient(app)
 
 
-# --- 1. Sidebar collapse + top bar mode ---
+# --- 1. Sidebar chrome + top bar mode ---
 
 
-def test_app_nav_has_sidebar_collapse_toggle():
+def test_app_nav_has_settings_button_not_collapse_toggle():
     js = _read(APP_NAV_JS)
-    assert "nav-collapse" in js or "navCollapse" in js or "sidebar-collapse" in js
-    assert "localStorage" in js
-    assert re.search(r"nav-collapsed|data-nav-collapsed", js + _read(APP_SHELL_CSS))
+    assert "app-nav-settings" in js
+    assert "app-nav-collapse" not in js
+    assert "toggleNavCollapse" not in js
+    assert "setNavCollapsed" not in js
     assert "nav-top-bar" not in js or "classList.toggle('nav-top-bar'" not in js
 
 
@@ -72,10 +73,11 @@ def test_app_shell_css_has_collapsed_nav_and_top_bar_modes():
     assert re.search(r"nav-top-bar|top-bar-mode|nav-topbar", css)
 
 
-def test_app_nav_js_exposes_collapse_helpers():
+def test_app_nav_js_exposes_nav_helpers():
     js = _read(APP_NAV_JS)
     assert "AppNav" in js
-    assert re.search(r"toggleNavCollapse|setNavCollapsed|navCollapsed", js)
+    assert "forceRefresh" in js
+    assert "renderNav" in js
 
 
 # --- 2. Publish metrics charts + export ---
@@ -143,11 +145,32 @@ def test_ingestion_library_highlights_hot_radar_deeplink():
     assert re.search(r"highlight-hot|hot-radar-highlight|article-hot-highlight", js + _read(INGESTION_LIBRARY_CSS))
 
 
+def test_ingestion_library_accepts_article_query_alias():
+    js = _read(INGESTION_LIBRARY_JS)
+    assert "articleIdFromQueryParams" in js
+    assert re.search(r"get\('article_id'\).*get\('article'\)|get\('article'\).*get\('article_id'\)", js)
+
+
 def test_ingestion_library_article_detail_has_playbook_rank_preview():
     js = _read(INGESTION_LIBRARY_JS)
     assert "playbookRankPreviewBtn" in js
     assert "/api/copy-agent/rank-preview" in js
     assert "runPlaybookRankPreview" in js
+
+
+def test_media_jobs_page_exists():
+    html = _read(STATIC / "media_jobs.html")
+    js = _read(STATIC / "js" / "media_jobs.js")
+    assert "出片任务" in html
+    assert "/api/ingestion/media-jobs" in js
+    assert "loadMoreJobsBtn" in html
+    assert "cancelJobBtn" in js or "cancelSelectedJob" in js
+
+
+def test_ingestion_library_shows_article_id():
+    js = _read(INGESTION_LIBRARY_JS)
+    assert "renderArticleIdLine" in js
+    assert "article-id-code" in js
 
 
 def test_ingestion_library_shows_media_pipeline_diagnostics():
@@ -163,6 +186,10 @@ def test_hot_radar_hot_list_links_to_ingestion_library():
     js = _read(HOT_RADAR_JS)
     assert "/ingestion-library?article_id=" in js
     assert re.search(r"matched_article_id|article_id|library-link", js)
+    assert "hot-ingested-badge" in js
+    assert re.search(r"hot-title-link.*\$\{title\}.*\$\{badge\}", js.replace("\n", " "))
+    assert "hot-title-link" in js
+    assert "已抓取" in js
 
 
 # --- 4. Design system Storybook ---

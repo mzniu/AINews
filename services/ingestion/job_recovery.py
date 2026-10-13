@@ -6,9 +6,10 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from services.ingestion.db_retry import run_with_sqlite_retry
-from src.db.models.ingestion import CrawlRun, IngestionJob, IngestionSource
+from src.db.models.ingestion import CrawlRun, IngestionJob, IngestionSource, MediaGenerationJob
 
 DEFAULT_STALE_MINUTES = 30
+DEFAULT_MEDIA_STALE_MINUTES = 120
 
 
 def _recover_stale_crawl_runs(session: Session, *, now: datetime, cutoff: datetime) -> int:
@@ -28,6 +29,29 @@ def _recover_stale_crawl_runs(session: Session, *, now: datetime, cutoff: dateti
             source.last_run_at = now
             source.last_error = run.error_message
         updated += 1
+    return updated
+
+
+def recover_stale_media_jobs(
+    session: Session, *, stale_minutes: int = DEFAULT_MEDIA_STALE_MINUTES
+) -> int:
+    """Mark media jobs stuck in running (worker died mid-pipeline) as failed."""
+    now = datetime.utcnow()
+    cutoff = now - timedelta(minutes=stale_minutes)
+    updated = 0
+    stuck = (
+        session.query(MediaGenerationJob)
+        .filter_by(status="running")
+        .filter(MediaGenerationJob.started_at < cutoff)
+        .all()
+    )
+    for job in stuck:
+        job.status = "failed"
+        job.finished_at = now
+        job.error_message = job.error_message or "出片任务超时或 worker 异常退出，已自动回收"
+        updated += 1
+    if updated:
+        run_with_sqlite_retry(lambda: session.commit())
     return updated
 
 

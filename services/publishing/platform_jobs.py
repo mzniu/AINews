@@ -89,6 +89,36 @@ def _account_map(session: Session, jobs: list[PublishJob]) -> dict[str, Publishe
     return {row.id: row for row in rows}
 
 
+def _cancel_duplicate_platform_jobs(session: Session, jobs: list[PublishJob]) -> list[str]:
+    """Keep one active job per platform; cancel extras (pending only)."""
+    accounts = _account_map(session, jobs)
+    grouped: dict[str, list[PublishJob]] = {}
+    for active_job in jobs:
+        account = accounts.get(active_job.account_id)
+        if not account:
+            continue
+        grouped.setdefault(account.platform, []).append(active_job)
+
+    cancelled: list[str] = []
+    for platform, group in grouped.items():
+        if len(group) <= 1:
+            continue
+        group.sort(
+            key=lambda row: (
+                0 if row.status == "uploading" else 1,
+                row.created_at or datetime.min,
+                row.id,
+            )
+        )
+        for duplicate in group[1:]:
+            if duplicate.status == "uploading":
+                continue
+            duplicate.status = "cancelled"
+            duplicate.finished_at = datetime.utcnow()
+            cancelled.append(platform)
+    return cancelled
+
+
 def _create_job_for_platform(
     session: Session,
     *,
@@ -162,6 +192,10 @@ def update_job_platforms(session: Session, job_id: str, platforms: list[str]) ->
     jobs = _jobs_in_scope(session, job)
     if not jobs:
         raise ValueError("仅待发布或上传中的任务可修改平台")
+
+    deduped = _cancel_duplicate_platform_jobs(session, jobs)
+    if deduped:
+        jobs = _jobs_in_scope(session, job)
 
     if not (job.source_type == SOURCE_TYPE and job.source_id):
         if len(requested) != 1:
@@ -241,4 +275,9 @@ def update_job_platforms(session: Session, job_id: str, platforms: list[str]) ->
         )
         created.append({"job_id": new_job.id, "platform": platform, "account_id": account.id})
 
-    return {"cancelled": cancelled, "created": created, "kept": kept}
+    return {
+        "cancelled": cancelled,
+        "created": created,
+        "kept": kept,
+        "deduped_platforms": sorted(set(deduped)),
+    }

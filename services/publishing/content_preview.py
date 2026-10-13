@@ -234,7 +234,7 @@ def preview_for_candidate(session: Session, candidate_id: str) -> dict[str, Any]
             "reasons": reasons,
         },
         "links": {
-            "ingestion_article": f"/ingestion-library?article={article.id}",
+            "ingestion_article": f"/ingestion-library?article_id={article.id}",
         },
     }
 
@@ -292,7 +292,7 @@ def preview_for_job(session: Session, job_id: str) -> dict[str, Any]:
 
     links: dict[str, str] = {}
     if article is not None:
-        links["ingestion_article"] = f"/ingestion-library?article={article.id}"
+        links["ingestion_article"] = f"/ingestion-library?article_id={article.id}"
 
     live_extras = _draft_extras(raw_draft) if raw_draft else None
     extras_label = "当前素材库草稿（非入队快照）" if live_extras else None

@@ -18,9 +18,24 @@ from services.ingestion.bridge import (
 )
 from services.ingestion.image_dedupe import dedupe_image_entries
 from services.ingestion.image_scorer import load_image_scoring_config
+from services.ingestion.library_diversity import apply_library_diversity
+from services.ingestion.library_image_ranking import (
+    library_min_relevance_score,
+    library_phrase_required,
+    max_cosine_distance,
+    resolve_library_sort_mode,
+    resolve_min_cosine,
+    sort_library_pool,
+)
 from services.ingestion.render_image_utils import is_renderable_local_image
 from services.industry.query_filter import resolve_list_industry_id
-from src.db.models.ingestion import ImageRelevanceEvaluation, IngestedArticle, StoryArticle
+from src.db.models.ingestion import (
+    ArticleImage,
+    ImageRelevanceEvaluation,
+    IngestedArticle,
+    StoryArticle,
+    StoryAsset,
+)
 from src.utils.paths import to_data_url_path
 
 ALLOWED_GRADES = frozenset({"A", "B"})
@@ -49,19 +64,77 @@ def _grade_letter(value: str | None) -> str | None:
     return g if g in ALLOWED_GRADES else None
 
 
+def _resolve_evaluation_local_path(
+    session: Session,
+    ev: ImageRelevanceEvaluation,
+    *,
+    article_images: dict[str, ArticleImage] | None = None,
+) -> str | None:
+    """Prefer evaluation path; fall back to ArticleImage / story asset like cover picker."""
+    candidates: list[str | None] = [ev.local_path]
+    if ev.source_type == "article_image":
+        row = (
+            article_images.get(ev.source_id)
+            if article_images is not None
+            else session.get(ArticleImage, ev.source_id)
+        )
+        if row and row.download_status == "ok" and row.local_path:
+            candidates.append(row.local_path)
+    elif ev.source_type == "story_asset":
+        asset = session.get(StoryAsset, ev.source_id)
+        if asset:
+            try:
+                payload = json.loads(asset.payload_json or "{}")
+            except json.JSONDecodeError:
+                payload = {}
+            local_path = payload.get("local_path")
+            if local_path:
+                candidates.append(str(local_path).strip())
+    for path in candidates:
+        if path and is_renderable_local_image(path):
+            return path
+    return None
+
+
+def _ab_skip_diagnostics(
+    session: Session,
+    article_id: str,
+) -> dict[str, int]:
+    article_images = {
+        row.id: row
+        for row in session.query(ArticleImage).filter_by(article_id=article_id).all()
+    }
+    stats = {
+        "ab_graded_own": 0,
+        "skipped_no_renderable_path": 0,
+    }
+    for row in session.query(ImageRelevanceEvaluation).filter_by(article_id=article_id):
+        if row.source_type == "story_asset":
+            continue
+        if _grade_letter(row.relevance_grade) is None:
+            continue
+        stats["ab_graded_own"] += 1
+        if not _resolve_evaluation_local_path(session, row, article_images=article_images):
+            stats["skipped_no_renderable_path"] += 1
+    return stats
+
+
 def _evaluation_entry(
+    session: Session,
     ev: ImageRelevanceEvaluation,
     *,
     source: str,
     selection_tier: TierName,
+    article_images: dict[str, ArticleImage] | None = None,
 ) -> dict[str, Any] | None:
     if _grade_letter(ev.relevance_grade) is None:
         return None
-    if not ev.local_path or not is_renderable_local_image(ev.local_path):
+    local_path = _resolve_evaluation_local_path(session, ev, article_images=article_images)
+    if not local_path:
         return None
     entry = _image_entry(
         ev.original_url,
-        ev.local_path,
+        local_path,
         source=source,
         source_type=ev.source_type,
         source_id=ev.source_id,
@@ -69,6 +142,8 @@ def _evaluation_entry(
     )
     entry["selection_tier"] = selection_tier
     entry["selection_grade"] = ev.relevance_grade
+    entry["evaluation_id"] = ev.id
+    entry["library_source_article_id"] = ev.article_id
     entry["auto_selected"] = True
     return entry
 
@@ -123,6 +198,10 @@ def _topic_related_article_ids(session: Session, article: IngestedArticle) -> se
 
 
 def _own_grade_pool(session: Session, article_id: str, grade: GradeLetter) -> list[dict[str, Any]]:
+    article_images = {
+        row.id: row
+        for row in session.query(ArticleImage).filter_by(article_id=article_id).all()
+    }
     rows = (
         session.query(ImageRelevanceEvaluation)
         .filter_by(article_id=article_id, relevance_grade=grade)
@@ -133,7 +212,13 @@ def _own_grade_pool(session: Session, article_id: str, grade: GradeLetter) -> li
     for row in rows:
         if row.source_type == "story_asset":
             continue
-        entry = _evaluation_entry(row, source="article", selection_tier="own")
+        entry = _evaluation_entry(
+            session,
+            row,
+            source="article",
+            selection_tier="own",
+            article_images=article_images,
+        )
         if entry:
             out.append(entry)
     return out
@@ -157,7 +242,7 @@ def _story_grade_pool(
         .all()
     )
     for row in rows:
-        entry = _evaluation_entry(row, source="story_related", selection_tier="story")
+        entry = _evaluation_entry(session, row, source="story_related", selection_tier="story")
         if entry:
             pooled.append(entry)
 
@@ -171,7 +256,7 @@ def _story_grade_pool(
             .all()
         )
         for row in sibling_rows:
-            entry = _evaluation_entry(row, source="story_related", selection_tier="story")
+            entry = _evaluation_entry(session, row, source="story_related", selection_tier="story")
             if entry:
                 pooled.append(entry)
 
@@ -304,6 +389,29 @@ def _library_phrase_hits_eval(
     return False
 
 
+def _finalize_library_pool(
+    pooled: list[dict[str, Any]],
+    *,
+    session: Session,
+    sel_cfg: dict[str, Any],
+    limit: int,
+) -> list[dict[str, Any]]:
+    mode = resolve_library_sort_mode(sel_cfg)
+    dedupe_cfg = load_image_scoring_config().get("dedupe") or {}
+    try:
+        dedupe_threshold = float(dedupe_cfg.get("similarity_threshold", 0.82))
+    except (TypeError, ValueError):
+        dedupe_threshold = 0.82
+    ordered = sort_library_pool(pooled, mode=mode)
+    ordered = apply_library_diversity(
+        session,
+        ordered,
+        sel_cfg=sel_cfg,
+        dedupe_threshold=dedupe_threshold,
+    )
+    return ordered[:limit]
+
+
 def _library_grade_pool_vector(
     session: Session,
     article: IngestedArticle,
@@ -311,6 +419,9 @@ def _library_grade_pool_vector(
     *,
     industry_id: str | None,
     limit: int = 120,
+    library_trace: dict[str, Any] | None = None,
+    query_text: str | None = None,
+    apply_phrase_filter: bool | None = None,
 ) -> list[dict[str, Any]] | None:
     from services.ingestion.embedding_service import embed_query
     from services.ingestion.image_search.capability import get_image_search_capability
@@ -321,7 +432,7 @@ def _library_grade_pool_vector(
     if get_image_search_capability() != "pgvector":
         return None
 
-    query_text = build_video_query_text(article)
+    query_text = (query_text or "").strip() or build_video_query_text(article)
     query_vec = embed_query(query_text)
     if not query_vec:
         return None
@@ -329,10 +440,16 @@ def _library_grade_pool_vector(
     search_cfg = load_image_search_config().get("search") or {}
     knn_limit = int(search_cfg.get("knn_limit", 80))
     sel_cfg = _video_selection_cfg()
-    library_min_score = sel_cfg.get("library_min_score")
-    min_score = float(library_min_score) if library_min_score is not None else 68.0
+    min_score = library_min_relevance_score(sel_cfg)
     min_token_hits = max(1, int(sel_cfg.get("library_min_token_hits", 2)))
+    phrase_required = (
+        library_phrase_required(sel_cfg)
+        if apply_phrase_filter is None
+        else bool(apply_phrase_filter)
+    )
+    max_dist = max_cosine_distance(resolve_min_cosine(sel_cfg, search_cfg))
     article_title = (article.title or "").strip()
+    trace_prefix = f"{grade.lower()}_vector"
 
     hits = knn_image_evaluations(
         session,
@@ -343,12 +460,19 @@ def _library_grade_pool_vector(
         limit=knn_limit,
         min_relevance_score=min_score,
     )
+    if library_trace is not None:
+        library_trace[f"{trace_prefix}_knn"] = len(hits)
     pooled: list[dict[str, Any]] = []
+    after_cosine = 0
+    after_phrase = 0
     for hit in hits:
+        if max_dist is not None and hit.cosine_distance > max_dist:
+            continue
+        after_cosine += 1
         ev = session.get(ImageRelevanceEvaluation, hit.eval_id)
         if ev is None:
             continue
-        if not _library_phrase_hits_eval(
+        if phrase_required and not _library_phrase_hits_eval(
             query_text,
             ev,
             hit.source_article_title or "",
@@ -356,14 +480,20 @@ def _library_grade_pool_vector(
             min_token_hits=min_token_hits,
         ):
             continue
-        entry = _evaluation_entry(ev, source="library", selection_tier="library")
+        after_phrase += 1
+        entry = _evaluation_entry(session, ev, source="library", selection_tier="library")
         if not entry:
             continue
         entry["library_article_title"] = hit.source_article_title
         entry["library_search_mode"] = "vector"
         entry["library_cosine_distance"] = hit.cosine_distance
         pooled.append(entry)
-    return _sort_pool(pooled)[:limit]
+    if library_trace is not None:
+        library_trace[f"{trace_prefix}_after_cosine"] = after_cosine
+        library_trace[f"{trace_prefix}_after_phrase"] = after_phrase
+        library_trace[f"{trace_prefix}_pooled"] = len(pooled)
+        library_trace["library_sort_mode"] = resolve_library_sort_mode(sel_cfg)
+    return _finalize_library_pool(pooled, session=session, sel_cfg=sel_cfg, limit=limit)
 
 
 def _library_grade_pool(
@@ -373,17 +503,21 @@ def _library_grade_pool(
     *,
     industry_id: str | None,
     limit: int = 120,
+    library_trace: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Search asset library via vector KNN or keyword query."""
+    """Search asset library via vector KNN; keyword only if vector is unavailable."""
     vector_hits = _library_grade_pool_vector(
         session,
         article,
         grade,
         industry_id=industry_id,
         limit=limit,
+        library_trace=library_trace,
     )
-    if vector_hits is not None:
+    if vector_hits:
         return vector_hits
+    if vector_hits is not None and library_trace is not None:
+        library_trace[f"{grade.lower()}_vector_empty_fallback"] = True
 
     industry = industry_id or getattr(article, "industry_id", None) or resolve_list_industry_id(None)
     phrases = _library_search_phrases(article)
@@ -391,10 +525,11 @@ def _library_grade_pool(
         return []
 
     sel_cfg = _video_selection_cfg()
-    library_min_score = sel_cfg.get("library_min_score")
-    min_score = float(library_min_score) if library_min_score is not None else None
+    min_score = library_min_relevance_score(sel_cfg)
     search_in_url = bool(sel_cfg.get("library_search_in_url", False))
     min_token_hits = max(1, int(sel_cfg.get("library_min_token_hits", 2)))
+    phrase_required = library_phrase_required(sel_cfg)
+    trace_prefix = f"{grade.lower()}_keyword"
 
     ranked: dict[str, tuple[int, float, dict[str, Any]]] = {}
     per_phrase_limit = max(24, limit // max(len(phrases), 1))
@@ -416,7 +551,7 @@ def _library_grade_pool(
             .all()
         )
         for ev, source_title in rows:
-            if not _library_phrase_hits_eval(
+            if phrase_required and not _library_phrase_hits_eval(
                 phrase,
                 ev,
                 source_title or "",
@@ -424,11 +559,13 @@ def _library_grade_pool(
                 min_token_hits=min_token_hits,
             ):
                 continue
-            entry = _evaluation_entry(ev, source="library", selection_tier="library")
+            entry = _evaluation_entry(session, ev, source="library", selection_tier="library")
             if not entry:
                 continue
             entry["library_article_title"] = source_title
             entry["library_search_phrase"] = phrase
+            entry["library_phrase_rank"] = phrase_idx
+            entry["library_search_mode"] = "keyword"
             score = float(ev.relevance_score or 0)
             prev = ranked.get(ev.id)
             if prev is None or phrase_idx < prev[0] or (
@@ -436,8 +573,11 @@ def _library_grade_pool(
             ):
                 ranked[ev.id] = (phrase_idx, score, entry)
 
-    matched = [item[2] for item in sorted(ranked.values(), key=lambda t: (t[0], -t[1]))]
-    return _sort_pool(matched)[:limit]
+    matched = [item[2] for item in ranked.values()]
+    if library_trace is not None:
+        library_trace[f"{trace_prefix}_matched"] = len(matched)
+        library_trace["library_sort_mode"] = resolve_library_sort_mode(sel_cfg)
+    return _finalize_library_pool(matched, session=session, sel_cfg=sel_cfg, limit=limit)
 
 
 def _take_from_pool(
@@ -448,10 +588,20 @@ def _take_from_pool(
     max_count: int,
     stats: dict[str, int],
     stat_key: str,
+    library_source_counts: dict[str, int] | None = None,
+    max_per_source_article: int = 0,
 ) -> None:
     for item in pool:
         if len(picked) >= max_count:
             break
+        if (
+            stat_key.endswith("_library")
+            and max_per_source_article > 0
+            and library_source_counts is not None
+        ):
+            source_article = str(item.get("library_source_article_id") or "").strip()
+            if source_article and library_source_counts.get(source_article, 0) >= max_per_source_article:
+                continue
         url = normalize_image_url(str(item.get("url") or item.get("original_url") or ""))
         if url and url in seen_urls:
             continue
@@ -461,6 +611,12 @@ def _take_from_pool(
         tagged["auto_selected"] = True
         picked.append(tagged)
         stats[stat_key] = stats.get(stat_key, 0) + 1
+        if stat_key.endswith("_library") and library_source_counts is not None:
+            source_article = str(item.get("library_source_article_id") or "").strip()
+            if source_article:
+                library_source_counts[source_article] = (
+                    library_source_counts.get(source_article, 0) + 1
+                )
 
 
 def _grade_pools_for_article(
@@ -469,7 +625,9 @@ def _grade_pools_for_article(
     grade: GradeLetter,
     *,
     include_story_images: bool,
+    include_asset_library: bool,
     industry_id: str | None,
+    library_trace: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     own_pool = _own_grade_pool(session, article.id, grade)
     story_pool = _story_grade_pool(
@@ -478,13 +636,77 @@ def _grade_pools_for_article(
         grade,
         include_story_images=include_story_images,
     )
-    library_pool = _library_grade_pool(
+    if include_asset_library:
+        library_pool = _library_grade_pool(
+            session,
+            article,
+            grade,
+            industry_id=industry_id,
+            library_trace=library_trace,
+        )
+    else:
+        library_pool = []
+    return own_pool, story_pool, library_pool
+
+
+def _first_library_for_query(
+    session: Session,
+    article: IngestedArticle,
+    query: str,
+    grade: GradeLetter,
+    *,
+    seen_urls: set[str],
+    industry_id: str | None,
+) -> dict[str, Any] | None:
+    phrase = (query or "").strip()[:48]
+    if len(phrase) < 2:
+        return None
+    vector_hits = _library_grade_pool_vector(
         session,
         article,
         grade,
         industry_id=industry_id,
+        limit=24,
+        query_text=query.strip(),
+        apply_phrase_filter=False,
     )
-    return own_pool, story_pool, library_pool
+    if vector_hits:
+        for entry in vector_hits:
+            url = normalize_image_url(str(entry.get("url") or entry.get("original_url") or ""))
+            if url and url in seen_urls:
+                continue
+            entry["library_search_phrase"] = phrase
+            entry["library_search_mode"] = "vector"
+            return entry
+    industry = industry_id or getattr(article, "industry_id", None) or resolve_list_industry_id(None)
+    sel_cfg = _video_selection_cfg()
+    min_score = library_min_relevance_score(sel_cfg)
+    rows = (
+        image_assets_query(
+            session,
+            industry_id=industry,
+            q=phrase,
+            grade=grade,
+            exclude_article_id=article.id,
+            min_score=min_score,
+            search_in_url=False,
+        )
+        .order_by(ImageRelevanceEvaluation.relevance_score.desc().nullslast())
+        .limit(24)
+        .all()
+    )
+    for ev, source_title in rows:
+        entry = _evaluation_entry(session, ev, source="library", selection_tier="library")
+        if not entry:
+            continue
+        url = normalize_image_url(str(entry.get("url") or entry.get("original_url") or ""))
+        if url and url in seen_urls:
+            continue
+        entry["library_article_title"] = source_title
+        entry["library_search_phrase"] = phrase
+        entry["library_search_mode"] = "slot_query"
+        return entry
+    return None
 
 
 def select_video_flash_images(
@@ -496,6 +718,7 @@ def select_video_flash_images(
     include_story_images: bool = True,
     industry_id: str | None = None,
     min_own_story_images: int | None = None,
+    slot_queries: list[str] | None = None,
 ) -> VideoImageSelectionResult:
     """Pick up to max_count images using A then B across own → story → library tiers."""
     max_n = max(1, int(max_count))
@@ -503,11 +726,45 @@ def select_video_flash_images(
     sel_cfg = _video_selection_cfg()
     if min_own_story_images is None:
         min_own_story_images = int(sel_cfg.get("min_own_story_images", 2))
+    include_asset_library = bool(sel_cfg.get("include_asset_library", True))
+    try:
+        max_per_source_article = int(sel_cfg.get("library_max_per_source_article", 2))
+    except (TypeError, ValueError):
+        max_per_source_article = 2
+    max_per_source_article = max(0, max_per_source_article)
     min_own_story = min(max(0, int(min_own_story_images)), max_n)
-    stats: dict[str, int] = {}
+    library_source_counts: dict[str, int] = {}
+    stats: dict[str, Any] = {}
+    library_trace: dict[str, Any] = {}
     stats["min_own_story_images"] = min_own_story
+    stats["include_asset_library"] = include_asset_library
     picked: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
+    queries = [str(q or "").strip() for q in (slot_queries or []) if str(q or "").strip()]
+    if queries and include_asset_library:
+        stats["slot_queries"] = queries[:max_n]
+        for query in queries[:max_n]:
+            if len(picked) >= max_n:
+                break
+            hit = None
+            for grade in ("A", "B"):
+                hit = _first_library_for_query(
+                    session,
+                    article,
+                    query,
+                    grade,  # type: ignore[arg-type]
+                    seen_urls=seen_urls,
+                    industry_id=industry_id,
+                )
+                if hit:
+                    break
+            if not hit:
+                continue
+            url = normalize_image_url(str(hit.get("url") or hit.get("original_url") or ""))
+            if url:
+                seen_urls.add(url)
+            picked.append(dict(hit, auto_selected=True))
+            stats["picked_slot_query"] = int(stats.get("picked_slot_query") or 0) + 1
 
     pools_by_grade: dict[str, tuple[list, list, list]] = {}
     for grade in ("A", "B"):
@@ -516,7 +773,9 @@ def select_video_flash_images(
             article,
             grade,
             include_story_images=include_story_images,
+            include_asset_library=include_asset_library,
             industry_id=industry_id,
+            library_trace=library_trace,
         )
         pools_by_grade[grade] = (own_pool, story_pool, library_pool)
         stats[f"available_{grade.lower()}_own"] = len(own_pool)
@@ -553,6 +812,8 @@ def select_video_flash_images(
                 max_count=max_n,
                 stats=stats,
                 stat_key=f"picked_{grade.lower()}_library",
+                library_source_counts=library_source_counts,
+                max_per_source_article=max_per_source_article,
             )
 
     for grade in ("A", "B"):
@@ -560,8 +821,9 @@ def select_video_flash_images(
         if _own_story_picked_count(picked) >= min_own_story or len(picked) >= max_n:
             break
 
-    for grade in ("A", "B"):
-        _fill_from_pools(use_library=True, grade=grade)
+    if include_asset_library:
+        for grade in ("A", "B"):
+            _fill_from_pools(use_library=True, grade=grade)
 
     picked = dedupe_image_entries(picked, config=load_image_scoring_config())[:max_n]
     ab_only = [
@@ -570,24 +832,66 @@ def select_video_flash_images(
         if _grade_letter(img.get("relevance_grade") or img.get("selection_grade")) in ALLOWED_GRADES
     ]
 
+    if library_trace:
+        stats["library_trace"] = library_trace
     stats["picked_total"] = len(ab_only)
     stats["picked_own_story"] = _own_story_picked_count(ab_only)
     stats["target_count"] = max_n
     stats["min_count"] = min_n
 
     if not ab_only:
+        search_scope = (
+            "本文章配图 → 同题库（同题聚类/标题相近）→ 配图素材库"
+            if include_asset_library
+            else "本文章配图 → 同题库（同题聚类/标题相近）"
+        )
+        skip_diag = _ab_skip_diagnostics(session, article.id)
+        stats["own_ab_skip"] = skip_diag
         reason = (
             "无法制作视频：未找到任何 B 级及以上（A/B）可渲染配图。"
-            "已按顺序检索：本文章配图 → 同题库（同题聚类/标题相近）→ 配图素材库；"
+            f"已按顺序检索：{search_scope}；"
             "C/D 级配图不会用于成片。"
         )
+        own_ab = int(skip_diag.get("ab_graded_own") or 0)
+        if own_ab > 0:
+            path_n = int(skip_diag.get("skipped_no_renderable_path") or 0)
+            if path_n > 0:
+                reason += (
+                    f" 本文章有 {own_ab} 张 A/B 级评分配图，"
+                    f"{path_n} 张本地文件缺失或无法解码。"
+                    "可重新下载/评分配图，或在素材库替换。"
+                )
         return VideoImageSelectionResult(ok=False, images=[], reason=reason, stats=stats)
 
     if len(ab_only) < min_n:
+        scope_note = (
+            "已检索本文章、同题库与配图素材库"
+            if include_asset_library
+            else "已检索本文章与同题库（未启用素材库配图）"
+        )
         reason = (
             f"无法制作视频：仅找到 {len(ab_only)} 张 B 级及以上配图，少于成片所需 {min_n} 张。"
-            f"（最多 {max_n} 张；已检索本文章、同题库与配图素材库，未使用 C/D 级。）"
+            f"（最多 {max_n} 张；{scope_note}，未使用 C/D 级。）"
         )
+        skip_diag = _ab_skip_diagnostics(session, article.id)
+        stats["own_ab_skip"] = skip_diag
+        own_ab = int(skip_diag.get("ab_graded_own") or 0)
+        path_n = int(skip_diag.get("skipped_no_renderable_path") or 0)
+        if path_n > 0 and own_ab > len(ab_only):
+            reason += (
+                f" 本文章部分 A/B 配图本地文件缺失或无法解码（{path_n} 张）。"
+            )
+        trace = stats.get("library_trace") if isinstance(stats.get("library_trace"), dict) else {}
+        if include_asset_library and trace:
+            knn_a = int(trace.get("a_vector_knn") or 0)
+            knn_b = int(trace.get("b_vector_knn") or 0)
+            pooled_a = int(trace.get("a_vector_pooled") or 0)
+            pooled_b = int(trace.get("b_vector_pooled") or 0)
+            if (knn_a or knn_b) and pooled_a + pooled_b == 0:
+                reason += (
+                    " 配图素材库向量召回后余弦相似度过滤为 0，"
+                    "已尝试关键词回退（若仍不足请调低 image_search.search.min_cosine 或补向量）。"
+                )
         return VideoImageSelectionResult(ok=False, images=ab_only, reason=reason, stats=stats)
 
     for img in ab_only:

@@ -10,6 +10,9 @@ defaults:
   vision:
     max_tokens: 2048
     temperature: 0.3
+  speech:
+    max_tokens: 2048
+    temperature: 0.0
 
 providers:
   deepseek:
@@ -64,3 +67,9 @@ vision_presets:
     display_name: 豆包视觉
     provider: volcengine
     model: doubao-vision-pro-32k
+
+speech_presets:
+  - id: fun_asr_flash
+    display_name: 阿里 Fun-ASR Flash
+    provider: qwen
+    model: fun-asr-flash

@@ -125,7 +125,12 @@ def _default_viral_config() -> dict[str, Any]:
         },
         "bonuses": {
             "hot_radar_entry": {"max_rank": 20, "points": 10},
-            "multi_source": {"min_articles": 2, "points": 6},
+            "multi_source": {
+                "min_articles": 2,
+                "points": 6,
+                "extra_per_article": 4,
+                "max_points": 22,
+            },
             "all_motives_present": {"min_score": 5.0, "points": 8},
             "money_shock": {"min_social_score": 8.0, "points": 20},
             "personnel_conflict": {
@@ -141,6 +146,19 @@ def _default_viral_config() -> dict[str, Any]:
             "kuaishou": ["identity", "social_currency"],
         },
     }
+
+
+def multi_source_bonus_points(story_article_count: int, cfg: dict[str, Any] | None) -> float:
+    """Scale same-topic bonus with how many outlets are covering it."""
+    cfg = cfg or {}
+    min_n = max(1, int(cfg.get("min_articles") or 2))
+    if int(story_article_count or 0) < min_n:
+        return 0.0
+    base = float(cfg.get("points") or 6)
+    extra = float(cfg.get("extra_per_article") or 4)
+    cap = float(cfg.get("max_points") or 22)
+    pts = base + extra * (int(story_article_count) - min_n)
+    return max(0.0, min(cap, pts))
 
 
 def _grade_from_viral_total(total: float, cfg: dict[str, Any]) -> str:
@@ -415,11 +433,17 @@ def score_viral_potential(
             pts = float(entry_cfg.get("points", 5))
             bonuses.append({"reason": "热榜入场", "points": pts})
             base_total += pts
+        top3_cfg = bonus_cfg.get("hot_radar_top3_entry") or {}
+        if rank and rank <= int(top3_cfg.get("max_rank", 3)):
+            pts = float(top3_cfg.get("points", 0) or 0)
+            if pts:
+                bonuses.append({"reason": "热榜Top3传播加成", "points": pts})
+                base_total += pts
 
     multi_cfg = bonus_cfg.get("multi_source") or {}
-    if story_article_count >= int(multi_cfg.get("min_articles", 2)):
-        pts = float(multi_cfg.get("points", 3))
-        bonuses.append({"reason": "多源同题", "points": pts})
+    pts = multi_source_bonus_points(story_article_count, multi_cfg)
+    if pts:
+        bonuses.append({"reason": f"多源同题×{int(story_article_count)}", "points": pts})
         base_total += pts
 
     all_cfg = bonus_cfg.get("all_motives_present") or {}

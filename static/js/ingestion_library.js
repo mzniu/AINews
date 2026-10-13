@@ -15,6 +15,7 @@
     let articleOffset = 0;
     const ARTICLE_PAGE = 50;
     let detailImageCache = [];
+    let previewImageIndex = null;
     let hotRadarHighlightId = null;
 
     const IMAGE_DIMENSION_LABELS = {
@@ -147,9 +148,7 @@
         const cards = sorted.map((img, offset) => {
         const index = start + offset;
         const badge = formatImageGradeBadge(img.relevance_grade, img.relevance_score);
-        const cover = img.cover_fit_score != null ? `<span class="badge badge-light ml-1" title="封面适配">封面 ${Math.round(img.cover_fit_score)}</span>` : '';
-        const flash = img.flash_fit_score != null ? `<span class="badge badge-primary ml-1" title="主画面适配">主画面 ${Math.round(img.flash_fit_score)}</span>` : '';
-        const figure = img.figure_prominence_score != null ? `<span class="badge badge-light ml-1" title="人物突出">人物 ${Math.round(img.figure_prominence_score)}</span>` : '';
+        const spreadBits = formatSpreadBadges(img);
         const animated = img.is_animated ? '<span class="badge badge-warning ml-1" title="动图优先">动图</span>' : '';
         const orient = img.orientation === 'landscape' ? '<span class="badge badge-info ml-1">横图</span>' : (img.orientation === 'portrait' ? '<span class="badge badge-secondary ml-1">竖图</span>' : '');
         const tip = img.content_description || img.verdict || img.caption || '点击查看大图';
@@ -157,11 +156,34 @@
         return `<div class="img-score-card img-score-card-clickable mr-2 mb-2" role="button" tabindex="0"
                     data-image-index="${index}" title="${escapeHtml(tip)}">
                 <img src="${img.local_path}" class="thumb" alt="">
-                <div class="img-score-badges">${badge}${flash}${cover}${figure}${animated}${orient}</div>
+                <div class="img-score-badges">${badge}${spreadBits}${animated}${orient}</div>
                 ${desc ? `<div class="img-score-desc">${escapeHtml(desc)}</div>` : ''}
             </div>`;
         }).join('');
         return `<div class="mb-2"><strong>${title}</strong><div class="d-flex flex-wrap">${cards}</div></div>`;
+    }
+
+    function verdictLabel(verdict) {
+        if (verdict === 'readable') return '成片清楚';
+        if (verdict === 'fixable') return '能靠裁切';
+        if (verdict === 'weak_for_spread') return '不适合硬发';
+        return '';
+    }
+
+    function formatSpreadBadges(img) {
+        const breakdown = img.score_breakdown || img.breakdown || {};
+        const isV1 = breakdown.schema === 'spread-eval-v1' || img.spread_score != null || img.frame_verdict;
+        if (!isV1) {
+            const cover = img.cover_fit_score != null ? `<span class="badge badge-light ml-1" title="封面适配">封面 ${Math.round(img.cover_fit_score)}</span>` : '';
+            const flash = img.flash_fit_score != null ? `<span class="badge badge-primary ml-1" title="主画面适配">主画面 ${Math.round(img.flash_fit_score)}</span>` : '';
+            const figure = img.figure_prominence_score != null ? `<span class="badge badge-light ml-1" title="人物突出">人物 ${Math.round(img.figure_prominence_score)}</span>` : '';
+            return `${flash}${cover}${figure}`;
+        }
+        const spread = img.spread_score ?? breakdown.spread_score ?? img.relevance_score;
+        const verdict = img.frame_verdict || breakdown.frame_verdict;
+        const spreadBadge = spread != null ? `<span class="badge badge-primary ml-1" title="9:16 成片传播分">传播 ${Math.round(spread)}</span>` : '';
+        const verdictBadge = verdictLabel(verdict) ? `<span class="badge badge-light ml-1">${verdictLabel(verdict)}</span>` : '';
+        return `${spreadBadge}${verdictBadge}`;
     }
 
     function formatDimScore(value) {
@@ -170,9 +192,92 @@
         return Number.isFinite(n) ? (Number.isInteger(n) ? String(n) : n.toFixed(1)) : String(value);
     }
 
+    function dimScore(dim) {
+        if (dim == null || dim === '') return null;
+        if (typeof dim === 'number') return dim;
+        if (typeof dim === 'object' && dim.score != null && dim.score !== '') return dim.score;
+        return null;
+    }
+
+    function renderSpreadEvalBody(img, breakdown) {
+        const frames = breakdown.frames || {};
+        const chronicle = ((frames['9:16'] || {}).chronicle) || {};
+        const spread = img.spread_score ?? breakdown.spread_score ?? chronicle.spread_score;
+        const message = img.intended_message || breakdown.intended_message || '';
+        const note = breakdown.composition_note || '';
+        const editorial = breakdown.editorial || {};
+        const dims = breakdown.dimensions || {};
+        const editRows = ['topic_relevance', 'info_value', 'compliance'].map((key) => {
+            const alt = key === 'info_value' ? 'information_value' : key;
+            const dim = editorial[key] || editorial[alt] || dims[key] || dims[alt] || {};
+            return `<li><span>${escapeHtml({ topic_relevance: '主题', info_value: '信息价值', compliance: '合规' }[key])}</span><strong>${formatDimScore(dimScore(dim))}</strong></li>`;
+        }).join('');
+        const aspectCards = ['1:1', '4:5', '9:16', '16:9'].map((aspect) => {
+            const slots = frames[aspect] || {};
+            const slot = aspect === '9:16' ? (slots.chronicle || slots.social || {}) : (slots.social || {});
+            const levels = slot.levels || {};
+            const bars = ['focus', 'scale', 'safe_zone', 'contrast', 'narrative', 'density'].map((name) => {
+                const item = levels[name] || {};
+                const weak = item.level === 'weak' ? ' is-weak' : '';
+                return `<div class="spread-dim${weak}">${name} ${item.level || '—'}</div>`;
+            }).join('');
+            return `<div class="spread-aspect-card">
+                <strong>${aspect}${aspect === '9:16' ? ' 成片' : ''}</strong>
+                <div class="spread-score">${slot.spread_score != null ? slot.spread_score : '—'}</div>
+                <div class="small">${escapeHtml(verdictLabel(slot.verdict) || slot.verdict || '')}</div>
+                <p class="hint">letterbox/居中示意，非正式裁切</p>
+                ${bars}
+            </div>`;
+        }).join('');
+        const imageId = String(img.id || '').trim();
+        const idRow = imageId
+            ? `<p class="image-preview-id">
+                    <span class="image-preview-id-label">配图 ID</span>
+                    <code title="配图记录 ID">${escapeHtml(imageId)}</code>
+               </p>`
+            : '';
+        const size = (img.width && img.height)
+            ? `${img.width} × ${img.height}`
+            : (breakdown.width && breakdown.height ? `${breakdown.width} × ${breakdown.height}` : '');
+        const flags = [
+            img.is_animated || breakdown.is_animated ? '动图' : '',
+            img.orientation === 'landscape' ? '横图' : (img.orientation === 'portrait' ? '竖图' : ''),
+            size,
+        ].filter(Boolean).join(' · ');
+        const desc = img.content_description || img.caption || breakdown.content_description || breakdown.caption || '';
+        const verdict = img.verdict || breakdown.verdict || '';
+        const dimRows = Object.keys(IMAGE_DIMENSION_LABELS).map((key) => {
+            const dim = dims[key] || editorial[key] || {};
+            const score = dimScore(dim) != null ? dimScore(dim) : img[`${key}_score`];
+            const signals = Array.isArray(dim.signals) ? dim.signals.filter(Boolean).join('、') : '';
+            return `<li><span>${escapeHtml(IMAGE_DIMENSION_LABELS[key])}</span><strong>${formatDimScore(score)}</strong>${signals ? `<p>${escapeHtml(signals)}</p>` : ''}</li>`;
+        }).join('');
+        return `
+            ${idRow}
+            <div class="image-preview-score-head">
+                ${formatImageGradeBadge(img.relevance_grade, img.relevance_score)}
+                ${spread != null ? `<span class="badge badge-primary ml-1">传播 ${Math.round(spread)}</span>` : ''}
+                ${verdictLabel(img.frame_verdict || breakdown.frame_verdict) ? `<span class="badge badge-light ml-1">${verdictLabel(img.frame_verdict || breakdown.frame_verdict)}</span>` : ''}
+            </div>
+            ${flags ? `<p class="image-preview-flags">${escapeHtml(flags)}</p>` : ''}
+            ${verdict ? `<p class="image-preview-verdict">${escapeHtml(verdict)}</p>` : ''}
+            ${desc ? `<p class="image-preview-desc">${escapeHtml(desc)}</p>` : ''}
+            ${message ? `<p class="image-preview-verdict">${escapeHtml(message)}</p>` : ''}
+            <p class="hint">讯息可编辑与重跑意义层：下期开放</p>
+            ${note ? `<p class="image-preview-desc">${escapeHtml(note)}</p>` : ''}
+            <h4>选题层</h4><ul class="image-preview-dims">${editRows}</ul>
+            <h4>四画幅传播分</h4>
+            <div class="spread-aspect-grid">${aspectCards}</div>
+            <h4>维度得分</h4><ul class="image-preview-dims">${dimRows}</ul>
+        `;
+    }
+
     function renderImageEvalBody(img) {
         if (!img) return '<p class="text-muted">暂无图片</p>';
-        const breakdown = img.score_breakdown || {};
+        const breakdown = img.score_breakdown || img.breakdown || {};
+        if (breakdown.schema === 'spread-eval-v1') {
+            return renderSpreadEvalBody(img, breakdown);
+        }
         const dims = breakdown.dimensions || {};
         const dimRows = Object.keys(IMAGE_DIMENSION_LABELS).map((key) => {
             const dim = dims[key] || {};
@@ -183,11 +288,14 @@
         const adjustments = []
             .concat(breakdown.bonuses || [])
             .concat(breakdown.penalties || []);
+        const bonusReasons = new Set((breakdown.bonuses || []).map((item) => item.reason));
         const adjRows = adjustments.map((item) => {
             const pts = Number(item.points || 0);
-            const sign = pts >= 0 ? '+' : '';
+            const isBonus = bonusReasons.has(item.reason);
+            const signed = isBonus ? pts : -Math.abs(pts);
+            const sign = signed >= 0 ? '+' : '';
             const label = IMAGE_REASON_LABELS[item.reason] || item.reason || '调整';
-            return `<li class="${pts >= 0 ? 'bonus' : 'penalty'}"><span>${escapeHtml(label)}</span><strong>${sign}${formatDimScore(pts)}</strong></li>`;
+            return `<li class="${isBonus ? 'bonus' : 'penalty'}"><span>${escapeHtml(label)}</span><strong>${sign}${formatDimScore(Math.abs(signed))}</strong></li>`;
         }).join('');
         const size = (img.width && img.height)
             ? `${img.width} × ${img.height}`
@@ -215,14 +323,47 @@
         const modal = $('imagePreviewModal');
         if (!modal) return;
         modal.hidden = true;
+        previewImageIndex = null;
         const photo = $('imagePreviewPhoto');
         if (photo) photo.removeAttribute('src');
+    }
+
+    async function deleteImagePreview() {
+        const img = previewImageIndex != null ? detailImageCache[previewImageIndex] : null;
+        const articleId = selectedArticleId;
+        if (!img || !img.id || !articleId) return;
+        const label = img.content_description || img.caption || img.original_url || img.id;
+        if (!window.confirm(`确定删除这张配图？\n\n${label}\n\n将删除本地文件与数据库记录，且不可恢复。`)) {
+            return;
+        }
+        const btn = $('imagePreviewDeleteBtn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '删除中…';
+        }
+        try {
+            const res = await api(`/api/ingestion/article-images/${encodeURIComponent(img.id)}`, {
+                method: 'DELETE',
+            });
+            closeImagePreview();
+            await selectArticle(articleId);
+            setStatus('配图已删除。', 'ok');
+        } catch (err) {
+            console.warn('deleteImagePreview', err);
+            setStatus(`删除配图失败：${err.message || err}`, 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '删除配图';
+            }
+        }
     }
 
     function openImagePreview(index) {
         const img = detailImageCache[Number(index)];
         const modal = $('imagePreviewModal');
         if (!img || !modal) return;
+        previewImageIndex = Number(index);
         const photo = $('imagePreviewPhoto');
         if (photo) {
             photo.src = img.local_path;
@@ -261,6 +402,15 @@
             window.__imagePreviewEscBound = true;
             document.addEventListener('keydown', (event) => {
                 if (event.key === 'Escape') closeImagePreview();
+            });
+        }
+        const deleteBtn = $('imagePreviewDeleteBtn');
+        if (deleteBtn && deleteBtn.dataset.bound !== '1') {
+            deleteBtn.dataset.bound = '1';
+            deleteBtn.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                deleteImagePreview();
             });
         }
     }
@@ -597,6 +747,7 @@
                 ${thumb}
                 <div class="flex-grow-1">
                     <div class="font-weight-bold">${escapeHtml(article.title)}</div>
+                    ${renderArticleIdLine(article.id, 'article-list-id')}
                     <div class="small text-muted">
                         ${escapeHtml(sourceNameMap[article.source_id] || article.source_id)}
                         · ${pub}${views ? ` · ${views}` : ''} · 图 ${article.image_count || 0}
@@ -632,13 +783,14 @@
         });
         list.querySelectorAll('.story-tree-article').forEach((el) => {
             el.addEventListener('click', (e) => {
-                if (e.target.closest('.open-primary-btn, .recrawl-article-btn')) return;
+                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, a')) return;
                 e.stopPropagation();
                 selectArticle(el.dataset.id);
             });
         });
         wirePrimaryArticleButtons(list);
         wireRecrawlArticleButtons(list);
+        wireArticleIdCopyButtons(list);
     }
 
     async function toggleStory(storyId) {
@@ -859,6 +1011,7 @@
                 ${thumb}
                 <div class="flex-grow-1">
                     <div class="font-weight-bold">${escapeHtml(a.title)}</div>
+                    ${renderArticleIdLine(a.id, 'article-list-id')}
                     <div class="small text-muted">${pub}${views ? ` · ${views}` : ''} · ${escapeHtml(a.theme || '')} · 图 ${a.image_count}${a.story_id ? ' · 同题' : ''}</div>
                     <div class="article-item-actions mt-1">
                         ${sourceBadge}${gradeBadge}${prepBadge}${videoBadge}${publishedBadge}
@@ -872,12 +1025,13 @@
     function wireArticleListEvents(list) {
         list.querySelectorAll('.article-item').forEach((el) => {
             el.addEventListener('click', (e) => {
-                if (e.target.closest('.open-primary-btn, .recrawl-article-btn')) return;
+                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, a')) return;
                 selectArticle(el.dataset.id);
             });
         });
         wirePrimaryArticleButtons(list);
         wireRecrawlArticleButtons(list);
+        wireArticleIdCopyButtons(list);
     }
 
     function renderArticleList() {
@@ -931,10 +1085,44 @@
         })[c]);
     }
 
-    function mediaUrl(path) {
+    function escapeAttr(s) {
+        return escapeHtml(s).replace(/"/g, '&quot;');
+    }
+
+    function mediaUrl(path, cacheBust) {
         const p = String(path || '').trim();
         if (!p) return '';
-        return p.startsWith('/') ? p : `/${p}`;
+        let url = p.startsWith('/') ? p : `/${p}`;
+        if (cacheBust) {
+            const token = encodeURIComponent(String(cacheBust));
+            url += url.includes('?') ? `&v=${token}` : `?v=${token}`;
+        }
+        return url;
+    }
+
+    function collectVideoDraftPayloadFromForm() {
+        const main1 = $('draftMainLine1');
+        if (!main1) return null;
+        return {
+            main_line1: (main1.value || '').trim(),
+            main_line2: ($('draftMainLine2')?.value || '').trim(),
+            short_title: ($('draftShortTitle')?.value || '').trim(),
+            sub_title: ($('draftSubTitle')?.value || '').trim(),
+            sub_title2: ($('draftSubTitle2')?.value || '').trim(),
+            summary: ($('draftSummary')?.value || '').trim(),
+            tags: ($('draftTags')?.value || '').trim(),
+            first_comment: ($('draftFirstCommentInput')?.value || '').trim(),
+        };
+    }
+
+    async function saveVideoDraftFromForm(articleId) {
+        const payload = collectVideoDraftPayloadFromForm();
+        if (!payload) return;
+        await api(`/api/ingestion/articles/${articleId}/video-draft`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
     }
 
     function joinDraftLines(...parts) {
@@ -968,6 +1156,27 @@
             default:
                 return '';
         }
+    }
+
+    function renderArticleIdLine(id, extraClass) {
+        if (!id) return '';
+        const cls = extraClass ? `article-id-line ${extraClass}` : 'article-id-line';
+        return `<div class="${cls} small text-muted" title="文章唯一 ID">
+            <span class="article-id-label">ID</span>
+            <code class="article-id-code">${escapeHtml(id)}</code>
+            <button type="button" class="btn btn-link btn-sm p-0 ml-1 copy-article-id-btn" data-article-id="${escapeHtml(id)}">复制</button>
+            <a class="btn btn-link btn-sm p-0 ml-1" href="/media-jobs?article_id=${encodeURIComponent(id)}">出片任务</a>
+        </div>`;
+    }
+
+    function wireArticleIdCopyButtons(root) {
+        (root || document).querySelectorAll('.copy-article-id-btn').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const aid = btn.dataset.articleId;
+                if (aid) copyTextToClipboard(aid, '文章 ID');
+            });
+        });
     }
 
     function copyTextToClipboard(text, label) {
@@ -1245,7 +1454,7 @@
         if (errors.length) {
             errorsHtml = `<ul class="media-pipeline-diag-errors">${errors.map((e) => `<li>${escapeHtml(e)}</li>`).join('')}</ul>`;
         } else if (failed) {
-            errorsHtml = '<p class="small text-muted mb-2">暂无汇总错误列表，请查看下方各步骤或侧栏「系统日志」。</p>';
+            errorsHtml = '<p class="small text-muted mb-2">暂无汇总错误列表，请查看下方各步骤或用户菜单「日志」。</p>';
         }
 
         const stepsHtml = stepKeys.length
@@ -1275,19 +1484,55 @@
         </details>`;
     }
 
+    function describeVideoDraftSource(draft) {
+        if (!draft || typeof draft !== 'object') return '';
+        const attr = String(draft.playbook_attribution || '').trim();
+        const labelByAttr = {
+            playbook: '打法出稿',
+            edited: '人工改稿',
+            regenerated: '宪法提示词（重新生成文案）',
+            fact_gate_fallback: '打法未过闸，已用宪法版',
+            generation_fallback: '打法失败，已用兜底文案',
+        };
+        let label = labelByAttr[attr] || (attr ? `其他（${attr}）` : '宪法提示词（未标记打法，多为较早自动出片）');
+        const parts = [label];
+        const pattern = String(draft.pattern_name || '').trim();
+        if (pattern) parts.push(`模式：${pattern}`);
+        const conf = String(draft.playbook_selection_confidence || '').trim();
+        if (conf) parts.push(`置信：${conf}`);
+        if (draft.playbook_selection_fallback) parts.push('推荐不明显，已回退当前打法');
+        const reason = String(draft.playbook_selection_reason || '').trim();
+        if (reason) parts.push(reason);
+        return parts.join(' · ');
+    }
+
     function renderVideoDraftPanel(article) {
         const draft = article.video_draft;
         if (!draft && !article.generated_video_path && !article.generated_cover_path) return '';
         const lines = [];
         if (draft) {
-            if (draft.main_line1) lines.push(`<div><strong>主标题</strong>：${escapeHtml(draft.main_line1)}${draft.main_line2 ? ' / ' + escapeHtml(draft.main_line2) : ''}</div>`);
-            if (draft.short_title) lines.push(`<div><strong>视频号短标题</strong>：${escapeHtml(draft.short_title)}</div>`);
-            if (draft.sub_title) lines.push(`<div><strong>副标题</strong>：${escapeHtml(draft.sub_title)}${draft.sub_title2 ? ' / ' + escapeHtml(draft.sub_title2) : ''}</div>`);
-            if (draft.summary) lines.push(`<div><strong>摘要</strong>：${escapeHtml(draft.summary)}</div>`);
-            if (draft.tags) lines.push(`<div><strong>标签</strong>：${escapeHtml(draft.tags)}</div>`);
-            lines.push(`<div class="mt-2"><strong>首评</strong>
-                <textarea id="draftFirstCommentInput" class="form-control mt-1" rows="2" placeholder="15~50字，问句优先">${escapeHtml(draft.first_comment || '')}</textarea>
-                <button type="button" class="btn btn-sm btn-outline-primary mt-1" id="saveFirstCommentBtn">保存首评</button>
+            lines.push(`<div class="video-draft-edit-form small">
+                <p class="text-muted mb-2">修改标题后点「保存文案」或「重新出片」（重新出片会先自动保存）。已有文案时重新出片不会用 AI 覆盖此处内容；「按当前打法重新出片」会重新生成文案。</p>
+                <label class="field-label" for="draftMainLine1">主标题第一行</label>
+                <input id="draftMainLine1" class="form-control form-control-sm mb-2" type="text" value="${escapeAttr(draft.main_line1 || '')}">
+                <label class="field-label" for="draftMainLine2">主标题第二行</label>
+                <input id="draftMainLine2" class="form-control form-control-sm mb-2" type="text" value="${escapeAttr(draft.main_line2 || '')}">
+                <label class="field-label" for="draftShortTitle">视频号短标题</label>
+                <input id="draftShortTitle" class="form-control form-control-sm mb-2" type="text" value="${escapeAttr(draft.short_title || '')}">
+                <label class="field-label" for="draftSubTitle">副标题</label>
+                <input id="draftSubTitle" class="form-control form-control-sm mb-2" type="text" value="${escapeAttr(draft.sub_title || '')}">
+                <label class="field-label" for="draftSubTitle2">副标题第二行</label>
+                <input id="draftSubTitle2" class="form-control form-control-sm mb-2" type="text" value="${escapeAttr(draft.sub_title2 || '')}">
+                <label class="field-label" for="draftSummary">摘要</label>
+                <textarea id="draftSummary" class="form-control form-control-sm mb-2" rows="2">${escapeHtml(draft.summary || '')}</textarea>
+                <label class="field-label" for="draftTags">标签</label>
+                <input id="draftTags" class="form-control form-control-sm mb-2" type="text" value="${escapeAttr(draft.tags || '')}">
+                <label class="field-label" for="draftFirstCommentInput">首评</label>
+                <textarea id="draftFirstCommentInput" class="form-control form-control-sm mb-2" rows="2" placeholder="15~50字，问句优先">${escapeHtml(draft.first_comment || '')}</textarea>
+                <div class="d-flex flex-wrap gap-2 mt-1">
+                    <button type="button" class="btn btn-sm btn-primary" id="saveVideoDraftBtn">保存文案</button>
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="regenerateVideoDraftBtn" title="按系统配置中的标题与摘要提示词重新调用模型生成">重新生成文案</button>
+                </div>
             </div>`);
         }
         const status = article.media_pipeline_status || '';
@@ -1319,30 +1564,17 @@
             }
             return '';
         })();
-        let selectionNote = '';
-        if (draft) {
-            const attr = draft.playbook_attribution || '';
-            const pname = draft.pattern_name ? escapeHtml(draft.pattern_name) : '当前打法';
-            const conf = draft.playbook_selection_confidence
-                ? `（${escapeHtml(draft.playbook_selection_confidence)}）`
-                : '';
-            const reason = draft.playbook_selection_reason
-                ? ` — ${escapeHtml(draft.playbook_selection_reason)}`
-                : '';
-            if (draft.playbook_selection_fallback) {
-                selectionNote = `<div class="small text-warning mb-1">推荐不明显，已用当前打法：${pname}${reason} · <a href="/pattern-lab">打法学习</a></div>`;
-            } else if (attr === 'playbook' || attr === 'edited' || draft.pattern_name) {
-                const prefix = attr === 'edited' ? '人工改稿 · ' : '';
-                selectionNote = `<div class="small text-muted mb-1">${prefix}使用打法：${pname}${conf}${reason}</div>`;
-            }
-        }
+        const sourceLine = draft
+            ? `<div class="small mb-2 video-draft-source-line"><span class="text-muted">文案来源：</span>${escapeHtml(describeVideoDraftSource(draft))} · <a href="/pattern-lab">打法学习</a></div>`
+            : '';
         const statusBadge = status === 'succeeded' ? '<span class="badge badge-success">已出片</span>'
             : status === 'running' ? '<span class="badge badge-warning">出片中</span>'
             : status === 'pending' ? '<span class="badge badge-info">排队中</span>'
             : status === 'failed' ? '<span class="badge badge-danger">出片失败</span>' : '';
+        const videoCacheKey = article.generated_video_at || article.media_pipeline_status || '';
         const videoBlock = article.generated_video_path
-            ? `<div class="mt-2"><video src="${mediaUrl(article.generated_video_path)}" controls style="max-width:100%;max-height:320px;border-radius:8px;"></video>
-               <div class="mt-1"><a class="btn btn-sm btn-outline-primary" href="${mediaUrl(article.generated_video_path)}" download>下载视频</a></div></div>`
+            ? `<div class="mt-2"><video src="${mediaUrl(article.generated_video_path, videoCacheKey)}" controls style="max-width:100%;max-height:320px;border-radius:8px;"></video>
+               <div class="mt-1"><a class="btn btn-sm btn-outline-primary" href="${mediaUrl(article.generated_video_path, videoCacheKey)}" download>下载视频</a></div></div>`
             : '';
         const coverBlock = article.generated_cover_path
             ? `<div class="mt-2">
@@ -1362,12 +1594,23 @@
         const bgm = article.selected_bgm_path ? `<div class="small text-muted">BGM: ${escapeHtml(article.selected_bgm_path)}</div>` : '';
         return `<div class="video-draft-panel mb-3 p-2 border rounded">
             <div class="d-flex align-items-center gap-2 mb-2"><strong>AI 成片素材</strong>${statusBadge}${playbookNote}</div>
-            ${selectionNote}
+            ${sourceLine}
             ${lines.join('')}
             ${renderDraftCopyButtons(article)}
             ${bgm}
             ${coverBlock}
             ${videoBlock}
+            <div class="viral-ref-bind mb-2 p-2 border rounded" id="viralRefBindBox">
+                <div class="small font-weight-bold mb-1">爆款拆解</div>
+                <p class="small text-muted mb-1" id="viralRefBindStatus">加载绑定…</p>
+                <select id="viralRefJobSelect" class="form-control mb-2" style="max-width:320px;">
+                    <option value="">选择已拆解的参考任务</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="viralRefBindBtn">绑定 / 更换</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary ml-1" id="viralRefUnbindBtn">解绑</button>
+                <button type="button" class="btn btn-sm btn-primary ml-1" id="viralRefDraftBtn">生成草稿</button>
+                <button type="button" class="btn btn-sm btn-success ml-1" id="viralRefRenderBtn" disabled>一键渲染</button>
+            </div>
             <div class="mt-2">
                 <select id="retryTemplateSelect" class="form-control mb-2" style="max-width:280px;">
                     <option value="">成片模板（系统默认）</option>
@@ -1439,6 +1682,7 @@
                     : ''));
         $('articleDetail').innerHTML = `
             <h5>${escapeHtml(article.title)}</h5>
+            ${renderArticleIdLine(article.id, 'article-detail-id')}
             <p class="small text-muted">${views || '浏览量未知'} · ${article.published_at ? formatBeijingDateTime(article.published_at) : '—'}</p>
             ${prepNote}
             ${renderMediaPipelineDiagnostics(article)}
@@ -1480,6 +1724,7 @@
             <div id="playbookRankPanel" style="display:none"></div>
             <pre class="meta mt-2" id="prepareMeta" style="display:none"></pre>
         `;
+        wireArticleIdCopyButtons($('articleDetail'));
         refreshPlaybookDraftArticleButton();
         const playbookDraftBtn = document.getElementById('playbookDraftArticleBtn');
         if (playbookDraftBtn) {
@@ -1538,6 +1783,7 @@
                 button: retryBtn,
             });
         }
+        bindViralRefPanel(id);
         const rerenderPlaybookBtn = document.getElementById('rerenderPlaybookBtn');
         if (rerenderPlaybookBtn) {
             rerenderPlaybookBtn.onclick = async () => {
@@ -1573,24 +1819,41 @@
                 }
             };
         }
-        const saveFirstCommentBtn = document.getElementById('saveFirstCommentBtn');
-        if (saveFirstCommentBtn) {
-            saveFirstCommentBtn.onclick = async () => {
-                const input = document.getElementById('draftFirstCommentInput');
-                const value = input ? input.value.trim() : '';
-                saveFirstCommentBtn.disabled = true;
+        const saveVideoDraftBtn = document.getElementById('saveVideoDraftBtn');
+        if (saveVideoDraftBtn) {
+            saveVideoDraftBtn.onclick = async () => {
+                saveVideoDraftBtn.disabled = true;
                 try {
-                    await api(`/api/ingestion/articles/${id}/video-draft`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ first_comment: value }),
-                    });
-                    setStatus('首评已保存', 'ok');
+                    await saveVideoDraftFromForm(id);
+                    setStatus('成片文案已保存', 'ok');
                     selectArticle(id);
                 } catch (e) {
                     setStatus(e.message, 'error');
                 } finally {
-                    saveFirstCommentBtn.disabled = false;
+                    saveVideoDraftBtn.disabled = false;
+                }
+            };
+        }
+        const regenerateVideoDraftBtn = document.getElementById('regenerateVideoDraftBtn');
+        if (regenerateVideoDraftBtn) {
+            regenerateVideoDraftBtn.onclick = async () => {
+                if (!window.confirm('将用 AI 覆盖当前表单中的成片文案（未保存的手动修改会丢失），是否继续？')) {
+                    return;
+                }
+                regenerateVideoDraftBtn.disabled = true;
+                const label = regenerateVideoDraftBtn.textContent;
+                regenerateVideoDraftBtn.textContent = '生成中…';
+                try {
+                    setStatus('正在重新生成文案…', 'muted');
+                    await api(`/api/ingestion/articles/${id}/video-draft/regenerate`, { method: 'POST' });
+                    setStatus('文案已重新生成', 'ok');
+                    selectArticle(id);
+                    refreshMainList();
+                } catch (e) {
+                    setStatus(e.message, 'error');
+                } finally {
+                    regenerateVideoDraftBtn.textContent = label;
+                    regenerateVideoDraftBtn.disabled = false;
                 }
             };
         }
@@ -1659,6 +1922,106 @@
         }
     }
 
+    async function bindViralRefPanel(articleId) {
+        const statusEl = document.getElementById('viralRefBindStatus');
+        const selectEl = document.getElementById('viralRefJobSelect');
+        const bindBtn = document.getElementById('viralRefBindBtn');
+        const unbindBtn = document.getElementById('viralRefUnbindBtn');
+        const draftBtn = document.getElementById('viralRefDraftBtn');
+        const renderBtn = document.getElementById('viralRefRenderBtn');
+        if (!statusEl || !selectEl) return;
+
+        const jobsRes = await fetch('/api/viral-ref/jobs?limit=50');
+        const jobsData = jobsRes.ok ? await jobsRes.json() : { jobs: [] };
+        const analyzed = (jobsData.jobs || []).filter((j) => j.status === 'analyzed');
+        selectEl.innerHTML = '<option value="">选择已拆解的参考任务</option>' + analyzed.map((j) => {
+            const kind = j.source_kind === 'script' ? '文案' : '视频';
+            return `<option value="${escapeHtml(j.id)}">${kind} · ${escapeHtml(j.title || j.id)}</option>`;
+        }).join('');
+
+        let aligned = false;
+        let linkedJobId = '';
+        try {
+            const link = await api(`/api/viral-ref/articles/${articleId}/link`);
+            aligned = !!link.aligned;
+            linkedJobId = link.job_id || '';
+            statusEl.textContent = aligned
+                ? `已绑定且对齐：${link.job && link.job.title ? link.job.title : link.job_id}`
+                : `已绑定未对齐：${link.job && link.job.title ? link.job.title : link.job_id}（请生成草稿）`;
+            if (link.job_id) selectEl.value = link.job_id;
+        } catch (err) {
+            statusEl.textContent = '未绑定参考任务';
+        }
+        const prefillJob = new URLSearchParams(window.location.search).get('viral_ref_job');
+        if (prefillJob) {
+            const has = Array.from(selectEl.options).some((opt) => opt.value === prefillJob);
+            if (has && !linkedJobId) selectEl.value = prefillJob;
+            document.getElementById('viralRefBindBox')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            if (!linkedJobId) {
+                statusEl.textContent = '已从爆款拆解带来参考任务，请绑定后点「生成草稿」按分镜配图';
+            }
+        }
+        if (renderBtn) renderBtn.disabled = !aligned;
+
+        if (bindBtn) {
+            bindBtn.onclick = async () => {
+                const jobId = selectEl.value;
+                if (!jobId) {
+                    setStatus('请选择参考任务', 'error');
+                    return;
+                }
+                try {
+                    await api(`/api/viral-ref/articles/${articleId}/link`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ job_id: jobId }),
+                    });
+                    setStatus('已绑定爆款拆解', 'ok');
+                    bindViralRefPanel(articleId);
+                } catch (e) {
+                    setStatus(e.message, 'error');
+                }
+            };
+        }
+        if (unbindBtn) {
+            unbindBtn.onclick = async () => {
+                try {
+                    await api(`/api/viral-ref/articles/${articleId}/link`, { method: 'DELETE' });
+                    setStatus('已解绑', 'ok');
+                    bindViralRefPanel(articleId);
+                } catch (e) {
+                    setStatus(e.message, 'error');
+                }
+            };
+        }
+        if (draftBtn) {
+            draftBtn.onclick = async () => {
+                try {
+                    await api(`/api/viral-ref/articles/${articleId}/generate-draft`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ confirm_overwrite: true }),
+                    });
+                    setStatus('草稿已按分镜从素材库配图（未入渲染队列）', 'ok');
+                    selectArticle(articleId);
+                } catch (e) {
+                    setStatus(e.message, 'error');
+                }
+            };
+        }
+        if (renderBtn) {
+            renderBtn.onclick = async () => {
+                try {
+                    await api(`/api/ingestion/articles/${articleId}/render-media`, { method: 'POST' });
+                    setStatus('已加入渲染队列', 'ok');
+                    refreshMainList();
+                } catch (e) {
+                    setStatus(e.message, 'error');
+                }
+            };
+        }
+    }
+
     async function retryMediaPipeline(id, { storyCheckboxId, forceScoreCheckboxId, button } = {}) {
         const storyCheckbox = storyCheckboxId ? document.getElementById(storyCheckboxId) : null;
         const forceScoreCheckbox = forceScoreCheckboxId ? document.getElementById(forceScoreCheckboxId) : null;
@@ -1672,6 +2035,10 @@
         if (storyCheckbox) storyCheckbox.disabled = true;
         if (forceScoreCheckbox) forceScoreCheckbox.disabled = true;
         try {
+            if (collectVideoDraftPayloadFromForm()) {
+                setStatus('正在保存文案…', 'muted');
+                await saveVideoDraftFromForm(id);
+            }
             const qsParts = [];
             if (useStoryImages) qsParts.push('include_story_images=true');
             if (forceScoreImages) qsParts.push('force_score_images=true');
@@ -1824,9 +2191,13 @@
             if (viewMode === 'list') refreshMainList().catch((e) => setStatus(e.message, 'error'));
         });
     }
+    function articleIdFromQueryParams(params) {
+        return params.get('article_id') || params.get('article');
+    }
+
     async function applyQueryFromUrl() {
         const params = new URLSearchParams(window.location.search);
-        const articleId = params.get('article_id');
+        const articleId = articleIdFromQueryParams(params);
         const q = params.get('q');
         const sourceId = params.get('source_id');
         const fromHotRadar = params.get('from') === 'hot-radar' || params.get('highlight') === 'hot-radar';
@@ -1865,7 +2236,8 @@
 
     loadSources().then(async () => {
         const params = new URLSearchParams(window.location.search);
-        const hasDeepLink = params.has('article_id') || params.has('q') || params.has('source_id');
+        const hasDeepLink = Boolean(articleIdFromQueryParams(params))
+            || params.has('q') || params.has('source_id');
         if (hasDeepLink) {
             await applyQueryFromUrl();
         } else {

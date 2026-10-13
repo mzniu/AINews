@@ -147,14 +147,17 @@ def test_sprites_have_sidebar_collapse_and_expand_icons():
     assert 'id="icon-sidebar-expand"' in svg
 
 
-def test_nav_collapse_button_uses_sidebar_icons_not_settings():
+def test_nav_settings_button_opens_system_settings():
     js = _read(APP_NAV_JS)
-    idx = js.find("app-nav-collapse")
-    assert idx != -1
-    snippet = js[idx : idx + 320]
-    assert "sidebar-collapse" in snippet
-    assert "navIcon('settings')" not in snippet
-    assert "sidebar-expand" in js
+    assert 'id="app-nav-settings"' in js
+    assert 'href="/settings"' in js
+    assert "navIcon('settings')" in js
+    assert "app-nav-collapse" not in js
+    assert "收起侧栏" not in js
+    assert "label: '系统配置'" not in js
+    assert "label: '日志'" in js
+    assert "label: '系统日志'" not in js
+    assert "window.location.assign" in js
 
 
 def test_app_nav_js_uses_sprite_not_emoji_nav():
@@ -290,6 +293,13 @@ def test_candidate_pool_reason_labels_are_human_readable():
     assert "policy.disabled.platform" in js
     assert "该平台在策略中未启用" in js
     assert "formatReasonLabel" in js
+
+
+def test_publish_queue_has_platforms_modal():
+    html = _read(STATIC / "publish_queue.html")
+    assert 'id="platformsModal"' in html
+    assert 'id="platformsChecklist"' in html
+    assert 'id="platformsModalTitle"' in html
 
 
 def test_publish_routes_serve_standalone_pages():

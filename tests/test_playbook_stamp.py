@@ -82,6 +82,16 @@ def test_stamp_fact_gate_fallback_has_null_version():
     assert job.playbook_attribution == "fact_gate_fallback"
 
 
+def test_stamp_regenerated_constitutional_copy():
+    from services.publishing.playbook_stamp import stamp_playbook
+
+    job = PublishJob(account_id="a", video_path="v.mp4", title="t")
+    stamp_playbook(job, {"playbook_attribution": "regenerated"})
+    assert job.playbook_attribution == "regenerated"
+    assert job.playbook_version_id is None
+    assert job.copy_draft_id is None
+
+
 def test_stamp_playbook_requires_draft_id():
     from services.publishing.playbook_stamp import stamp_playbook
 

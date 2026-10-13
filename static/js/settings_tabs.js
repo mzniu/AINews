@@ -1,8 +1,9 @@
 (function () {
-    document.querySelectorAll('.settings-tab').forEach((btn) => {
+    document.querySelectorAll('.settings-tab[data-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const tab = btn.dataset.tab;
-            document.querySelectorAll('.settings-tab').forEach((b) => b.classList.toggle('active', b === btn));
+            if (!tab) return;
+            document.querySelectorAll('.settings-tab[data-tab]').forEach((b) => b.classList.toggle('active', b === btn));
             document.querySelectorAll('.settings-panel').forEach((panel) => {
                 panel.hidden = panel.id !== `panel-${tab}`;
             });
@@ -17,6 +18,7 @@
                 if (!window.scoringSettingsDirty?.()) {
                     window.loadScoringSettings?.();
                 }
+                window.loadScoringRulesSettings?.();
             }
             if (tab === 'image-scoring') {
                 window.loadImageScoringSettings?.();

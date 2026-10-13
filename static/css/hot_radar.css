@@ -140,6 +140,45 @@
     line-height: 1.45;
 }
 
+.hot-title-cell {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.hot-ingested-badge {
+    display: inline-block;
+    flex-shrink: 0;
+    margin-left: 0.15rem;
+    padding: 0.12rem 0.45rem;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.02em;
+    color: #052e16;
+    background: #34d399;
+    border: 1px solid #059669;
+}
+
+[data-theme="dark"] .hot-ingested-badge {
+    color: #022c22;
+    background: #2dd4bf;
+    border-color: #0d9488;
+}
+
+.hot-title-link {
+    color: var(--app-off-white);
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.hot-title-link:hover {
+    color: #a8c4ff;
+    text-decoration: underline;
+}
+
 .hot-heat {
     white-space: nowrap;
     font-variant-numeric: tabular-nums;

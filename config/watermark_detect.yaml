@@ -1,0 +1,9 @@
+watermark_detect:
+  backend: opencv_smart
+  mode: smart
+  corners: all
+  width_ratio: 0.32
+  height_ratio: 0.20
+  padding_px: 6
+  manual:
+    default_mode_on_force_corner: rect

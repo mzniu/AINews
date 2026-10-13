@@ -24,3 +24,6 @@ def test_settings_hot_radar_picker_copy_and_hooks():
 
     assert "app-modal--wide" in css
     assert "app-modal--wide" in js or "app-modal--wide" in html
+    assert "AbortController" in js
+    assert "目录加载超时" in js
+    assert "timeoutMs" in js

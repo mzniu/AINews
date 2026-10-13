@@ -183,6 +183,10 @@ def test_fingerprint_reuse_then_refresh(tmp_path):
 def test_missing_vision_skips(tmp_path, monkeypatch):
     src = _jpg(tmp_path / "a.jpg")
     monkeypatch.setattr(
+        "services.watermark_detect.config.load_watermark_detect_config",
+        lambda: {"backend": "vl"},
+    )
+    monkeypatch.setattr(
         "services.model_config.registry.get_vision_client",
         lambda: (None, None),
     )

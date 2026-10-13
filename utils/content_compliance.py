@@ -188,6 +188,36 @@ def _complete_json_text(
     )
 
 
+def _parse_llm_json_object(raw: str) -> dict[str, Any]:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        if text.startswith("```json"):
+            text = text[7:]
+        else:
+            text = text[3:]
+        text = text.strip()
+        if text.endswith("```"):
+            text = text[:-3].strip()
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise json.JSONDecodeError("LLM JSON 不是对象", text, 0)
+    return data
+
+
+def _parse_json_from_completion(response: Any, result_text: str) -> dict[str, Any]:
+    last_exc: json.JSONDecodeError | None = None
+    for raw in (result_text, _reasoning_content(response.choices[0].message)):
+        if not (raw or "").strip():
+            continue
+        try:
+            return _parse_llm_json_object(raw)
+        except json.JSONDecodeError as exc:
+            last_exc = exc
+    if last_exc is not None:
+        raise last_exc
+    raise json.JSONDecodeError("LLM JSON 为空", result_text or "", 0)
+
+
 def invoke_json_llm_with_compliance(
     *,
     client: Any,
@@ -212,16 +242,41 @@ def invoke_json_llm_with_compliance(
     if response_format:
         create_kwargs["response_format"] = response_format
 
-    response, result_text, tokens_used = _complete_json_text(
-        client=client,
-        create_kwargs=create_kwargs,
-        model=model,
-        kind=kind,
-        profile=profile,
-        task=task,
-    )
+    kwargs = dict(create_kwargs)
+    tokens_used = 0
+    response = None
+    result: dict[str, Any] | None = None
+    last_exc: json.JSONDecodeError | None = None
+    for attempt in range(EMPTY_CONTENT_MAX_ATTEMPTS):
+        response, result_text, used = _complete_json_text(
+            client=client,
+            create_kwargs=kwargs,
+            model=model,
+            kind=kind,
+            profile=profile,
+            task=task,
+        )
+        tokens_used += used
+        try:
+            result = _parse_json_from_completion(response, result_text)
+            break
+        except json.JSONDecodeError as exc:
+            last_exc = exc
+            snippet = (result_text or "")[:160]
+            logger.warning(
+                "LLM JSON parse failed attempt={}/{} err={} snippet={!r}",
+                attempt + 1,
+                EMPTY_CONTENT_MAX_ATTEMPTS,
+                exc,
+                snippet,
+            )
+            if _finish_reason(response.choices[0]) == "length":
+                current = int(kwargs.get("max_tokens") or 0)
+                kwargs["max_tokens"] = min(max(current * 2, current + 4096), MAX_TOKENS_CAP)
+    if result is None:
+        assert last_exc is not None
+        raise last_exc
 
-    result = json.loads(result_text)
     compliance = validate_llm_result(result, registry=active)
     compliance.tokens_used = tokens_used
     if (
@@ -237,7 +292,7 @@ def invoke_json_llm_with_compliance(
         )
         retry_kwargs = dict(create_kwargs)
         retry_kwargs["messages"] = retry_messages
-        _, retry_text, retry_tokens = _complete_json_text(
+        retry_response, retry_text, retry_tokens = _complete_json_text(
             client=client,
             create_kwargs=retry_kwargs,
             model=model,
@@ -247,7 +302,7 @@ def invoke_json_llm_with_compliance(
         )
         tokens_used += retry_tokens
         if retry_text:
-            result = json.loads(retry_text)
+            result = _parse_json_from_completion(retry_response, retry_text)
             compliance = validate_llm_result(result, registry=active)
             compliance.retried = True
             compliance.tokens_used = tokens_used

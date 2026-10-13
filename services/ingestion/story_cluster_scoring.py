@@ -27,6 +27,67 @@ def score_pair_rule(article: IngestedArticle, other: IngestedArticle) -> float:
     return score_pair(article, other)
 
 
+def _blend_rule_embedding(
+    rule_score: float,
+    embed_score: float,
+    embed_cfg: dict[str, Any],
+    *,
+    weights_key: str = "default",
+) -> tuple[float, str]:
+    if not embed_cfg.get("enabled", True):
+        return rule_score, "rule"
+    if weights_key == "refine":
+        refine = embed_cfg.get("refine") or {}
+        rule_weight = float(refine.get("rule_weight", 0.42))
+        embed_weight = float(refine.get("embedding_weight", 0.58))
+    else:
+        rule_weight = float(embed_cfg.get("rule_weight", 0.55))
+        embed_weight = float(embed_cfg.get("embedding_weight", 0.45))
+    blended = rule_score * rule_weight + embed_score * embed_weight
+    return blended, "rule+embedding"
+
+
+def _maybe_refine_embedding(
+    article: IngestedArticle,
+    other: IngestedArticle,
+    *,
+    rule_score: float,
+    blended: float,
+    embed_score: float,
+    cluster_method: str,
+    cfg: dict[str, Any],
+    threshold: float,
+    gray_low: float,
+) -> tuple[float, float, str]:
+    embed_cfg = cfg.get("embedding") or {}
+    refine = embed_cfg.get("refine") or {}
+    if not refine.get("enabled", True):
+        return blended, embed_score, cluster_method
+
+    refine_low = float(refine.get("blended_low", gray_low - 0.03))
+    refine_high = float(refine.get("blended_high", threshold + 0.08))
+    in_band = refine_low <= blended <= refine_high
+    below_threshold = gray_low <= blended < threshold
+    if not (in_band or below_threshold):
+        return blended, embed_score, cluster_method
+
+    method = str(refine.get("method", "local")).lower()
+    refined_embed = embedding_similarity(article, other, config=cfg, method=method)
+    if refined_embed <= 0:
+        return blended, embed_score, cluster_method
+
+    refined_blended, _ = _blend_rule_embedding(
+        rule_score,
+        refined_embed,
+        embed_cfg,
+        weights_key="refine",
+    )
+    if refined_blended >= blended:
+        suffix = "local" if method == "local" else method
+        return refined_blended, refined_embed, f"rule+embedding+{suffix}"
+    return blended, embed_score, cluster_method
+
+
 def evaluate_pair_match(
     article: IngestedArticle,
     other: IngestedArticle,
@@ -41,14 +102,18 @@ def evaluate_pair_match(
     embed_score = embedding_similarity(article, other, config=cfg)
 
     embed_cfg = cfg.get("embedding") or {}
-    if embed_cfg.get("enabled", True):
-        rule_weight = float(embed_cfg.get("rule_weight", 0.55))
-        embed_weight = float(embed_cfg.get("embedding_weight", 0.45))
-        blended = rule_score * rule_weight + embed_score * embed_weight
-        cluster_method = "rule+embedding"
-    else:
-        blended = rule_score
-        cluster_method = "rule"
+    blended, cluster_method = _blend_rule_embedding(rule_score, embed_score, embed_cfg)
+    blended, embed_score, cluster_method = _maybe_refine_embedding(
+        article,
+        other,
+        rule_score=rule_score,
+        blended=blended,
+        embed_score=embed_score,
+        cluster_method=cluster_method,
+        cfg=cfg,
+        threshold=threshold,
+        gray_low=gray_low,
+    )
 
     if blended >= threshold:
         return PairMatchResult(

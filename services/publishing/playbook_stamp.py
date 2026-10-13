@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 _TRACKED = {"playbook", "edited"}
-_FALLBACK = {"fact_gate_fallback", "generation_fallback"}
+_FALLBACK = {"fact_gate_fallback", "generation_fallback", "regenerated"}
 
 
 def playbook_source_from_draft(data: dict | None) -> dict:

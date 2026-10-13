@@ -13,6 +13,7 @@ from services.ingestion.worker import (
     request_ingestion_schedule_reload,
 )
 from src.db.engine import get_session_factory, init_db
+from src.db.models.ingestion import IngestionJob, IngestionSource
 
 
 def _reset_db_engine() -> None:
@@ -112,3 +113,29 @@ def test_poll_jobs_consumes_schedule_reload_flag(db_session, tmp_path, monkeypat
         assert not SCHEDULE_RELOAD_FLAG.is_file()
     finally:
         worker.scheduler.shutdown(wait=False)
+
+
+def test_enqueue_due_sources_catches_never_run_source(db_session, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("AINEWS_ACTIVE_INDUSTRY_ID", DEFAULT_INDUSTRY_ID)
+    write_effective_cache(
+        DEFAULT_INDUSTRY_ID,
+        build_effective_config(DEFAULT_INDUSTRY_ID),
+        manifest_hash="test",
+    )
+    sync_sources_to_db(db_session)
+    source = db_session.get(IngestionSource, "aiera_articles")
+    assert source is not None
+    assert source.last_run_at is None
+    assert db_session.query(IngestionJob).filter_by(source_id="aiera_articles").count() == 0
+
+    worker = IngestionWorker(embedded=True)
+    worker._enqueue_due_sources()
+    db_session.expire_all()
+    jobs = db_session.query(IngestionJob).filter_by(source_id="aiera_articles").all()
+    assert len(jobs) == 1
+    assert jobs[0].job_type == "scheduled"
+    assert jobs[0].status == "pending"
+
+    worker._enqueue_due_sources()
+    db_session.expire_all()
+    assert db_session.query(IngestionJob).filter_by(source_id="aiera_articles").count() == 1

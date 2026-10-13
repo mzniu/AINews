@@ -15,23 +15,12 @@ if (-not (Test-Path $InstallerPath)) {
     throw "Installer not found: $InstallerPath"
 }
 
-& (Join-Path $PSScriptRoot "stop-embedded-postgres.ps1")
-& (Join-Path $PSScriptRoot "stop-ainews-elevated.ps1")
-Start-Sleep -Seconds 2
+& (Join-Path $PSScriptRoot "ensure-ainews-stopped-for-install.ps1") -ExePaths @(
+    (Join-Path $InstallDir "ainews-desktop.exe"),
+    (Join-Path $env:LOCALAPPDATA "AINews\ainews-desktop.exe")
+)
 
 $launchExe = Join-Path $InstallDir "ainews-desktop.exe"
-if (Test-Path $launchExe) {
-    Write-Host "Waiting for $launchExe to be unlocked..."
-    for ($i = 0; $i -lt 15; $i++) {
-        try {
-            $fs = [System.IO.File]::Open($launchExe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-            $fs.Close()
-            break
-        } catch {
-            Start-Sleep -Seconds 1
-        }
-    }
-}
 
 Write-Host "Installing AINews $AppVersion to $InstallDir ..."
 $proc = Start-Process -FilePath $InstallerPath -ArgumentList "/S", "/D=$InstallDir" -Verb RunAs -Wait -PassThru

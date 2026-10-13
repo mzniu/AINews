@@ -141,3 +141,51 @@ def test_update_job_platforms_adds_and_removes(db_session, tmp_path):
     db_session.commit()
     assert len(add_back["created"]) == 1
     assert add_back["created"][0]["platform"] == "kuaishou"
+
+
+def test_update_job_platforms_dedupes_duplicate_platform_jobs(db_session, tmp_path):
+    article = IngestedArticle(
+        id="art_dup",
+        source_id="src1",
+        canonical_url="https://example.com/dup",
+        title="重复平台",
+        score_grade="S",
+        score_total=90.0,
+        generated_video_path=_seed_video(tmp_path, "art_dup"),
+        video_draft_json=json.dumps({"main_line1": "重复平台"}, ensure_ascii=False),
+    )
+    db_session.add(article)
+    acc = _add_account(db_session, account_id="acc_wx1", platform="wechat_channels")
+    acc2 = _add_account(db_session, account_id="acc_wx2", platform="wechat_channels")
+    db_session.flush()
+    video = article.generated_video_path
+    job1 = PublishJob(
+        account_id=acc.id,
+        video_path=video,
+        title="重复平台",
+        source_type="ingestion",
+        source_id="art_dup",
+        status="pending",
+    )
+    job2 = PublishJob(
+        account_id=acc2.id,
+        video_path=video,
+        title="重复平台",
+        source_type="ingestion",
+        source_id="art_dup",
+        status="pending",
+    )
+    db_session.add_all([job1, job2])
+    db_session.commit()
+
+    result = update_job_platforms(db_session, job1.id, ["wechat_channels"])
+    db_session.commit()
+
+    assert result["deduped_platforms"] == ["wechat_channels"]
+    active = (
+        db_session.query(PublishJob)
+        .filter(PublishJob.source_id == "art_dup", PublishJob.status.in_(("pending", "uploading")))
+        .all()
+    )
+    assert len(active) == 1
+    assert db_session.get(PublisherAccount, active[0].account_id).platform == "wechat_channels"

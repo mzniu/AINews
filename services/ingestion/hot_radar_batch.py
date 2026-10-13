@@ -16,7 +16,8 @@ from services.ingestion.hot_radar_matching import (
     match_urls,
     score_title_pair_with_embedding,
 )
-from services.ingestion.hot_radar_service import HotRadarMatch, _TOPHUB_SOURCE, get_latest_snapshot
+from services.ingestion.hot_radar_boards import board_snapshot_key, source_for_board_key
+from services.ingestion.hot_radar_service import HotRadarMatch, get_latest_snapshot
 from services.ingestion.hot_radar_settings import enabled_boards, load_hot_radar_config
 from services.ingestion.story_cluster import load_entity_names
 from src.db.models.ingestion import HotRadarArticleMatch, HotRadarItem, IngestedArticle
@@ -90,7 +91,7 @@ def evaluate_pair(
         return None
 
     effective_rank = compute_effective_rank(item.rank, confidence, config=match_cfg)
-    hashid = str(board.get("hashid") or "")
+    _source, board_key = board_snapshot_key(board)
     return MatchCandidate(
         rank=item.rank,
         effective_rank=effective_rank,
@@ -100,8 +101,8 @@ def evaluate_pair(
         hot_title=item.title,
         hot_url=item.url,
         match_method=method,
-        board=hashid,
-        board_id=str(board.get("id") or hashid),
+        board=board_key,
+        board_id=str(board.get("id") or board_key),
         board_name=str(board.get("name") or ""),
         board_display=str(board.get("display") or ""),
         snapshot_id=item.snapshot_id,
@@ -127,8 +128,8 @@ def find_best_match_for_article(
     cfg = config or load_hot_radar_config()
     candidates: list[MatchCandidate] = []
     for board in enabled_boards(cfg):
-        hashid = str(board.get("hashid") or "")
-        snapshot = get_latest_snapshot(db, source=_TOPHUB_SOURCE, board=hashid)
+        source, board_key = board_snapshot_key(board)
+        snapshot = get_latest_snapshot(db, source=source, board=board_key)
         if snapshot is None or snapshot.item_count <= 0 or snapshot.error_message:
             continue
         items = db.query(HotRadarItem).filter_by(snapshot_id=snapshot.id).all()
@@ -272,6 +273,7 @@ def get_persisted_match(db: Session, article_id: str) -> HotRadarArticleMatch | 
 
 def match_candidate_to_hot_radar_match(candidate: MatchCandidate | HotRadarArticleMatch) -> HotRadarMatch:
     if isinstance(candidate, HotRadarArticleMatch):
+        board_key = candidate.board_hashid
         return HotRadarMatch(
             rank=candidate.effective_rank or candidate.rank,
             heat_label=candidate.heat_label,
@@ -279,8 +281,8 @@ def match_candidate_to_hot_radar_match(candidate: MatchCandidate | HotRadarArtic
             hot_title=candidate.hot_title,
             hot_url=candidate.hot_url,
             match_method=candidate.match_method,
-            board=candidate.board_hashid,
-            source=_TOPHUB_SOURCE,
+            board=board_key,
+            source=source_for_board_key(board_key),
             board_id=candidate.board_id,
             board_name="",
             board_display="",
@@ -288,6 +290,7 @@ def match_candidate_to_hot_radar_match(candidate: MatchCandidate | HotRadarArtic
             effective_rank=candidate.effective_rank or candidate.rank,
             inherited_from_article_id=candidate.inherited_from_article_id,
         )
+    board_key = candidate.board
     return HotRadarMatch(
         rank=candidate.effective_rank,
         heat_label=candidate.heat_label,
@@ -295,8 +298,8 @@ def match_candidate_to_hot_radar_match(candidate: MatchCandidate | HotRadarArtic
         hot_title=candidate.hot_title,
         hot_url=candidate.hot_url,
         match_method=candidate.match_method,
-        board=candidate.board,
-        source=_TOPHUB_SOURCE,
+        board=board_key,
+        source=source_for_board_key(board_key),
         board_id=candidate.board_id,
         board_name=candidate.board_name,
         board_display=candidate.board_display,

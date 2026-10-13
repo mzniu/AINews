@@ -14,6 +14,11 @@ language:
       temperature: 0.7
       enabled: true
 
+speech:
+  active_id: null
+  profiles: []
+  # 本地 Fun-ASR 不写在这里：到系统配置下载到 data/funasr，测试通过后自动启用。
+
 vision:
   active_id: qwen_vl_max
   profiles:

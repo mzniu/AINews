@@ -64,6 +64,7 @@ config/article_scoring.local.yaml
 config/image_scoring.local.yaml
 config/render_templates.local.yaml
 config/content_prompts.local.yaml
+config/default_copy_playbook.local.yaml
 config/hot_radar.local.yaml
 config/desktop_runtime.local.yaml
 desktop/scripts/oss-upload.local.env

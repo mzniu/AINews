@@ -255,12 +255,13 @@ def maybe_enqueue_auto_publish_jobs(
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create one pending publish job per active platform account. Never raises."""
+    from services.publishing.candidate_queue import evaluate_article_candidates
+
     active_config = config or load_scoring_config()
+    candidates = evaluate_article_candidates(session, article, active_config)
     if bool(active_config.get("publish_policy", {}).get("enabled", False)):
-        from services.publishing.candidate_queue import evaluate_article_candidates
         from services.publishing.rollout_guard import platform_kill_switch_active
 
-        result = evaluate_article_candidates(session, article, active_config)
         policy = active_config.get("publish_policy") or {}
         killed = [
             platform
@@ -275,10 +276,17 @@ def maybe_enqueue_auto_publish_jobs(
                 config=active_config,
                 platforms=set(killed),
             )
-            return {**result, "legacy_fallback": legacy}
-        return result
+            return {**candidates, "legacy_fallback": legacy}
+        return candidates
 
-    return _enqueue_legacy_jobs(session, article, config=active_config)
+    legacy = _enqueue_legacy_jobs(session, article, config=active_config)
+    if candidates.get("candidates"):
+        return {
+            **legacy,
+            "candidate_evaluation": True,
+            "candidates": candidates.get("candidates") or [],
+        }
+    return legacy
 
 
 def _enqueue_legacy_jobs(

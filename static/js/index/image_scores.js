@@ -21,6 +21,9 @@
             cover_fit_score: img.cover_fit_score ?? null,
             figure_prominence_score: img.figure_prominence_score ?? null,
             flash_fit_score: img.flash_fit_score ?? null,
+            spread_score: img.spread_score ?? img.relevance_score ?? null,
+            frame_verdict: img.frame_verdict ?? null,
+            intended_message: img.intended_message ?? null,
             orientation: img.orientation ?? null,
             is_animated: img.is_animated === true,
             caption: img.caption ?? null,
@@ -48,18 +51,23 @@
     function buildImageScoreBadgesHtml(img) {
         const parts = [];
         if (img.relevance_grade) {
-            const score = img.relevance_score != null ? Math.round(img.relevance_score) : '';
-            const label = score !== '' ? `${img.relevance_grade} ${score}` : img.relevance_grade;
-            parts.push(`<span class="isb isb-grade isb-${String(img.relevance_grade).toLowerCase()}">${label}</span>`);
+            parts.push(`<span class="isb isb-grade isb-${String(img.relevance_grade).toLowerCase()}" title="选题档">选题${img.relevance_grade}</span>`);
         }
-        if (img.flash_fit_score != null) {
+        const spread = img.spread_score ?? img.relevance_score;
+        if (spread != null && (img.frame_verdict || img.spread_score != null)) {
+            parts.push(`<span class="isb isb-flash" title="9:16 成片传播分，可读性加权不是爆款预测">传播 ${Math.round(spread)}</span>`);
+        } else if (img.flash_fit_score != null) {
             parts.push(`<span class="isb isb-flash" title="短视频主画面适配">主画面 ${Math.round(img.flash_fit_score)}</span>`);
+            if (img.cover_fit_score != null) {
+                parts.push(`<span class="isb isb-cover" title="封面适配度">封面 ${Math.round(img.cover_fit_score)}</span>`);
+            }
+            if (img.figure_prominence_score != null) {
+                parts.push(`<span class="isb isb-figure" title="人物突出度">人物 ${Math.round(img.figure_prominence_score)}</span>`);
+            }
         }
-        if (img.cover_fit_score != null) {
-            parts.push(`<span class="isb isb-cover" title="封面适配度">封面 ${Math.round(img.cover_fit_score)}</span>`);
-        }
-        if (img.figure_prominence_score != null) {
-            parts.push(`<span class="isb isb-figure" title="人物突出度">人物 ${Math.round(img.figure_prominence_score)}</span>`);
+        const verdictText = { readable: '成片清楚', fixable: '能靠裁切', weak_for_spread: '不适合硬发' }[img.frame_verdict];
+        if (verdictText) {
+            parts.push(`<span class="isb isb-cover" title="9:16 Chronicle 判断">${verdictText}</span>`);
         }
         if (img.is_animated) {
             parts.push('<span class="isb isb-animated" title="动图/GIF，短视频优先">动图</span>');

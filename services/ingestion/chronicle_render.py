@@ -119,6 +119,16 @@ def _summary_max_lines(*, summary_y: int, footer_y: int, font_size: int, bottom_
     return max(1, available // step)
 
 
+def _summary_font_at_size(size: int, summary_font_id: str | None) -> ImageFont.ImageFont:
+    _, _, font = _load_fonts(
+        None,
+        title_font_size=size,
+        summary_font_size=size,
+        summary_font_id=summary_font_id,
+    )
+    return font
+
+
 def _prepare_summary_lines(
     draw: ImageDraw.ImageDraw,
     footer: str,
@@ -128,10 +138,11 @@ def _prepare_summary_lines(
     footer_y: int,
     preferred_font_size: int,
     min_font_size: int = 28,
+    summary_font_id: str | None = None,
 ) -> tuple[ImageFont.ImageFont, list[str], int]:
     font_size = max(min_font_size, int(preferred_font_size))
     while font_size >= min_font_size:
-        font = _truetype(font_size)
+        font = _summary_font_at_size(font_size, summary_font_id)
         lines = _wrap_line(footer, font, max_width, draw)
         budget = _summary_max_lines(summary_y=summary_y, footer_y=footer_y, font_size=font_size)
         if len(lines) <= budget:
@@ -139,7 +150,7 @@ def _prepare_summary_lines(
         if font_size <= min_font_size:
             return font, lines[:budget], font_size
         font_size -= 2
-    font = _truetype(min_font_size)
+    font = _summary_font_at_size(min_font_size, summary_font_id)
     lines = _wrap_line(footer, font, max_width, draw)
     budget = _summary_max_lines(summary_y=summary_y, footer_y=footer_y, font_size=min_font_size)
     return font, lines[:budget], min_font_size
@@ -334,6 +345,7 @@ def build_summary_layout(
         summary_y=summary_y,
         footer_y=footer_y,
         preferred_font_size=summary_font_size,
+        summary_font_id=typo.get("summary_font_id"),
     )
     line_gap = max(6, int(round(summary_font_size * 0.28)))
     return SummaryLayout(

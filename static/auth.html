@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AINews · 登录</title>
     <link rel="icon" type="image/png" href="brand/ainews-mark.png?v=20260914">
-    <link rel="stylesheet" href="/static/css/design-system/fonts.css">
-    <link rel="stylesheet" href="/static/css/design-system/tokens.css">
+    <link rel="stylesheet" href="css/design-system/fonts.css">
+    <link rel="stylesheet" href="css/design-system/tokens.css">
     <script src="/js/shared/theme.js?v=20260917"></script>
     <style>
         :root {
@@ -34,6 +34,9 @@
             --muted: #a8b4d4;
         }
         * { box-sizing: border-box; }
+        html {
+            background: #0f172a;
+        }
         body {
             margin: 0;
             min-height: 100vh;
@@ -387,7 +390,7 @@
     </style>
 </head>
 <body>
-    <div class="card" id="auth-card">
+    <div class="card" id="auth-card" hidden>
         <div class="brand">
             <img src="brand/ainews-mark.png?v=20260914" alt="" width="32" height="32">
             <h1>AINews</h1>
@@ -469,7 +472,7 @@
         </div>
     </div>
 
-    <div id="startup-loading" class="startup-loading" hidden role="dialog" aria-modal="true" aria-labelledby="startup-title" aria-describedby="startup-status">
+    <div id="startup-loading" class="startup-loading" role="dialog" aria-modal="true" aria-labelledby="startup-title" aria-describedby="startup-status">
         <div id="startup-body" class="startup-loading-inner">
             <div class="ripple-logo-wrap" aria-hidden="true">
                 <span class="ripple-ring"></span>

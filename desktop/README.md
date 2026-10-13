@@ -66,9 +66,20 @@ Manual Nuitka-only step: `.\desktop\scripts\build-nuitka-pilot.ps1`
 
 **First-run downloads:** Desktop bundles use `requirements-desktop-bundle.txt` (no torch/LaMa). On first launch, the app downloads ML extras (`pip install --user` from `requirements-desktop-extras.txt`) and Playwright Chromium to `%APPDATA%\\AINews\\playwright-browsers`. Progress is shown on the login startup overlay.
 
-**Installer policy:** Ship **standard Tauri NSIS** only (`AINews_x.y.z_x64-setup.exe` under `target/release/bundle/nsis/` and `desktop/dist/`). Use `build-release-update.ps1 -IncludeEmbeddedPostgres` for release builds (loads signing key + runs fast build). `build-release-fast.ps1` **does not** fall back to 7z SFX. Local install: `install-dist-once.ps1` (expects NSIS in `dist/`).
+**Installer policy:** Ship **standard Tauri NSIS** only (`AINews_x.y.z_x64-setup.exe` under `target/release/bundle/nsis/` and `desktop/dist/`). Use `build-release-update.ps1 -IncludeEmbeddedPostgres` for release builds (loads signing key + runs fast build). `build-release-fast.ps1` **does not** fall back to 7z SFX.
 
-**NSIS size limit:** makensis cannot pack more than **2GB uncompressed** `bundle-resources`. Keep the staged bundle under that limit (`prune-bundled-payload.ps1`; slim desktop requirements, no torch in bundle). If bundle fails, run `upgrade-tauri-nsis.ps1` and `bundle-nsis-clean.ps1` — do not substitute SFX for NSIS. `package-portable.ps1` / `build-setup-sfx.ps1` are for manual debugging only.
+**Upgrade on this PC (avoid “Error opening file for writing ainews-desktop.exe”):** AINews keeps running in the **system tray** after you close the window. Do **not** run the setup `.exe` while it is still running.
+
+```powershell
+# Recommended — stop tray + backend, wait for unlock, then install (UAC once)
+.\desktop\scripts\upgrade-ainews.ps1
+
+# Same helpers are copied to desktop\dist\ after each build
+```
+
+If you must use the GUI installer: tray icon → **Quit**, then run setup. Or run `stop-ainews-elevated.ps1` (accept UAC) first.
+
+**NSIS size limit:** makensis cannot pack more than **2GB uncompressed** `bundle-resources`. Do **not** ship `app/remotion/node_modules` (first-run `npm ci` installs deps under `%APPDATA%\AINews\runtime\remotion-project`); `stage-app-bundle-copy.ps1` and `prune-bundled-payload.ps1` strip it. Keep the rest under the limit (slim desktop requirements, no torch in bundle). If bundle still fails, run `upgrade-tauri-nsis.ps1` and `bundle-nsis-clean.ps1` — do not substitute SFX for NSIS. `package-portable.ps1` / `build-setup-sfx.ps1` are for manual debugging only.
 
 **Still on disk after install:** `static/` (HTML/JS), `config/` templates, `remotion/` (npm project), and third-party `.py` under `bundle-resources/python/Lib/site-packages`. Only **application** Python under `app/` is compiled and stripped.
 

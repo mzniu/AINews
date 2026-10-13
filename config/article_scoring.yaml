@@ -6,7 +6,8 @@ policy_version: 1
 industry_bonus:
   max_total_points: 8
 
-# 后续平台候选与预算调度使用。默认关闭，仅保留影子评估配置。
+# 后续平台候选与预算调度使用。默认关闭，不自动派发。
+# 关闭时仍会把行业 S 或传播 S 写入候选库，优先级按行业分与传播分各 50%。
 publish_policy:
   policy_version: 1
   enabled: false
@@ -167,6 +168,8 @@ viral_scoring:
     multi_source:
       min_articles: 2
       points: 6
+      extra_per_article: 4
+      max_points: 22
     all_motives_present:
       min_score: 5.0
       points: 8
@@ -264,12 +267,15 @@ penalties:
     points: -6
     exempt_when:
       timeliness_score_gte: 9
-      breaking_news_signals: [裁员, 离职, 被曝, 叫停, 收购, 买走]
+      hot_radar_max_rank: 15
+      breaking_news_signals: [裁员, 离职, 被曝, 叫停, 收购, 买走, 辟谣, 网传, 假视频]
       breaking_news_prominence_gte: 8.0
       breaking_news_timeliness_gte: 8.0
   off_topic:
     max_relevance_score: 5
     points: -12
+    hot_radar_soft_penalty_max_rank: 15
+    hot_radar_soft_penalty_points: -4
     exempt_public_issue: true
 
 event_tension_signals:
@@ -465,7 +471,7 @@ marketing_signals:
   - 加微信
   - 免费领取课程
 
-# S 级或 ≥80 分：异步媒体流水线（配图+文案+出片）
+# 行业 S / ≥80 分，或传播 S：异步媒体流水线（配图+文案+出片）
 post_score_automation:
   enabled: true
   skip_if_done: true
@@ -480,6 +486,7 @@ post_score_automation:
     trigger:
       min_grade: S
       min_score: 80
+      min_viral_grade: S
       logic: or
     score_images: true
     generate_content: true

@@ -32,6 +32,7 @@ def load_image_intake_config(config: dict[str, Any] | None = None) -> dict[str, 
         "bad_url_hints": list(intake.get("bad_url_hints") or prefilter.get("bad_url_hints") or []),
         "url_hint_hard_reject": bool(intake.get("url_hint_hard_reject", True)),
         "on_hard_reject_delete_file": bool(intake.get("on_hard_reject_delete_file", True)),
+        "qrcode_detect": bool(intake.get("qrcode_detect", True)),
     }
 
 
@@ -150,6 +151,17 @@ def screen_image_intake(
                 detail=token,
             )
 
+    if rules.get("qrcode_detect", True):
+        from services.ingestion.image_qrcode_detect import image_contains_qrcode
+
+        if image_contains_qrcode(path):
+            return IntakeScreenResult(
+                passed=False,
+                hard_reject=False,
+                reason="qrcode",
+                detail="opencv",
+            )
+
     return IntakeScreenResult(passed=True, hard_reject=False)
 
 
@@ -202,6 +214,12 @@ def process_post_download_intake(
 
     reason = (result.reason or "unknown")[:64]
     fields["screen_reason"] = reason
+    if result.reason == "qrcode":
+        fields["screen_status"] = "unavailable"
+        fields["download_status"] = "rejected"
+        fields["local_path"] = local_path
+        return fields
+
     if result.hard_reject:
         apply_hard_reject_file_delete(local_path, result)
         fields["screen_status"] = "rejected"
@@ -247,6 +265,11 @@ def apply_intake_to_article_image_row(
         return result
 
     row.screen_reason = (result.reason or "unknown")[:64]
+    if result.reason == "qrcode":
+        row.screen_status = "unavailable"
+        row.download_status = "rejected"
+        return result
+
     if result.hard_reject:
         apply_hard_reject_file_delete(row.local_path, result)
         row.screen_status = "rejected"

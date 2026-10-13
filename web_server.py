@@ -84,6 +84,7 @@ from api.routes.industry_routes import me_router as industry_me_router
 from api.routes.industry_routes import router as industry_router
 from api.routes.copy_agent_routes import router as copy_agent_router
 from api.routes.wechat_channels_download_routes import router as wechat_channels_download_router
+from api.routes.viral_ref_routes import router as viral_ref_router
 from src.utils.config import Config
 from src.utils.uvicorn_workers import effective_uvicorn_workers
 
@@ -167,6 +168,7 @@ app.include_router(industry_router)
 app.include_router(industry_me_router)
 app.include_router(copy_agent_router)
 app.include_router(wechat_channels_download_router)
+app.include_router(viral_ref_router)
 # main_routes 放在最后，避免被其他路由覆盖，并添加 API 前缀
 logger.info("main_router: {}", main_router)
 app.include_router(main_router)

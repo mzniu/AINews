@@ -49,6 +49,8 @@ def test_finance_macro_pack_differs_from_tech_ai(tmp_path, monkeypatch: pytest.M
 
     assert macro["industry_id"] == "finance/macro"
     assert "qq_news_fx" in _enabled_source_ids(macro)
+    assert "qq_news_tech" in _enabled_source_ids(tech)
+    assert "qq_news_fx" not in _enabled_source_ids(tech)
     assert "kr36_ai" in _enabled_source_ids(tech)
     assert "kr36_ai" not in _enabled_source_ids(macro)
 

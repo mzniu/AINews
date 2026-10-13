@@ -40,6 +40,7 @@ def resolve_should_run_llm_review(
     rule_total: float,
     use_llm: bool,
     auto_llm_for_sa: bool,
+    viral_grade: str | None = None,
 ) -> bool:
     """Whether to call LLM score review after rule scoring."""
     if use_llm:
@@ -53,11 +54,19 @@ def resolve_should_run_llm_review(
         final_grade=rule_grade,
         final_total=rule_total,
         config=cfg,
+        viral_grade=viral_grade,
     ):
         return False
     min_grade = llm_cfg.get("min_grade")
     if min_grade and not grade_meets_minimum(rule_grade, str(min_grade)):
-        return False
+        viral_only = should_run_media_pipeline(
+            final_grade="D",
+            final_total=0.0,
+            config=cfg,
+            viral_grade=viral_grade,
+        )
+        if not viral_only:
+            return False
     return True
 
 
@@ -69,17 +78,20 @@ def resolve_post_score_automation_eligible(
     final_grade: str,
     final_total: float,
     llm_payload: dict[str, Any] | None,
+    viral_grade: str | None = None,
 ) -> tuple[bool, str | None]:
     """Gate media pipeline enqueue on rule + optional LLM review."""
     rule_met_trigger = should_run_media_pipeline(
         final_grade=rule_grade,
         final_total=rule_total,
         config=cfg,
+        viral_grade=viral_grade,
     )
     post_met_trigger = should_run_media_pipeline(
         final_grade=final_grade,
         final_total=final_total,
         config=cfg,
+        viral_grade=viral_grade,
     )
     llm_cfg = _auto_llm_config(cfg)
     strict_llm_gate = bool(llm_cfg.get("enabled")) and rule_met_trigger
@@ -314,6 +326,7 @@ def apply_score_to_article(
         rule_total=rule_total,
         use_llm=use_llm,
         auto_llm_for_sa=auto_llm_for_sa,
+        viral_grade=viral_result.grade,
     )
 
     if should_llm:
@@ -360,6 +373,7 @@ def apply_score_to_article(
         final_grade=final_grade,
         final_total=final_total,
         llm_payload=llm_payload,
+        viral_grade=viral_result.grade,
     )
     if automation_eligible:
         automation = maybe_run_post_score_automation(

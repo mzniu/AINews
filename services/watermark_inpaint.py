@@ -24,7 +24,11 @@ def get_lama_model():
     """获取LaMa去水印模型实例。先尝试 CUDA，失败则回退到 CPU。"""
     import os
 
-    import torch
+    try:
+        import torch
+    except ImportError as e:
+        logger.warning(f"PyTorch 未安装: {e}，使用模拟实现")
+        return _make_mock_lama()
 
     try:
         from simple_lama_inpainting import SimpleLama

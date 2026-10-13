@@ -14,6 +14,7 @@ from services.ingestion.image_scorer import load_image_scoring_config
 from services.model_config.registry import get_vision_client
 
 _JSON_BLOCK_RE = re.compile(r"\{[\s\S]*\}")
+_JSON_ARRAY_RE = re.compile(r"\[[\s\S]*\]")
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*([\s\S]*?)\s*```$", re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 
@@ -38,15 +39,65 @@ def _fix_trailing_commas(text: str) -> str:
     return current
 
 
+def _close_truncated_json(text: str) -> str | None:
+    """Best-effort close of a truncated JSON object/array so editorial can still parse."""
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "{[":
+        return None
+    in_str = False
+    escape = False
+    stack: list[str] = []
+    for char in stripped:
+        if in_str:
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == '"':
+                in_str = False
+            continue
+        if char == '"':
+            in_str = True
+            continue
+        if char in "{[":
+            stack.append("}" if char == "{" else "]")
+        elif char in "}]":
+            if not stack or stack[-1] != char:
+                return None
+            stack.pop()
+    if in_str:
+        stripped += '"'
+    cut = stripped.rstrip()
+    if cut.endswith(","):
+        cut = cut[:-1]
+    if not stack:
+        return cut
+    return cut + "".join(reversed(stack))
+
+
+def _as_json_dict(data: Any) -> dict[str, Any] | None:
+    if isinstance(data, dict):
+        return data
+    if isinstance(data, list):
+        return {"images": [item for item in data if isinstance(item, dict)]}
+    return None
+
+
 def _load_json_payload(text: str) -> dict[str, Any] | None:
     cleaned = _strip_code_fence(text)
     if not cleaned:
         return None
 
     candidates = [cleaned]
-    match = _JSON_BLOCK_RE.search(cleaned)
-    if match:
-        candidates.append(match.group(0))
+    obj_match = _JSON_BLOCK_RE.search(cleaned)
+    if obj_match:
+        candidates.append(obj_match.group(0))
+    arr_match = _JSON_ARRAY_RE.search(cleaned)
+    if arr_match:
+        candidates.append(arr_match.group(0))
+    repaired = _close_truncated_json(cleaned)
+    if repaired:
+        candidates.append(repaired)
 
     for candidate in candidates:
         variants = [candidate, _fix_trailing_commas(candidate)]
@@ -55,8 +106,9 @@ def _load_json_payload(text: str) -> dict[str, Any] | None:
                 data = json.loads(variant)
             except json.JSONDecodeError:
                 continue
-            if isinstance(data, dict):
-                return data
+            parsed = _as_json_dict(data)
+            if parsed is not None:
+                return parsed
     return None
 
 
@@ -81,12 +133,22 @@ def _build_prompt(
     keywords: list[str],
     content_excerpt: str | None,
     image_ids: list[str],
+    geometry_by_id: dict[str, dict] | None = None,
 ) -> str:
     kw = "、".join(keywords[:8]) if keywords else "无"
     ids = ", ".join(image_ids)
-    return f"""你是 AI 快讯短视频的配图编辑。目标成片为 **8–12 秒**，通常只选 **3–4 张主画面**（每张约 2–3 秒），**不要**章节标题图、小节过渡图、纯装饰分隔图。
-
-请评估以下图片在「当前文章」语境下，是否适合作为短视频主画面。
+    geom_lines = []
+    for sid in image_ids:
+        digest = (geometry_by_id or {}).get(sid) or {}
+        geom_lines.append(
+            f"- {sid}: primary_box={digest.get('primary_box')}, "
+            f"visual_center={digest.get('visual_center')}, "
+            f"palette={digest.get('palette')}, dual_peak={digest.get('dual_peak')}"
+        )
+    geom_block = "\n".join(geom_lines) if geom_lines else "无"
+    return f"""你是 AI 快讯短视频的配图编辑。目标成片为 **8–12 秒 9:16 Chronicle 画布**，通常只选 **3–4 张主画面**。
+评估分两层：选题（这张图能不能讲这篇稿）+ 意义层（四个画幅好不好读）。
+不要输出像素框。不要写「容易爆」「传播分」。构图术语必须点名画幅和画面零件。
 
 【文章】
 标题：{article_title}
@@ -97,46 +159,61 @@ def _build_prompt(
 【待评图片 ID】
 {ids}
 
-请对每张图输出 7 个维度（0-10 整数）：
-- topic_relevance：与文章主题相关度（核心事实/产品/事件）
-- info_value：信息价值（产品截图、数据图表、现场图 > 纯装饰）
-- visual_quality：画质可用性
-- flash_fit：**短视频主画面适配**（主体突出、信息密度适中、适合 2–3 秒一镜、非标题卡/过渡图）
-- cover_fit：是否适合作为封面缩略图（权重较低，仅作参考）
-- figure_prominence：重要人物/争议人物是否清晰出镜（无人物则低分）
-- compliance：合规（水印/广告/logo）
+【几何摘要（机器已测，坐标 0-1，勿改框）】
+{geom_block}
 
-**强烈不推荐**（可在 penalties 中标注）：
-- 章节标题、小节标题、目录、过渡装饰、纯文字大图 → reason: chapter_title 或 transition_decor
-- 与正文无关的插图、分隔线、页眉页脚装饰
+【画幅安全区】
+- 1:1 四边 6%
+- 4:5 上沿 8%
+- 9:16 社媒：上 11% / 下 20%；成片 Chronicle 另有标题带与摘要带
+- 16:9 左右 8%，中央 50% 必须保住
 
-横图更适合视频画幅；若画面本身为 GIF/动图或强动态内容，在 flash_fit 与 verdict 中体现优势。
-可附加 penalties 数组（reason + points）。reject=true 表示强烈不建议使用。
+选题层 0-10：topic_relevance / info_value / compliance。
+image_role 只能是 hero|evidence|chapter_title|transition_decor|logo|other。
+named_figure：仅当标题/摘要出现可指认人物且图中清晰出镜时写人名，否则 n/a。
 
-**输出要求（必须遵守）**：
-- 仅输出一个 JSON 对象，不要 Markdown、不要解释文字
-- 键名与字符串一律使用双引号，禁止尾随逗号
-- caption / verdict 中如有引号请转义
-- content_description 用于去重：需客观描述画面主体、场景、可见文字，避免主观评价
+per_aspect 四个画幅各六项，level 只能是 clear|ok|weak，why ≤40 字：
+focus, scale, safe_zone, contrast, narrative, density。
+composition_note ≤40 字，必须落到这个框（切手、字幕带、交叉点），禁止空讲黄金分割。
 
-只输出 JSON，格式：
+**强烈不推荐** penalties.reason：chapter_title / transition_decor / logo_only / ad_banner / off_topic。
+reject=true 表示强烈不建议使用。
+
+只输出一个 JSON 对象：
 {{
   "images": [
     {{
       "source_id": "图片ID",
-      "dimensions": {{
+      "editorial": {{
         "topic_relevance": {{"score": 8, "signals": ["信号"]}},
         "info_value": {{"score": 7, "signals": []}},
-        "visual_quality": {{"score": 9, "signals": []}},
-        "flash_fit": {{"score": 9, "signals": ["适合2-3秒主画面"]}},
-        "cover_fit": {{"score": 7, "signals": []}},
-        "figure_prominence": {{"score": 7, "signals": ["人物出镜"]}},
-        "compliance": {{"score": 9, "signals": []}}
+        "compliance": {{"score": 9, "signals": []}},
+        "image_role": "hero",
+        "named_figure": "n/a"
+      }},
+      "intended_message": "一句话：这张图在说什么",
+      "primary_subject": "主体",
+      "competing_subjects": [],
+      "gaze_or_gesture": "",
+      "color_attention": "",
+      "composition_note": "",
+      "per_aspect": {{
+        "1:1": {{
+          "focus": {{"level": "clear", "why": ""}},
+          "scale": {{"level": "ok", "why": ""}},
+          "safe_zone": {{"level": "clear", "why": ""}},
+          "contrast": {{"level": "clear", "why": ""}},
+          "narrative": {{"level": "ok", "why": ""}},
+          "density": {{"level": "ok", "why": ""}}
+        }},
+        "4:5": {{}},
+        "9:16": {{}},
+        "16:9": {{}}
       }},
       "penalties": [],
       "caption": "一句话配图标题",
-      "content_description": "客观描述画面主体、场景、关键文字与构图特征，用于识别重复图",
-      "verdict": "一句话配图建议（是否适合进 3–4 张主画面）",
+      "content_description": "客观描述画面主体、场景、关键文字，用于去重",
+      "verdict": "是否适合进 3–4 张主画面",
       "reject": false
     }}
   ]
@@ -159,6 +236,29 @@ def _encode_image_data_url(path: Path, *, max_edge_px: int = 1280) -> str:
     return f"data:image/jpeg;base64,{encoded}"
 
 
+def _looks_like_vl_item(data: dict[str, Any]) -> bool:
+    return any(
+        key in data
+        for key in ("source_id", "editorial", "dimensions", "per_aspect", "intended_message")
+    )
+
+
+def _coerce_scored_dim(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        raw_score = value.get("score")
+        try:
+            score = float(raw_score) if raw_score is not None else 0.0
+        except (TypeError, ValueError):
+            score = 0.0
+        signals = value.get("signals")
+        if not isinstance(signals, list):
+            signals = []
+        return {**value, "score": score, "signals": signals}
+    if isinstance(value, (int, float)):
+        return {"score": float(value), "signals": []}
+    return {"score": 0.0, "signals": []}
+
+
 def _parse_vl_response(raw: str, *, expected_ids: list[str]) -> list[dict[str, Any]]:
     data = _load_json_payload(raw or "")
     if data is None:
@@ -166,22 +266,81 @@ def _parse_vl_response(raw: str, *, expected_ids: list[str]) -> list[dict[str, A
         return []
 
     images = data.get("images")
+    if isinstance(images, dict):
+        images = [images]
     if not isinstance(images, list):
-        return []
+        images = [data] if _looks_like_vl_item(data) else []
 
+    items = [item for item in images if isinstance(item, dict)]
     by_id: dict[str, dict[str, Any]] = {}
-    for item in images:
-        if not isinstance(item, dict):
-            continue
+    unmatched: list[dict[str, Any]] = []
+    expected = {str(sid) for sid in expected_ids}
+    for item in items:
         sid = str(item.get("source_id") or "").strip()
-        if sid:
+        if sid and sid in expected:
             by_id[sid] = item
+        else:
+            unmatched.append(item)
 
     out: list[dict[str, Any]] = []
+    leftover = list(unmatched)
     for sid in expected_ids:
-        if sid in by_id:
-            out.append(by_id[sid])
+        item = by_id.get(sid)
+        if item is None and leftover:
+            item = dict(leftover.pop(0))
+            item["source_id"] = sid
+        if item is None:
+            continue
+        out.append(_normalize_vl_item(item))
     return out
+
+
+def _normalize_vl_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Map legacy 7-dim payloads into editorial + empty per_aspect."""
+    dims = dict(item.get("dimensions") or {})
+    editorial = dict(item.get("editorial") or {})
+    if "info_value" not in editorial and "information_value" in editorial:
+        editorial["info_value"] = editorial.get("information_value")
+    if "info_value" not in dims and "information_value" in dims:
+        dims["information_value"] = dims.get("information_value")
+        dims["info_value"] = dims.get("information_value")
+    penalties = {str(row.get("reason") or "") for row in (item.get("penalties") or [])}
+    role = editorial.get("image_role")
+    if not role:
+        role = "hero"
+        if "chapter_title" in penalties:
+            role = "chapter_title"
+        elif "transition_decor" in penalties:
+            role = "transition_decor"
+        elif "logo_only" in penalties:
+            role = "logo"
+    figure = dims.get("figure_prominence") or {}
+    named = editorial.get("named_figure") or "n/a"
+    signals = figure.get("signals") or []
+    if named in (None, "", "n/a") and signals and float(figure.get("score") or 0) >= 6:
+        named = str(signals[0])
+    item["editorial"] = {
+        "topic_relevance": _coerce_scored_dim(
+            editorial.get("topic_relevance") or dims.get("topic_relevance")
+        ),
+        "info_value": _coerce_scored_dim(
+            editorial.get("info_value")
+            or dims.get("info_value")
+            or dims.get("information_value")
+        ),
+        "compliance": _coerce_scored_dim(editorial.get("compliance") or dims.get("compliance")),
+        "image_role": role,
+        "named_figure": named,
+    }
+    if dims:
+        dims.setdefault("topic_relevance", item["editorial"]["topic_relevance"])
+        dims.setdefault("information_value", item["editorial"]["info_value"])
+        dims.setdefault("info_value", item["editorial"]["info_value"])
+        dims.setdefault("compliance", item["editorial"]["compliance"])
+        item["dimensions"] = dims
+    item.setdefault("per_aspect", {})
+    item.setdefault("intended_message", item.get("caption") or "")
+    return item
 
 
 def _call_vl_batch(
@@ -261,6 +420,7 @@ def _score_single_images(
     max_edge_px: int,
     timeout_sec: int,
     max_tokens: int,
+    geometry_by_id: dict[str, dict] | None = None,
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for source_id, path in images:
@@ -270,6 +430,7 @@ def _score_single_images(
             keywords=keywords,
             content_excerpt=content_excerpt,
             image_ids=[source_id],
+            geometry_by_id=geometry_by_id,
         )
         try:
             batch = _call_vl_batch(
@@ -307,6 +468,7 @@ def score_images_batch(
     content_excerpt: str | None,
     images: list[tuple[str, Path]],
     config: dict[str, Any] | None = None,
+    geometry_by_id: dict[str, dict] | None = None,
 ) -> list[dict[str, Any]]:
     """Score a batch of images. Each item in images is (source_id, local_path)."""
     if not images:
@@ -330,6 +492,7 @@ def score_images_batch(
         keywords=keywords,
         content_excerpt=content_excerpt,
         image_ids=[sid for sid, _ in images],
+        geometry_by_id=geometry_by_id,
     )
 
     last_exc: Exception | None = None
@@ -374,4 +537,5 @@ def score_images_batch(
         max_edge_px=max_edge_px,
         timeout_sec=single_timeout_sec,
         max_tokens=max_tokens,
+        geometry_by_id=geometry_by_id,
     )

@@ -1,9 +1,16 @@
 # 配图语义检索（桌面内置 PG + pgvector）
 embedding:
   enabled: true
+  # api：OpenAI 兼容云端（1536 维）；local：本机 fastembed（默认 bge-small-zh，512 维）
   provider: api
+  # 与对话模型分开配置（DeepSeek 无 embedding 接口）。密钥写在 data/config/image_search.local.yaml
+  # 或环境变量 EMBEDDING_API_KEY / EMBEDDING_BASE_URL（须为 OpenAI 兼容 /v1/embeddings，向量维度 1536）
   model: text-embedding-3-small
+  base_url: ""
+  api_key: ""
   dimensions: 1536
+  local_model: BAAI/bge-small-zh-v1.5
+  local_dimensions: 512
   batch_size: 32
   max_requests_per_minute: 120
   query_cache_ttl_sec: 300

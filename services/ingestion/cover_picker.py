@@ -9,19 +9,30 @@ from sqlalchemy.orm import Session
 from src.db.models.ingestion import ArticleImage, ImageRelevanceEvaluation, StoryAsset
 
 
+def _verdict_rank(breakdown: dict[str, Any]) -> int:
+    return {"readable": 3, "fixable": 2, "weak_for_spread": 1}.get(
+        str(breakdown.get("frame_verdict") or ""), 0
+    )
+
+
 def _cover_fit_score(evaluation: ImageRelevanceEvaluation) -> float:
     if not evaluation.breakdown_json:
-        return 0.0
+        return float(evaluation.relevance_score or 0)
     try:
         breakdown = json.loads(evaluation.breakdown_json)
     except json.JSONDecodeError:
-        return 0.0
+        return float(evaluation.relevance_score or 0)
+    if breakdown.get("spread_score") is not None:
+        return float(breakdown["spread_score"])
+    chronicle = ((breakdown.get("frames") or {}).get("9:16") or {}).get("chronicle") or {}
+    if chronicle.get("spread_score") is not None:
+        return float(chronicle["spread_score"])
     dims = breakdown.get("dimensions") or {}
     cover = dims.get("cover_fit") or {}
     try:
-        return float(cover.get("score") or 0)
+        return float(cover.get("score") or evaluation.relevance_score or 0)
     except (TypeError, ValueError):
-        return 0.0
+        return float(evaluation.relevance_score or 0)
 
 
 def _resolve_local_path(
@@ -68,12 +79,17 @@ def pick_best_cover_image(session: Session, article_id: str) -> dict[str, Any] |
         local_path = _resolve_local_path(session, evaluation, article_images)
         if not local_path:
             continue
+        try:
+            breakdown = json.loads(evaluation.breakdown_json or "{}")
+        except json.JSONDecodeError:
+            breakdown = {}
         candidates.append(
             {
                 "local_path": local_path,
                 "cover_fit_score": _cover_fit_score(evaluation),
                 "relevance_score": float(evaluation.relevance_score or 0),
                 "relevance_grade": evaluation.relevance_grade,
+                "frame_verdict": breakdown.get("frame_verdict"),
                 "source_type": evaluation.source_type,
                 "source_id": evaluation.source_id,
             }
@@ -84,6 +100,7 @@ def pick_best_cover_image(session: Session, article_id: str) -> dict[str, Any] |
 
     candidates.sort(
         key=lambda item: (
+            _verdict_rank({"frame_verdict": item.get("frame_verdict")}),
             item["cover_fit_score"],
             item["relevance_score"],
         ),

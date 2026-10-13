@@ -189,6 +189,9 @@ def find_best_story_match(
         window_start = datetime.utcnow() - timedelta(hours=hours_window)
 
     q = session.query(IngestedArticle).filter(IngestedArticle.id != article.id)
+    story_cfg = cfg.get("story_match") or {}
+    if story_cfg.get("industry_scope", True) and article.industry_id:
+        q = q.filter(IngestedArticle.industry_id == article.industry_id)
     if article.published_at:
         q = q.filter(
             IngestedArticle.published_at.isnot(None),
@@ -204,19 +207,58 @@ def find_best_story_match(
 
     best_story: Optional[ClusterMatch] = None
     best_orphan: Optional[ClusterMatch] = None
+    story_matches: dict[str, ClusterMatch] = {}
+
+    def _consider_story_match(match: ClusterMatch) -> None:
+        existing = story_matches.get(match.story_id)
+        if existing is None or match.score > existing.score:
+            story_matches[match.story_id] = match
+
+    if story_cfg.get("enabled", True):
+        from services.ingestion.story_cluster_story_match import (
+            collect_story_ids_from_articles,
+            evaluate_article_vs_story,
+            load_story_members,
+        )
+
+        for story_id in collect_story_ids_from_articles(candidates):
+            story = session.get(Story, story_id)
+            if story is None:
+                continue
+            members = load_story_members(
+                session,
+                story_id,
+                max_members=int(story_cfg.get("max_members", 5)),
+            )
+            if not members:
+                continue
+            result = evaluate_article_vs_story(article, story, members, config=cfg)
+            if not result.should_match:
+                continue
+            anchor = next((m for m in members if m.id == story.primary_article_id), members[0])
+            _consider_story_match(
+                ClusterMatch(
+                    story_id=story_id,
+                    score=result.final_score,
+                    article_id=anchor.id,
+                    cluster_method=result.cluster_method,
+                )
+            )
+
     for other in candidates:
         result = evaluate_pair_match(article, other, config=cfg)
         if not result.should_match:
             continue
         score = result.final_score
         if other.story_id:
-            if best_story is None or score > best_story.score:
-                best_story = ClusterMatch(
+            _consider_story_match(
+                ClusterMatch(
                     story_id=other.story_id,
                     score=score,
                     article_id=other.id,
                     cluster_method=result.cluster_method,
                 )
+            )
         elif best_orphan is None or score > best_orphan.score:
             best_orphan = ClusterMatch(
                 story_id="",
@@ -224,6 +266,13 @@ def find_best_story_match(
                 article_id=other.id,
                 cluster_method=result.cluster_method,
             )
+
+    if story_matches:
+        ranked = sorted(story_matches.values(), key=lambda match: match.score, reverse=True)
+        margin = float(story_cfg.get("match_margin", 0.0))
+        best_story = ranked[0]
+        if margin > 0 and len(ranked) > 1 and ranked[0].score - ranked[1].score < margin:
+            best_story = None
 
     if best_story is not None:
         return best_story

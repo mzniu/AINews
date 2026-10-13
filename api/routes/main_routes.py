@@ -57,10 +57,22 @@ async def ingestion_library_page():
     return _read_static_html("ingestion_library.html")
 
 
+@router.get("/media-jobs", response_class=HTMLResponse)
+async def media_jobs_page():
+    """出片任务：媒体流水线队列与执行日志"""
+    return _read_static_html("media_jobs.html")
+
+
 @router.get("/pattern-lab", response_class=HTMLResponse)
 async def pattern_lab_page():
     """打法学习：贴文拆卡、发布当前打法、看发布结果"""
     return _read_static_html("pattern_lab.html")
+
+
+@router.get("/viral-ref", response_class=HTMLResponse)
+async def viral_ref_page():
+    """爆款拆解：手动上传 MP4 → 结构 / 语音 / 关键帧拆解"""
+    return _read_static_html("viral_ref.html")
 
 
 @router.get("/design-system", response_class=HTMLResponse)

@@ -175,3 +175,61 @@ def test_score_article_images_includes_story_assets(db_session, article_with_ima
 def test_score_article_images_raises_when_article_missing(db_session):
     with pytest.raises(ValueError, match="Article not found"):
         score_article_images(db_session, "missing")
+
+
+def test_score_article_images_only_keys_keeps_other_rows(db_session, article_with_images, monkeypatch):
+    monkeypatch.setattr(
+        "services.ingestion.image_score_service.score_images_batch",
+        _fake_vl_batch,
+    )
+    score_article_images(db_session, "art1", force=True)
+    rows = {
+        row.source_id: row
+        for row in db_session.query(ImageRelevanceEvaluation).filter_by(article_id="art1")
+    }
+    assert set(rows) == {"img0", "img1", "img2"}
+    keep_id = rows["img1"].id
+    keep_score = rows["img1"].relevance_score
+    keep_version = rows["img1"].scorer_version
+
+    def louder_vl(**kwargs):
+        images = kwargs.get("images") or []
+        return [
+            {
+                "source_id": source_id,
+                "dimensions": {
+                    "topic_relevance": {"score": 9, "signals": ["rescore"]},
+                    "info_value": {"score": 9, "signals": []},
+                    "visual_quality": {"score": 9, "signals": []},
+                    "flash_fit": {"score": 9, "signals": []},
+                    "compliance": {"score": 9, "signals": []},
+                },
+                "penalties": [],
+                "caption": f"rescored-{source_id}",
+                "verdict": "rescored",
+                "reject": False,
+            }
+            for source_id, _path in images
+        ]
+
+    monkeypatch.setattr(
+        "services.ingestion.image_score_service.score_images_batch",
+        louder_vl,
+    )
+    result = score_article_images(
+        db_session,
+        "art1",
+        force=True,
+        only_keys=[("article_image", "img0")],
+    )
+    assert result["scored_count"] == 1
+    after = {
+        row.source_id: row
+        for row in db_session.query(ImageRelevanceEvaluation).filter_by(article_id="art1")
+    }
+    assert set(after) == {"img0", "img1", "img2"}
+    assert after["img1"].id == keep_id
+    assert after["img1"].relevance_score == keep_score
+    assert after["img1"].scorer_version == keep_version
+    assert after["img0"].id == rows["img0"].id
+    assert after["img0"].caption == "rescored-img0"

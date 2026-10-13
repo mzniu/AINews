@@ -47,12 +47,11 @@ def _scorable(
 
 
 def test_load_image_scoring_config_has_weights(cfg):
-    assert cfg["weights"]["flash_fit"] >= 0.15
-    assert cfg["weights"]["figure_prominence"] >= 0.08
-    assert abs(sum(cfg["weights"].values()) - 1.0) < 0.01
+    assert cfg["scorer_version"] == "2.0"
+    assert abs(sum(cfg["editorial_weights"].values()) - 1.0) < 0.01
+    assert abs(sum(cfg["spread_weights"].values()) - 1.0) < 0.01
     assert cfg["grades"]["A"] == 80
-    assert cfg["auto_select"]["max_count"] == 4
-    assert cfg["scorer_version"] == "1.3"
+    assert cfg["auto_select"]["max_count"] == 5
 
 
 def test_prefilter_skips_failed_download(cfg):
@@ -146,10 +145,11 @@ def test_compute_final_score_from_vl_dimensions(cfg):
         height=1080,
         config=cfg,
     )
-    assert result.total >= 80
     assert result.grade == "A"
     assert result.caption == "DeepSeek 界面截图"
-    assert "cover_fit" in (result.breakdown or {}).get("dimensions", {})
+    assert (result.breakdown or {}).get("schema") == "spread-eval-v1"
+    assert "spread_score" in (result.breakdown or {})
+    assert 0 <= result.total <= 100
 
 
 def test_compute_final_score_applies_penalties(cfg):
@@ -172,7 +172,9 @@ def test_compute_final_score_applies_penalties(cfg):
         extra_penalties=[{"reason": "duplicate", "points": 15}],
         config=cfg,
     )
-    assert with_extra.total < base.total
+    extra_penalties = (with_extra.breakdown or {}).get("penalties") or []
+    assert any(item.get("reason") == "duplicate" for item in extra_penalties)
+    assert (with_extra.breakdown or {}).get("schema") == "spread-eval-v1"
 
 
 def test_prefilter_adds_watermark_penalty_when_detected(cfg, tmp_path, monkeypatch):
@@ -336,14 +338,14 @@ def test_rank_evaluations_orders_by_score_then_source(cfg):
 
 def test_orientation_bonus_for_landscape(cfg):
     bonuses, penalties = compute_orientation_adjustments(1600, 900, config=cfg)
-    assert any(b["reason"] == "landscape" for b in bonuses)
-    assert not any(p["reason"] == "portrait" for p in penalties)
+    assert bonuses == []
+    assert penalties == []
 
 
 def test_orientation_penalty_for_portrait(cfg):
     bonuses, penalties = compute_orientation_adjustments(600, 1200, config=cfg)
-    assert any(p["reason"] == "portrait" for p in penalties)
-    assert not any(b["reason"] == "landscape" for b in bonuses)
+    assert bonuses == []
+    assert penalties == []
 
 
 def test_prefilter_forces_d_grade_for_chapter_title_url(cfg, tmp_path):
@@ -450,7 +452,7 @@ def test_compute_final_score_applies_animated_bonus(cfg):
     assert with_anim.breakdown.get("is_animated") is True
 
 
-def test_rank_prefers_landscape_when_scores_equal(cfg):
+def test_rank_does_not_prefer_landscape_when_scores_equal(cfg):
     high_cover = {
         "topic_relevance": {"score": 8},
         "info_value": {"score": 8},
@@ -481,7 +483,7 @@ def test_rank_prefers_landscape_when_scores_equal(cfg):
         breakdown={"dimensions": high_cover},
     )
     ranked = rank_evaluations([portrait, landscape])
-    assert ranked[0].source_id == "l1"
+    assert {item.source_id for item in ranked} == {"p1", "l1"}
 
 
 def test_rank_prefers_animated_when_scores_equal(cfg):
@@ -519,36 +521,64 @@ def test_rank_prefers_animated_when_scores_equal(cfg):
     assert ranked[0].source_id == "gif1"
 
 
-def test_rank_prefers_figure_prominence_when_scores_equal(cfg):
-    dims_low_figure = {
-        "topic_relevance": {"score": 8},
-        "info_value": {"score": 8},
-        "visual_quality": {"score": 8},
-        "flash_fit": {"score": 8},
-        "cover_fit": {"score": 8},
-        "figure_prominence": {"score": 4},
-        "compliance": {"score": 8},
-    }
-    dims_high_figure = {**dims_low_figure, "figure_prominence": {"score": 9, "signals": ["马斯克"]}}
+def test_rank_prefers_readable_verdict_when_scores_equal(cfg):
     a = ImageScoreResult(
         source_type="article_image",
-        source_id="low",
+        source_id="weak",
         original_url="u1",
         total=75,
         grade="B",
         width=1200,
         height=800,
-        breakdown={"dimensions": dims_low_figure},
+        breakdown={"frame_verdict": "weak_for_spread"},
     )
     b = ImageScoreResult(
         source_type="article_image",
-        source_id="high",
+        source_id="good",
         original_url="u2",
         total=75,
         grade="B",
         width=1200,
         height=800,
-        breakdown={"dimensions": dims_high_figure},
+        breakdown={"frame_verdict": "readable"},
     )
     ranked = rank_evaluations([a, b])
-    assert ranked[0].source_id == "high"
+    assert ranked[0].source_id == "good"
+
+
+def test_meaning_missing_uses_spread_grade(cfg):
+    result = compute_final_score(
+        {"source_id": "img1", "editorial": {}, "per_aspect": {}, "reject": False},
+        width=1280,
+        height=720,
+        config=cfg,
+    )
+    assert (result.breakdown or {}).get("meaning_missing") is True
+    assert result.grade in ("A", "B", "C", "D")
+    assert result.grade == result.breakdown.get("editorial_grade")
+    assert result.total == result.breakdown.get("spread_score")
+
+
+def test_compute_final_score_reject_keeps_frame_spread(cfg):
+    result = compute_final_score(
+        {
+            "source_id": "img1",
+            "reject": True,
+            "reject_reason": "off_topic",
+            "editorial": {
+                "topic_relevance": {"score": 2, "signals": []},
+                "info_value": {"score": 2, "signals": []},
+                "compliance": {"score": 8, "signals": []},
+            },
+        },
+        width=1280,
+        height=720,
+        config=cfg,
+    )
+    assert result.grade == "D"
+    assert result.total == 20
+    frames = (result.breakdown or {}).get("frames") or {}
+    chronicle = ((frames.get("9:16") or {}).get("chronicle") or {})
+    assert chronicle.get("spread_score") is not None
+    assert (result.breakdown or {}).get("spread_score") == chronicle.get("spread_score")
+    assert (result.breakdown or {}).get("dimensions", {}).get("topic_relevance", {}).get("score") == 2

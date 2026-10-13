@@ -5,15 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AINews · 发布队列</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
-    <link rel="stylesheet" href="/static/css/app_shell.css?v=20260917">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
     <link rel="stylesheet" href="/static/css/publish_queue.css?v=20261003a">
     <link rel="stylesheet" href="/static/css/publish_content_preview.css?v=20260930c">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
-    <script src="/static/js/shared/publish_content_preview.js?v=20260930c"></script>
+    <script src="/static/js/shared/publish_content_preview.js?v=20261008a"></script>
     <script src="/static/js/shared/embed.js?v=20260917b"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
-    <script src="/static/js/shared/app_nav.js?v=20260926a" defer></script>
-    <script src="/static/js/publish_queue.js?v=20261006a" defer></script>
+    <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
+    <script src="/static/js/publish_queue.js?v=20261008b" defer></script>
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -128,6 +128,19 @@
             <div class="schedule-actions">
                 <button type="button" class="btn btn-soft" id="scheduleCancelBtn">取消</button>
                 <button type="button" class="btn" id="scheduleSaveBtn">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="platformsModal" class="schedule-modal" hidden>
+        <div class="schedule-box soft-card platforms-box">
+            <h3>发布平台</h3>
+            <p id="platformsModalTitle" class="hint schedule-modal-title"></p>
+            <p id="platformsModalNote" class="hint schedule-modal-note"></p>
+            <div id="platformsChecklist" class="platforms-checklist" role="group" aria-label="选择发布平台"></div>
+            <div class="schedule-actions">
+                <button type="button" class="btn btn-soft" id="platformsCancelBtn">取消</button>
+                <button type="button" class="btn" id="platformsSaveBtn">保存</button>
             </div>
         </div>
     </div>

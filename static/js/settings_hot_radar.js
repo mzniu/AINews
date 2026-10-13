@@ -1,5 +1,6 @@
 (function () {
     let hotRadarState = { boards: [], catalogItems: [], catalogLoaded: false };
+    let catalogPromise = null;
 
     const $ = (id) => document.getElementById(id);
     const PICKER_LIMIT = 100;
@@ -23,14 +24,37 @@
         bar.className = 'status-bar' + (type ? ` ${type}` : '');
     }
 
+    function apiErrorMessage(data, status) {
+        const detail = data && (data.detail || data.message);
+        if (typeof detail === 'string' && detail.trim()) return detail;
+        if (Array.isArray(detail)) {
+            const parts = detail.map((item) => item?.msg || item?.message || '').filter(Boolean);
+            if (parts.length) return parts.join('; ');
+        }
+        return `HTTP ${status}`;
+    }
+
     async function api(path, options = {}) {
-        const resp = await fetch(path, {
-            headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-            ...options,
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
-        return data;
+        const { timeoutMs, ...fetchOpts } = options;
+        const controller = timeoutMs ? new AbortController() : null;
+        const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
+        try {
+            const resp = await fetch(path, {
+                ...fetchOpts,
+                headers: { 'Content-Type': 'application/json', ...(fetchOpts.headers || {}) },
+                signal: controller ? controller.signal : fetchOpts.signal,
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(apiErrorMessage(data, resp.status));
+            return data;
+        } catch (err) {
+            if (err && err.name === 'AbortError') {
+                throw new Error('目录加载超时，请检查网络后重试');
+            }
+            throw err;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
     }
 
     function boardLabel(board) {
@@ -133,18 +157,28 @@
     }
 
     async function loadCatalog(refresh = false) {
+        if (catalogPromise && !refresh) return catalogPromise;
         const hint = $('hotRadarPickerHint');
         if (hint) hint.textContent = refresh ? '正在刷新 TopHub 目录…' : '正在从 TopHub 拉取目录…';
         const path = refresh
             ? '/api/ingestion/hot-radar/nodes?refresh=true'
             : '/api/ingestion/hot-radar/nodes';
-        const data = await api(path);
-        hotRadarState.catalogItems = data.items || [];
-        hotRadarState.catalogLoaded = true;
-        if (hint) {
-            hint.textContent = data.stale
-                ? `已使用缓存目录（可能过期）· ${data.count || hotRadarState.catalogItems.length} 条`
-                : `目录 ${data.count || hotRadarState.catalogItems.length} 条`;
+        catalogPromise = (async () => {
+            const data = await api(path, { timeoutMs: 35000 });
+            hotRadarState.catalogItems = data.items || [];
+            hotRadarState.catalogLoaded = true;
+            const liveHint = $('hotRadarPickerHint');
+            if (liveHint) {
+                liveHint.textContent = data.stale
+                    ? `已使用缓存目录（可能过期）· ${data.count || hotRadarState.catalogItems.length} 条`
+                    : `目录 ${data.count || hotRadarState.catalogItems.length} 条`;
+            }
+        })();
+        try {
+            await catalogPromise;
+        } catch (err) {
+            catalogPromise = null;
+            throw err;
         }
     }
 
@@ -254,6 +288,11 @@
             $('hotRadarRescoreOnRefresh').value = String(batch.rescore_on_refresh !== false);
             renderBoards(data.boards || []);
             setStatus('已加载热榜雷达配置', 'ok');
+            if (!hotRadarState.catalogLoaded) {
+                loadCatalog(false).catch(() => {
+                    hotRadarState.catalogLoaded = false;
+                });
+            }
         } catch (e) {
             setStatus('加载失败: ' + e.message, 'error');
         }

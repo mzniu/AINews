@@ -11,6 +11,51 @@ def test_build_search_text_truncates():
     assert len(out) <= 2000
 
 
+def test_knn_image_evaluations_uses_typed_filters_not_null_or(monkeypatch):
+    from services.ingestion.image_search import index as idx
+
+    captured: dict = {}
+
+    class _Result:
+        def mappings(self):
+            return self
+
+        def all(self):
+            return []
+
+    class _Session:
+        def execute(self, sql, params=None):
+            captured["sql"] = str(sql)
+            captured["params"] = dict(params or {})
+            return _Result()
+
+    monkeypatch.setattr(idx, "get_image_search_capability", lambda: "pgvector")
+    idx.knn_image_evaluations(
+        _Session(),
+        [0.1] * 8,
+        industry_id="tech/ai",
+        grade="A",
+        exclude_article_id="exclude-me",
+        min_relevance_score=68.0,
+    )
+    assert "IS NULL OR" not in captured["sql"]
+    assert captured["params"]["exclude_id"] == "exclude-me"
+    assert captured["params"]["min_score"] == 68.0
+
+
+def test_build_video_query_text_includes_video_draft_main_line():
+    article = IngestedArticle(
+        id="a2",
+        source_id="s",
+        canonical_url="https://example.com/y",
+        title="原标题",
+        video_draft_json='{"main_line1":"视频主标题一行"}',
+    )
+    text = build_video_query_text(article)
+    assert "视频主标题" in text
+    assert "原标题" in text
+
+
 def test_build_video_query_text_includes_summary_and_keywords():
     article = IngestedArticle(
         id="a1",

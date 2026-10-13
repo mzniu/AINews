@@ -31,6 +31,7 @@ def _policy(
     daily_limit: int = 2,
     shadow: bool = False,
     slots: list[str] | None = None,
+    enabled: bool = True,
 ) -> dict:
     all_platforms = {}
     for platform in platforms:
@@ -59,7 +60,7 @@ def _policy(
     return {
         "publish_policy": {
             "policy_version": "queue-v1",
-            "enabled": True,
+            "enabled": enabled,
             "shadow_mode": shadow,
             "platforms": all_platforms,
         },
@@ -119,25 +120,28 @@ def _article(
     tmp_path: Path,
     article_id: str,
     *,
+    industry_grade: str = "A",
     viral_grade: str = "A",
     story_id: str | None = None,
 ) -> IngestedArticle:
+    industry_total = 90 if industry_grade == "S" else 80 if industry_grade == "A" else 60
+    viral_total = 88 if viral_grade == "S" else 70 if viral_grade in {"A", "B"} else 20
     return IngestedArticle(
         id=article_id,
         source_id="src1",
         canonical_url=f"https://example.com/{article_id}",
         title=f"title-{article_id}",
-        score_grade="A",
-        score_total=80,
+        score_grade=industry_grade,
+        score_total=industry_total,
         story_id=story_id,
         generated_video_path=_seed_video(tmp_path, article_id),
         video_draft_json=json.dumps({"main_line1": f"title-{article_id}"}),
         score_breakdown_json=json.dumps(
             {
-                "industry": {"grade": "A", "total": 80},
+                "industry": {"grade": industry_grade, "total": industry_total},
                 "viral": {
                     "grade": viral_grade,
-                    "total": 70 if viral_grade in {"S", "A", "B"} else 20,
+                    "total": viral_total,
                     "motives": [
                         {"key": "social_currency", "score": 8},
                         {"key": "identity", "score": 7},
@@ -251,7 +255,8 @@ def test_evaluate_extracts_breakdown_counts_recent_story_and_upserts_idempotentl
     assert db_session.query(AutoPublishCandidate).count() == 1
     row = db_session.query(AutoPublishCandidate).one()
     assert row.status == "pending"
-    assert row.priority == pytest.approx(91.5)
+    assert row.priority == pytest.approx(75.0)
+    assert "priority.combined_topic:75.0" in json.loads(row.reasons_json)
     assert captured["industry_grade"] == "A"
     assert captured["industry_total"] == 80
     assert captured["viral_grade"] == "A"
@@ -279,6 +284,54 @@ def test_shadow_publish_preserves_defer_recommendation(db_session, tmp_path, mon
     assert row.recommended_action == "defer"
     assert row.status == "pending"
     assert "policy.shadow_mode" in json.loads(row.reasons_json)
+
+
+def test_policy_disabled_accepts_viral_s_with_combined_priority(
+    db_session, tmp_path, monkeypatch
+):
+    article = _article(tmp_path, "viral-s", industry_grade="A", viral_grade="S")
+    db_session.add(article)
+    db_session.commit()
+    monkeypatch.setattr(
+        "services.publishing.candidate_queue.eligible_video_platform_ids",
+        lambda: ["douyin"],
+    )
+
+    result = evaluate_article_candidates(
+        db_session, article, _policy(enabled=False)
+    )
+    row = db_session.query(AutoPublishCandidate).one()
+
+    assert result["candidate_evaluation"] is True
+    assert row.status == "pending"
+    assert row.recommended_action == "publish"
+    assert row.priority == pytest.approx(84.0)
+    assert "recommend.publish.viral_s" in json.loads(row.reasons_json)
+    assert "priority.combined_topic:84.0" in json.loads(row.reasons_json)
+
+
+def test_policy_disabled_accepts_industry_s_and_skips_below_s(
+    db_session, tmp_path, monkeypatch
+):
+    keep = _article(tmp_path, "industry-s", industry_grade="S", viral_grade="D")
+    skip = _article(tmp_path, "below-s", industry_grade="A", viral_grade="A")
+    db_session.add_all([keep, skip])
+    db_session.commit()
+    monkeypatch.setattr(
+        "services.publishing.candidate_queue.eligible_video_platform_ids",
+        lambda: ["douyin"],
+    )
+    cfg = _policy(enabled=False)
+
+    evaluate_article_candidates(db_session, keep, cfg)
+    skipped = evaluate_article_candidates(db_session, skip, cfg)
+
+    rows = db_session.query(AutoPublishCandidate).all()
+    assert len(rows) == 1
+    assert rows[0].article_id == "industry-s"
+    assert rows[0].priority == pytest.approx(55.0)
+    assert skipped["skipped"] is True
+    assert skipped["reason"] == "candidate_intake_below_s"
 
 
 def test_effective_defer_and_skip_are_audit_records(db_session, tmp_path, monkeypatch):
@@ -356,7 +409,8 @@ def test_deferred_candidate_reevaluates_only_after_48_hours(
     evaluate_article_candidates(db_session, article, _policy())
     assert calls == 1
     assert row.status == "pending"
-    assert row.priority == 99
+    assert row.priority == pytest.approx(50.0)
+    assert "priority.combined_topic:50.0" in json.loads(row.reasons_json)
 
 
 def test_dispatch_selects_top_k_with_remaining_budget_and_is_repeat_safe(

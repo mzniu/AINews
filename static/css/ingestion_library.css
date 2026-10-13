@@ -39,6 +39,32 @@
     margin: 0;
 }
 
+.article-id-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.35rem;
+    margin: 0.15rem 0 0.25rem;
+    line-height: 1.3;
+}
+
+.article-id-line.article-list-id {
+    font-size: 11px;
+    opacity: 0.92;
+}
+
+.article-id-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.92em;
+    padding: 0 0.2rem;
+    border-radius: 4px;
+    background: var(--surface-elevated, rgba(0, 0, 0, 0.04));
+}
+
+.article-detail-id {
+    margin-bottom: 0.5rem;
+}
+
 .app-page .ingestion-header-toolbar {
     display: flex;
     align-items: center;
@@ -799,10 +825,42 @@
     font-size: 18px;
 }
 
+.app-page .image-preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0 0 12px;
+}
+
 .app-page .image-preview-meta h4 {
     margin: 16px 0 8px;
     font-size: 13px;
     color: var(--app-text-soft);
+}
+
+.app-page .image-preview-id {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: var(--app-text-soft);
+}
+
+.app-page .image-preview-id-label {
+    flex-shrink: 0;
+}
+
+.app-page .image-preview-id code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    word-break: break-all;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--surface-muted, rgba(15, 23, 42, 0.08));
+    color: var(--app-text, inherit);
+    user-select: all;
 }
 
 .app-page .image-preview-score-head {
@@ -845,6 +903,26 @@
 
 .app-page .image-preview-dims .bonus strong { color: #6ee7b7; }
 .app-page .image-preview-dims .penalty strong { color: #fca5a5; }
+
+.app-page .spread-aspect-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 8px 0 12px;
+}
+.app-page .spread-aspect-card {
+    border: 1px solid var(--app-border);
+    border-radius: 8px;
+    padding: 10px;
+    font-size: 12px;
+}
+.app-page .spread-aspect-card .spread-score {
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+.app-page .spread-dim { color: var(--app-muted); }
+.app-page .spread-dim.is-weak { color: #f59e0b; font-weight: 600; }
 
 @media (max-width: 800px) {
     .app-page .image-preview-layout {

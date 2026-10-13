@@ -20,6 +20,22 @@ def _adapter() -> QqNewsAdapter:
     )
 
 
+def test_parse_list_payload_tech_theme():
+    payload = json.loads((FIXTURE_DIR / "list_fx.json").read_text(encoding="utf-8"))
+    adapter = QqNewsAdapter(
+        source_id="qq_news_tech",
+        base_url="https://news.qq.com",
+        channel_id="news_news_tech",
+        list_referer="https://news.qq.com/ch/tech",
+        list_theme="科技",
+        list_keywords=["科技", "腾讯新闻"],
+    )
+    items = adapter.parse_list_payload(payload)
+    assert items
+    assert items[0].theme == "科技"
+    assert items[0].keywords[:2] == ["科技", "腾讯新闻"]
+
+
 def test_parse_list_payload_from_fixture():
     payload = json.loads((FIXTURE_DIR / "list_fx.json").read_text(encoding="utf-8"))
     adapter = _adapter()

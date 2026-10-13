@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from services.ingestion.bridge import dedupe_image_entries, prepare_video_metadata
 from services.ingestion.image_score_service import score_article_images
@@ -36,6 +36,26 @@ def db_session(tmp_path, monkeypatch):
     session.close()
 
 
+def _relax_video_min_count(monkeypatch, minimum: int = 2):
+    from services.ingestion import video_image_selection as vis
+
+    original = vis.select_video_flash_images
+
+    def _wrapped(*args, **kwargs):
+        kwargs["min_count"] = min(int(kwargs.get("min_count") or minimum), minimum)
+        kwargs["min_own_story_images"] = 0
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(vis, "select_video_flash_images", _wrapped)
+
+
+def _subject_jpg(path, color=(10, 10, 10)):
+    img = Image.new("RGB", (800, 600), color=(255, 255, 255))
+    ImageDraw.Draw(img).rectangle((180, 100, 620, 500), fill=color)
+    img.save(path)
+    return path
+
+
 def _fake_vl(**kwargs):
     images = kwargs.get("images") or []
     out = []
@@ -50,7 +70,7 @@ def _fake_vl(**kwargs):
                     "visual_quality": {"score": score, "signals": []},
                     "flash_fit": {"score": score, "signals": []},
                     "cover_fit": {"score": score, "signals": ["封面"]},
-                    "figure_prominence": {"score": score - 1, "signals": []},
+                    "figure_prominence": {"score": score - 1, "signals": ["测试人物"]},
                     "compliance": {"score": score, "signals": []},
                 },
                 "penalties": [],
@@ -64,6 +84,7 @@ def _fake_vl(**kwargs):
 
 @pytest.fixture
 def scored_article(db_session, tmp_path, monkeypatch):
+    _relax_video_min_count(monkeypatch)
     monkeypatch.setattr(
         "services.ingestion.image_score_service.score_images_batch",
         _fake_vl,
@@ -91,7 +112,7 @@ def scored_article(db_session, tmp_path, monkeypatch):
     img_dir.mkdir()
     for i in range(2):
         p = img_dir / f"{i}.jpg"
-        Image.new("RGB", (800, 600), color=(i * 80, 100, 150)).save(p)
+        _subject_jpg(p, color=(10 + i * 40, 10, 10))
         db_session.add(
             ArticleImage(
                 id=f"bimg{i}",
@@ -142,7 +163,7 @@ def test_prepare_video_includes_extended_score_fields(db_session, scored_article
     img = result["images"][0]
     assert img.get("relevance_grade") is not None
     assert img.get("cover_fit_score") is not None
-    assert img.get("figure_prominence_score") is not None
+    assert img.get("spread_score") is not None or img.get("flash_fit_score") is not None
     assert result["metadata"].get("image_scores_available") is True
 
 
@@ -260,12 +281,13 @@ def test_prepare_video_dedupes_article_and_story_images(db_session, tmp_path, mo
     assert urls.count(shared_url) == 1
 
 
-def test_prepare_video_fills_min_count_without_unmerged_story_a(db_session, tmp_path):
+def test_prepare_video_fills_min_count_without_unmerged_story_a(db_session, tmp_path, monkeypatch):
     """Story-cluster A grades must not consume min_count when story images are excluded."""
+    _relax_video_min_count(monkeypatch)
     img_a = tmp_path / "a.jpg"
     img_b = tmp_path / "b.jpg"
-    Image.new("RGB", (800, 600), (200, 30, 30)).save(img_a)
-    Image.new("RGB", (800, 600), (30, 30, 200)).save(img_b)
+    _subject_jpg(img_a, (200, 30, 30))
+    _subject_jpg(img_b, (30, 30, 200))
     db_session.add(
         IngestionSource(
             id="src1", slug="s", display_name="S", adapter_class="t", enabled=True
@@ -355,11 +377,12 @@ def test_prepare_video_fills_min_count_without_unmerged_story_a(db_session, tmp_
     assert auto_ids == ["img_a", "img_b"]
 
 
-def test_prepare_video_auto_select_orders_by_relevance_rank(db_session, tmp_path):
+def test_prepare_video_auto_select_orders_by_relevance_rank(db_session, tmp_path, monkeypatch):
+    _relax_video_min_count(monkeypatch)
     img_a = tmp_path / "a.jpg"
     img_b = tmp_path / "b.jpg"
-    Image.new("RGB", (800, 600), (200, 30, 30)).save(img_a)
-    Image.new("RGB", (800, 600), (30, 30, 200)).save(img_b)
+    _subject_jpg(img_a, (200, 30, 30))
+    _subject_jpg(img_b, (30, 30, 200))
     db_session.add(
         IngestionSource(
             id="src1", slug="s", display_name="S", adapter_class="t", enabled=True

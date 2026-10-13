@@ -380,6 +380,9 @@ def _create_animated_video_blocking(request: CreateAnimatedVideoRequest):
             getattr(request, "title_font_size", None),
             getattr(request, "subtitle_font_size", None),
             getattr(request, "summary_font_size", None),
+            title_font_id=getattr(request, "title_font_id", None),
+            subtitle_font_id=getattr(request, "subtitle_font_id", None),
+            summary_font_id=getattr(request, "summary_font_id", None),
         )
 
         margin, text_width, _ = resolve_title_box(

@@ -9,6 +9,7 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 from services.ingestion.adapters.base import ArticleDetail, ArticleRef
+from services.ingestion.article_video_intake import extract_video_urls_from_html
 from services.ingestion.http_client import get_text
 from services.ingestion.json_ld import extract_news_article_ld
 from services.ingestion.url_utils import canonicalize_url
@@ -135,6 +136,10 @@ class SinaTechNewsAdapter:
         og_image = soup.find("meta", property="og:image")
         if og_image and og_image.get("content"):
             cover = self._abs_url(og_image["content"])
+            if not images:
+                images.append(cover)
+
+        video_urls = extract_video_urls_from_html(html, soup)
 
         keywords = list(ld.get("keywords") or [])
         if isinstance(keywords, str):
@@ -151,5 +156,6 @@ class SinaTechNewsAdapter:
             theme="科技",
             keywords=keywords or ["科技", "AI"],
             images=images,
+            video_urls=video_urls,
             cover_image_url=cover,
         )

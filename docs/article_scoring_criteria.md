@@ -47,12 +47,13 @@
 ## 自动流程（抓取后）
 
 1. **入库瞬间**：规则引擎打分并定级（所有文章）
-2. **规则分达到出片阈值**（默认 S 或 ≥80）：自动调用 LLM 评阅（`post_score_automation.auto_llm`；亦可通过 `ingestion_sources` 的 `auto_llm_for_sa_on_ingest` 对 S/A 单独开启）
-3. **评阅后仍达出片阈值**（`post_score_automation.media_pipeline.trigger`）：进入异步媒体流水线：
+2. **规则分达到出片阈值**（默认行业 S 或 ≥80，**或传播 S**）：自动调用 LLM 评阅（`post_score_automation.auto_llm`；亦可通过 `ingestion_sources` 的 `auto_llm_for_sa_on_ingest` 对 S/A 单独开启）
+3. **评阅后仍达出片阈值**（`post_score_automation.media_pipeline.trigger`：行业 `min_grade`/`min_score` **或** `min_viral_grade`）：进入异步媒体流水线：
    - 配图相关度评估（视觉模型）
    - AI 标题/摘要/口播稿生成（写入 `video_draft_json`）
    - `prepare-video` 生成主页导入元数据（含自动勾选配图）
 4. 最终结果写入 `score_grade` / `score_total`；主页素材就绪后 `video_prep_at` 有值，资讯库显示「主页就绪」
+5. 出片成功后，**行业 S 或传播 S** 写入候选库；候选优先级为行业分与传播分各 50%。自动发布任务仍只认行业 S。
 
 配置见 `config/article_scoring.yaml` → `post_score_automation`。
 

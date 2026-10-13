@@ -62,6 +62,8 @@
     }
 
     const REASON_LABELS = {
+        'recommend.publish.viral_s': '传播评分为 S，建议进入候选',
+        'recommend.publish.industry_s': '行业评分为 S，建议进入候选',
         'recommend.publish.wechat_dual_grade': '视频号行业与传播评分均达标，建议发布',
         'recommend.defer.wechat_grade_threshold': '视频号评分未达阈值，建议暂缓',
         'recommend.publish.douyin_grade_threshold': '抖音评分达标，建议发布',
@@ -79,6 +81,10 @@
         const code = String(reason ?? '').trim();
         if (!code) return '—';
         if (REASON_LABELS[code]) return REASON_LABELS[code];
+        if (code.startsWith('priority.combined_topic:')) {
+            const score = code.split(':')[1] || '0';
+            return `行业与传播综合分 ${score}`;
+        }
         if (code.startsWith('priority.recent_story_penalty:')) {
             const count = code.split(':')[1] || '0';
             return `同题近期已有 ${count} 篇（优先级降权）`;

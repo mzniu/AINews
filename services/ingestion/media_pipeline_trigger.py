@@ -1,6 +1,7 @@
 """Media pipeline eligibility and configuration."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from services.ingestion.article_scorer import grade_meets_minimum, load_scoring_config
@@ -29,6 +30,7 @@ _FLAT_OVERRIDE_KEYS = (
     "voiceover_min_chars",
     "voiceover_max_chars",
     "auto_remove_watermark",
+    "reuse_selected_images",
 )
 
 
@@ -94,6 +96,7 @@ def load_media_pipeline_config(cfg: dict[str, Any] | None = None) -> dict[str, A
         "trigger": {
             "min_grade": trigger.get("min_grade", auto.get("min_grade", "S")),
             "min_score": float(trigger.get("min_score", 80)),
+            "min_viral_grade": trigger.get("min_viral_grade", "S"),
             "logic": trigger.get("logic", "or"),
         },
         "score_images": pipeline.get("score_images", auto.get("score_images", True)),
@@ -145,11 +148,28 @@ def load_media_pipeline_config(cfg: dict[str, Any] | None = None) -> dict[str, A
     return defaults
 
 
+def viral_grade_from_article(article: Any) -> str:
+    """Read persisted viral grade from score_breakdown_json."""
+    raw = getattr(article, "score_breakdown_json", None) or ""
+    if not raw:
+        return ""
+    try:
+        data = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    final = data.get("final") if isinstance(data.get("final"), dict) else {}
+    viral = data.get("viral") if isinstance(data.get("viral"), dict) else {}
+    return str(final.get("viral_grade") or viral.get("grade") or "").strip().upper()
+
+
 def should_run_media_pipeline(
     *,
     final_grade: str,
     final_total: float,
     config: dict[str, Any] | None = None,
+    viral_grade: str | None = None,
 ) -> bool:
     cfg = load_media_pipeline_config(config)
     if not cfg.get("enabled", True):
@@ -161,8 +181,12 @@ def should_run_media_pipeline(
     score_ok = float(final_total or 0) >= min_score
     logic = str(trigger.get("logic", "or")).lower()
     if logic == "and":
-        return grade_ok and score_ok
-    return grade_ok or score_ok
+        industry_ok = grade_ok and score_ok
+    else:
+        industry_ok = grade_ok or score_ok
+    min_viral = str(trigger.get("min_viral_grade") or "S").upper()
+    viral_ok = grade_meets_minimum(viral_grade, min_viral)
+    return industry_ok or viral_ok
 
 
 def build_manual_media_retry_config(

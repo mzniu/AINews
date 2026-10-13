@@ -8,6 +8,7 @@ from services.ingestion.viral_scorer import (
     evaluate_hook_gate,
     load_scoring_config,
     load_viral_scoring_config,
+    multi_source_bonus_points,
     score_viral_potential,
 )
 
@@ -143,3 +144,29 @@ def test_platform_fit_includes_wechat_for_emotional_story():
         config=_cfg(),
     )
     assert "wechat_channels" in result.platform_fit
+
+
+def test_multi_source_bonus_scales_with_outlet_count():
+    cfg = {"min_articles": 2, "points": 6, "extra_per_article": 4, "max_points": 22}
+    assert multi_source_bonus_points(1, cfg) == 0
+    assert multi_source_bonus_points(2, cfg) == 6
+    assert multi_source_bonus_points(3, cfg) == 10
+    assert multi_source_bonus_points(5, cfg) == 18
+    assert multi_source_bonus_points(8, cfg) == 22
+
+    kwargs = dict(
+        title="突发？Meta核心研究员离职",
+        summary="Meta AI 核心研究员宣布离职创业。",
+        content_text="",
+        prominence_score=8.0,
+        config=_cfg(),
+    )
+    two = score_viral_potential(**kwargs, story_article_count=2)
+    five = score_viral_potential(**kwargs, story_article_count=5)
+    b2 = next(b for b in two.bonuses if str(b["reason"]).startswith("多源同题"))
+    b5 = next(b for b in five.bonuses if str(b["reason"]).startswith("多源同题"))
+    assert b2["reason"] == "多源同题×2"
+    assert b2["points"] == 6
+    assert b5["reason"] == "多源同题×5"
+    assert b5["points"] == 18
+    assert five.total > two.total

@@ -26,6 +26,13 @@ from api.schemas.ingestion_models import (
     ArticleImageOut,
     ImageAssetListResponse,
     ImageAssetOut,
+    MediaGenerationJobCancelResponse,
+    MediaGenerationJobRetryResponse,
+    MediaGenerationJobDetailResponse,
+    MediaGenerationJobListResponse,
+    MediaJobLogTailResponse,
+    DeleteArticleImageResponse,
+    RescoreImageAssetResponse,
     ScoreArticleRequest,
     ScoreImagesRequest,
     ScoreImagesResponse,
@@ -34,7 +41,17 @@ from api.schemas.ingestion_models import (
 )
 from services.ingestion.bridge import prepare_video_metadata
 from services.ingestion.cover_retry import render_cover_for_article
-from services.ingestion.media_job_service import enqueue_media_job, has_active_media_job
+from services.ingestion.media_job_query import (
+    get_media_job_detail,
+    list_media_jobs,
+    tail_logs_for_media_job,
+)
+from services.ingestion.media_job_service import (
+    cancel_media_job,
+    enqueue_media_job,
+    has_active_media_job,
+    retry_media_job,
+)
 from services.ingestion.media_pipeline import run_media_pipeline
 from services.ingestion.media_paths import restore_generated_media_paths
 from services.ingestion.publish_status import published_ingestion_ids
@@ -51,6 +68,7 @@ from services.ingestion.settings import (
 from services.ingestion.story_cluster import expand_story_assets, merge_articles_into_story
 from api.routes.hot_radar_routes import router as hot_radar_router
 from src.db.models.ingestion import (
+    MediaGenerationJob,
     ArticleImage,
     CrawlRun,
     ImageRelevanceEvaluation,
@@ -186,6 +204,58 @@ def get_scoring_criteria_settings_route():
     return {"success": True, **get_scoring_criteria_settings()}
 
 
+@router.get("/scoring/rules")
+def get_scoring_rules_settings_route():
+    from services.ingestion.scoring_rules_settings import get_scoring_rules_settings
+
+    return {"success": True, **get_scoring_rules_settings()}
+
+
+@router.put("/scoring/rules")
+def update_scoring_rules_settings_route(body: dict):
+    from services.ingestion.scoring_rules_settings import save_scoring_rules_patch
+
+    patch = body.get("patch")
+    if not isinstance(patch, dict) or not patch:
+        raise HTTPException(status_code=400, detail="请提供 patch 对象")
+    try:
+        settings = save_scoring_rules_patch(patch)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "message": "评分规则已保存", **settings}
+
+
+@router.post("/scoring/preview")
+def preview_scoring_route(body: dict):
+    from datetime import datetime
+
+    from services.ingestion.scoring_rules_settings import preview_article_scoring
+
+    title = str(body.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="title 必填")
+    published_at = None
+    raw_pub = body.get("published_at")
+    if raw_pub:
+        try:
+            published_at = datetime.fromisoformat(str(raw_pub).replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="published_at 格式无效") from None
+    try:
+        preview = preview_article_scoring(
+            title=title,
+            summary=body.get("summary"),
+            content_text=body.get("content_text"),
+            keywords=body.get("keywords"),
+            published_at=published_at,
+            image_count=int(body.get("image_count") or 0),
+            rules_patch=body.get("rules_patch"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "preview": preview}
+
+
 @router.put("/scoring/settings")
 def update_scoring_criteria_settings_route(body: dict):
     from services.ingestion.scoring_settings import save_scoring_criteria_settings
@@ -232,14 +302,37 @@ def get_image_scoring_criteria_settings_route():
 def update_image_scoring_criteria_settings_route(body: dict):
     from services.ingestion.image_scoring_settings import save_image_scoring_criteria_settings
 
-    if not any(key in body for key in ("profile", "weights", "grades", "prefer_gif_boost")):
-        raise HTTPException(status_code=400, detail="profile、weights、grades 或 prefer_gif_boost 至少提供一个")
+    if not any(
+        key in body
+        for key in (
+            "profile",
+            "weights",
+            "editorial_weights",
+            "spread_weights",
+            "grades",
+            "prefer_gif_boost",
+            "video_include_asset_library",
+            "video_selection",
+        )
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="profile、weights、grades、prefer_gif_boost、video_include_asset_library 或 video_selection 至少提供一个",
+        )
     try:
         settings = save_image_scoring_criteria_settings(
             profile=body.get("profile") if "profile" in body else None,
             weights=body.get("weights") if "weights" in body else None,
+            editorial_weights=body.get("editorial_weights") if "editorial_weights" in body else None,
+            spread_weights=body.get("spread_weights") if "spread_weights" in body else None,
             grades=body.get("grades") if "grades" in body else None,
             prefer_gif_boost=body.get("prefer_gif_boost") if "prefer_gif_boost" in body else None,
+            video_include_asset_library=(
+                body.get("video_include_asset_library")
+                if "video_include_asset_library" in body
+                else None
+            ),
+            video_selection=body.get("video_selection") if "video_selection" in body else None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -470,34 +563,46 @@ def recrawl_article(article_id: str, db: Session = Depends(get_db)):
     }
 
 
+@router.post("/articles/{article_id}/video-draft/regenerate", response_model=IngestedArticleOut)
+def regenerate_video_draft(article_id: str, db: Session = Depends(get_db)):
+    from services.ingestion.video_draft_regenerate import regenerate_video_draft_content
+
+    row = db.get(IngestedArticle, article_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Article not found")
+    try:
+        regenerate_video_draft_content(db, row)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return _article_full(row, db)
+
+
 @router.patch("/articles/{article_id}/video-draft", response_model=IngestedArticleOut)
 def patch_video_draft(
     article_id: str,
     body: PatchVideoDraftRequest,
     db: Session = Depends(get_db),
 ):
-    from services.publishing.first_comment import validate_first_comment
+    from services.ingestion.video_draft_patch import apply_video_draft_patch
 
     row = db.get(IngestedArticle, article_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Article not found")
     if not row.video_draft_json:
         raise HTTPException(status_code=400, detail="该文章尚无出片文案")
+    updates = body.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="请提供要保存的文案字段")
     try:
         draft = json.loads(row.video_draft_json)
         if not isinstance(draft, dict):
             raise ValueError("invalid draft")
+        apply_video_draft_patch(draft, updates)
     except (json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail="出片文案格式无效") from exc
-    if body.first_comment is not None:
-        cleaned = body.first_comment.strip()
-        if cleaned:
-            ok, err = validate_first_comment(cleaned)
-            if not ok:
-                raise HTTPException(status_code=400, detail=err)
-            draft["first_comment"] = cleaned
-        else:
-            draft.pop("first_comment", None)
+        detail = str(exc) if isinstance(exc, ValueError) else "出片文案格式无效"
+        raise HTTPException(status_code=400, detail=detail) from exc
     row.video_draft_json = json.dumps(draft, ensure_ascii=False)
     db.commit()
     db.refresh(row)
@@ -623,7 +728,12 @@ def _image_assets_summary(db: Session, industry_id: str | None) -> dict:
     }
 
 
-def _image_asset_out(ev: ImageRelevanceEvaluation, article_title: str) -> ImageAssetOut:
+def _image_asset_out(
+    ev: ImageRelevanceEvaluation,
+    article_title: str,
+    *,
+    cosine_distance: float | None = None,
+) -> ImageAssetOut:
     extra = _evaluation_image_extra(ev)
     return ImageAssetOut(
         id=ev.id,
@@ -644,11 +754,15 @@ def _image_asset_out(ev: ImageRelevanceEvaluation, article_title: str) -> ImageA
         cover_fit_score=extra.get("cover_fit_score"),
         figure_prominence_score=extra.get("figure_prominence_score"),
         flash_fit_score=extra.get("flash_fit_score"),
+        spread_score=extra.get("spread_score"),
+        frame_verdict=extra.get("frame_verdict"),
+        intended_message=extra.get("intended_message"),
         orientation=extra.get("orientation"),
         is_animated=extra.get("is_animated"),
         width=extra.get("width"),
         height=extra.get("height"),
         score_breakdown=extra.get("score_breakdown"),
+        cosine_distance=cosine_distance,
     )
 
 
@@ -682,7 +796,8 @@ def list_image_assets(
 ):
     search_mode = "keyword"
     total_is_approximate = False
-    use_vector = bool(q and q.strip()) and sort == "similarity_desc"
+    sort_applied = (sort or "score_desc").strip()
+    use_vector = bool(q and q.strip()) and sort_applied == "similarity_desc"
     if use_vector and offset > 0:
         raise HTTPException(
             status_code=400,
@@ -711,9 +826,13 @@ def list_image_assets(
                 success=True,
                 total=total,
                 summary=summary,
-                items=[_image_asset_out(ev, title) for ev, title in vector_rows],
+                items=[
+                    _image_asset_out(ev, title, cosine_distance=dist)
+                    for ev, title, dist in vector_rows
+                ],
                 search_mode=search_mode,
                 total_is_approximate=total_is_approximate,
+                sort_applied=sort_applied,
             )
 
     query = _image_assets_query(
@@ -756,6 +875,79 @@ def list_image_assets(
         items=[_image_asset_out(ev, title) for ev, title in rows],
         search_mode=search_mode,
         total_is_approximate=total_is_approximate,
+        sort_applied=sort_applied,
+    )
+
+
+@router.delete("/article-images/{article_image_id}", response_model=DeleteArticleImageResponse)
+def delete_article_image_route(
+    article_image_id: str,
+    db: Session = Depends(get_db),
+):
+    from services.ingestion.article_image_delete import delete_article_image
+
+    try:
+        result = delete_article_image(db, article_image_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return DeleteArticleImageResponse(**result)
+
+
+@router.delete("/image-assets/{evaluation_id}", response_model=DeleteArticleImageResponse)
+def delete_image_asset_by_evaluation(
+    evaluation_id: str,
+    db: Session = Depends(get_db),
+):
+    """配图素材库：按评估记录 ID 删除底层 article_image（仅 source_type=article_image）。"""
+    ev = db.get(ImageRelevanceEvaluation, evaluation_id)
+    if ev is None:
+        raise HTTPException(status_code=404, detail="配图评估记录不存在")
+    if ev.source_type != "article_image":
+        raise HTTPException(status_code=400, detail="仅支持删除文章配图（article_image）")
+    return delete_article_image_route(ev.source_id, db)
+
+
+@router.post("/image-assets/{evaluation_id}/rescore", response_model=RescoreImageAssetResponse)
+def rescore_image_asset(
+    evaluation_id: str,
+    db: Session = Depends(get_db),
+):
+    ev = db.get(ImageRelevanceEvaluation, evaluation_id)
+    if ev is None:
+        raise HTTPException(status_code=404, detail="配图评估记录不存在")
+    article_id = ev.article_id
+    source_key = (ev.source_type, ev.source_id)
+    try:
+        result = score_article_images(
+            db,
+            article_id,
+            force=True,
+            include_story_images=True,
+            only_keys=[source_key],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        if "视觉模型" in str(exc):
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise
+    ev = (
+        db.query(ImageRelevanceEvaluation)
+        .filter_by(article_id=article_id, source_type=source_key[0], source_id=source_key[1])
+        .one_or_none()
+    )
+    if ev is None:
+        raise HTTPException(status_code=404, detail="重新评估后未找到配图记录")
+    article = db.get(IngestedArticle, article_id)
+    return RescoreImageAssetResponse(
+        success=True,
+        article_id=article_id,
+        scored_count=int(result.get("scored_count") or 0),
+        skipped_count=int(result.get("skipped_count") or 0),
+        vl_calls=int(result.get("vl_calls") or 0),
+        duration_ms=int(result.get("duration_ms") or 0),
+        scorer_version=str(result.get("scorer_version") or ev.scorer_version or ""),
+        item=_image_asset_out(ev, article.title if article else ""),
     )
 
 
@@ -825,6 +1017,150 @@ def prepare_video(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/media-jobs", response_model=MediaGenerationJobListResponse)
+def list_media_jobs_route(
+    status: Optional[str] = Query(None, description="pending|running|succeeded|failed"),
+    article_id: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    data = list_media_jobs(
+        db,
+        status=status,
+        article_id=article_id,
+        limit=limit,
+        offset=offset,
+    )
+    return {"success": True, **data}
+
+
+@router.post("/media-jobs/{job_id}/cancel", response_model=MediaGenerationJobCancelResponse)
+def cancel_media_job_route(job_id: str, db: Session = Depends(get_db)):
+    result = cancel_media_job(db, job_id)
+    if not result.get("ok"):
+        reason = result.get("reason")
+        if reason == "not_found":
+            raise HTTPException(status_code=404, detail="出片任务不存在")
+        raise HTTPException(
+            status_code=400,
+            detail=f"无法取消：{reason}" + (f" ({result.get('status')})" if result.get("status") else ""),
+        )
+    db.commit()
+    return {"success": True, **{k: v for k, v in result.items() if k != "ok"}}
+
+
+@router.post("/media-jobs/{job_id}/retry", response_model=MediaGenerationJobRetryResponse)
+def retry_media_job_route(
+    job_id: str,
+    include_story_images: bool = Query(False),
+    force_score_images: bool = Query(False),
+    db: Session = Depends(get_db),
+):
+    result = retry_media_job(
+        db,
+        job_id,
+        include_story_images=include_story_images,
+        force_score_images=force_score_images,
+    )
+    if not result.get("ok"):
+        reason = result.get("reason")
+        if reason == "not_found":
+            raise HTTPException(status_code=404, detail="出片任务不存在")
+        if reason == "article_not_found":
+            raise HTTPException(status_code=404, detail="关联文章不存在")
+        if reason == "still_active":
+            raise HTTPException(
+                status_code=409,
+                detail=f"任务仍在{result.get('status') or '执行'}中，请先停止或等待完成后再重试",
+            )
+        raise HTTPException(status_code=409, detail="无法重新入队")
+    db.commit()
+    return {
+        "success": True,
+        "job_id": result.get("job_id"),
+        "article_id": result["article_id"],
+        "source_job_id": result["source_job_id"],
+        "already_running": bool(result.get("already_running")),
+        "enqueued": not result.get("already_running"),
+    }
+
+
+@router.get("/media-jobs/{job_id}", response_model=MediaGenerationJobDetailResponse)
+def get_media_job_route(job_id: str, db: Session = Depends(get_db)):
+    detail = get_media_job_detail(db, job_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="出片任务不存在")
+    return {"success": True, "job": detail}
+
+
+@router.get("/media-jobs/{job_id}/logs", response_model=MediaJobLogTailResponse)
+def get_media_job_logs_route(
+    job_id: str,
+    lines: int = Query(400, ge=50, le=1500),
+    log_name: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    job = db.get(MediaGenerationJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="出片任务不存在")
+    tail = tail_logs_for_media_job(
+        job_id=job_id,
+        article_id=job.article_id,
+        lines=lines,
+        log_name=log_name,
+    )
+    return {"success": True, **tail}
+
+
+@router.post("/articles/{article_id}/render-media")
+def render_media_from_aligned_draft(
+    article_id: str,
+    db: Session = Depends(get_db),
+):
+    """One-click render for aligned viral-ref drafts. Does not reuse /media-pipeline/retry."""
+    import json as _json
+
+    from services.viral_ref import jobs as viral_jobs
+    from services.viral_ref.links import get_link, snapshot_is_aligned
+
+    row = db.get(IngestedArticle, article_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Article not found")
+    link = get_link(db, article_id=article_id)
+    snapshot = None
+    if row.video_draft_json:
+        try:
+            draft = _json.loads(row.video_draft_json)
+            snapshot = draft.get("viral_ref") if isinstance(draft, dict) else None
+        except _json.JSONDecodeError:
+            snapshot = None
+    job = viral_jobs.get_job(link["job_id"]) if link else None
+    if not snapshot_is_aligned(link=link, snapshot=snapshot, job=job):
+        raise HTTPException(status_code=409, detail="参考结构未对齐，请先生成草稿")
+    if has_active_media_job(db, article_id):
+        return {"success": True, "enqueued": True, "already_running": True}
+    pipeline_config = {
+        "skip_if_done": False,
+        "generate_content": False,
+        "reuse_selected_images": True,
+        "prepare_video": True,
+        "render_video": True,
+    }
+    media_job = enqueue_media_job(
+        db,
+        article_id,
+        trigger_reason="viral_ref_render",
+        final_grade=row.score_grade or "C",
+        final_total=float(row.score_total or 0),
+        pipeline_config=pipeline_config,
+        force=True,
+    )
+    if not media_job:
+        raise HTTPException(status_code=409, detail="无法入队渲染")
+    return {"success": True, "enqueued": True, "job_id": media_job.id}
+
+
 @router.post("/articles/{article_id}/media-pipeline/retry")
 def retry_media_pipeline(
     article_id: str,
@@ -841,9 +1177,11 @@ def retry_media_pipeline(
     if include_story_images and not row.story_id:
         raise HTTPException(status_code=400, detail="该文章无同题聚类，无法使用同题图片出片")
 
+    from services.ingestion.media_pipeline import article_has_persisted_video_draft
+
     pipeline_config = build_manual_media_retry_config(
         include_story_images=include_story_images,
-        has_video_draft=bool(row.video_draft_json),
+        has_video_draft=article_has_persisted_video_draft(row),
         force_score_images=force_score_images,
     )
     if template_id:
@@ -1232,10 +1570,16 @@ def _evaluation_image_extra(ev: ImageRelevanceEvaluation | None) -> dict:
             orientation = "portrait"
         else:
             orientation = "square"
+    spread = breakdown.get("spread_score")
+    named = (breakdown.get("editorial") or {}).get("named_figure")
+    figure_score = figure.get("score") if named not in (None, "", "n/a") else None
     return {
-        "cover_fit_score": cover.get("score"),
-        "figure_prominence_score": figure.get("score"),
-        "flash_fit_score": flash.get("score"),
+        "cover_fit_score": spread if spread is not None else cover.get("score"),
+        "figure_prominence_score": figure_score,
+        "flash_fit_score": spread if spread is not None else flash.get("score"),
+        "spread_score": spread,
+        "frame_verdict": breakdown.get("frame_verdict"),
+        "intended_message": breakdown.get("intended_message"),
         "orientation": orientation,
         "is_animated": bool(breakdown.get("is_animated")),
         "width": width or None,

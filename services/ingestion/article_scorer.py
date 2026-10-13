@@ -121,6 +121,12 @@ def load_scoring_config(path: Path | None = None) -> dict[str, Any]:
     return load_merged_scoring_config()
 
 
+def _hot_radar_rank(match: Any | None) -> int:
+    if match is None:
+        return 0
+    return int(getattr(match, "effective_rank", 0) or getattr(match, "rank", 0) or 0)
+
+
 def _contains_any(text: str, terms: list[str]) -> list[str]:
     hits: list[str] = []
     lower = text.lower()
@@ -521,13 +527,17 @@ def score_article(
 
     hot_bonus_cfg = (cfg.get("hot_radar") or {}).get("bonuses") or {}
     if hot_radar_match is not None:
-        rank = int(getattr(hot_radar_match, "effective_rank", 0) or getattr(hot_radar_match, "rank", 0) or 0)
+        rank = _hot_radar_rank(hot_radar_match)
         if rank <= 3:
             pts = float(hot_bonus_cfg.get("top3_points", 3))
             base_total += bonus_budget.apply("AI热榜Top3", pts)
         elif rank <= 10:
             pts = float(hot_bonus_cfg.get("top10_points", 1))
             base_total += bonus_budget.apply("AI热榜Top10", pts)
+        heat_val = getattr(hot_radar_match, "heat_value", None)
+        million_pts = float(hot_bonus_cfg.get("heat_million_top3_points", 0) or 0)
+        if million_pts and rank <= 3 and heat_val is not None and int(heat_val) >= 1_000_000:
+            base_total += bonus_budget.apply("热榜百万热度", million_pts)
 
     marketing_hits = _contains_any(body, cfg.get("marketing_signals") or [])
     if marketing_hits and len(marketing_hits) >= 2:
@@ -565,6 +575,11 @@ def score_article(
             and _contains_any(body, list(breaking_signals))
         ):
             exempt_images = True
+        hot_max_rank = int(exempt_cfg.get("hot_radar_max_rank", 0) or 0)
+        if not exempt_images and hot_max_rank and hot_radar_match is not None:
+            hot_rank = _hot_radar_rank(hot_radar_match)
+            if hot_rank > 0 and hot_rank <= hot_max_rank:
+                exempt_images = True
     if image_count < min_images and not exempt_images:
         pts = float(insufficient_cfg.get("points", -6))
         penalties.append(
@@ -584,15 +599,22 @@ def score_article(
     public_issue_hits = _contains_any(body, cfg.get("public_issue_signals") or [])
     prominence_ok = prominence_dim is not None and prominence_dim.score >= 8.5
     skip_off_topic = exempt_public_issue and prominence_ok and bool(public_issue_hits)
+    hot_rank = _hot_radar_rank(hot_radar_match)
+    soft_rank = int(off_topic_cfg.get("hot_radar_soft_penalty_max_rank", 0) or 0)
     if (
         relevance_dim is not None
         and relevance_dim.score < max_relevance
         and not skip_off_topic
     ):
-        pts = float(off_topic_cfg.get("points", -12))
+        if hot_rank and soft_rank and hot_rank <= soft_rank:
+            pts = float(off_topic_cfg.get("hot_radar_soft_penalty_points", -4))
+            reason = "弱相关选题（热榜前排减量扣分）"
+        else:
+            pts = float(off_topic_cfg.get("points", -12))
+            reason = "非AI选题"
         penalties.append(
             {
-                "reason": "非AI选题",
+                "reason": reason,
                 "points": pts,
                 "signals": relevance_dim.signals[:3] or ["缺少AI相关词"],
             }

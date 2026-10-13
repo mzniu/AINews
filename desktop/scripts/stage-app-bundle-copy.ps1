@@ -24,7 +24,16 @@ Get-ChildItem -Path $RepoRoot -Force | ForEach-Object {
     }
     $dest = Join-Path $AppDst $name
     if ($_.PSIsContainer) {
-        Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
+        # remotion/node_modules is first-run npm ci; copying it can fill the disk.
+        $extraXd = @()
+        if ($name -eq "remotion") { $extraXd = @("node_modules") }
+        $xd = @("node_modules", "__pycache__", ".pytest_cache") + $extraXd
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        $robolog = & robocopy $_.FullName $dest /E /NFL /NDL /NJH /NJS /XD @xd
+        if ($LASTEXITCODE -ge 8) {
+            throw "robocopy failed for $name (exit $LASTEXITCODE): $robolog"
+        }
+        $global:LASTEXITCODE = 0
     } else {
         Copy-Item -Path $_.FullName -Destination $dest -Force
     }
@@ -34,3 +43,9 @@ Get-ChildItem -Path $AppDst -Recurse -Directory -Filter "__pycache__" -ErrorActi
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 Get-ChildItem -Path $AppDst -Recurse -Directory -Filter ".pytest_cache" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+$bundledRemotionModules = Join-Path $AppDst "remotion\node_modules"
+if (Test-Path $bundledRemotionModules) {
+    Write-Host "==> Stripping remotion/node_modules from app bundle (first-run npm ci)"
+    Remove-Item -LiteralPath $bundledRemotionModules -Recurse -Force
+}

@@ -1,16 +1,36 @@
 # 文章配图相关度评分（规则 + 视觉模型）
 # 场景：8–12 秒短视频，通常仅选 3–4 张主画面，优先动图
 profile: short_video_clip
-scorer_version: "1.3"
+scorer_version: "2.0"
 
+editorial_weights:
+  topic_relevance: 0.55
+  info_value: 0.30
+  compliance: 0.15
+
+spread_weights:
+  focus: 0.25
+  scale: 0.20
+  safe_zone: 0.20
+  contrast: 0.15
+  narrative: 0.12
+  density: 0.08
+
+primary_frame:
+  aspect: "9:16"
+  slot: chronicle
+
+named_figure_bonus: 0
+
+# 旧 7 维别名，仅兼容尚未迁移的本地覆盖
 weights:
-  topic_relevance: 0.30
-  info_value: 0.18
-  visual_quality: 0.12
-  flash_fit: 0.18
-  cover_fit: 0.05
-  figure_prominence: 0.10
-  compliance: 0.07
+  topic_relevance: 0.55
+  info_value: 0.30
+  visual_quality: 0.0
+  flash_fit: 0.0
+  cover_fit: 0.0
+  figure_prominence: 0.0
+  compliance: 0.15
 
 grades:
   A: 80
@@ -18,18 +38,18 @@ grades:
   C: 40
 
 penalties:
-  watermark: 15
+  watermark: 0  # 已不在评分阶段扣分；出片前由 auto_remove_watermark 处理
   logo_only: 20
   ad_banner: 15
   off_topic: 10
   duplicate: 15
   extreme_aspect: 10
-  portrait: 5
+  portrait: 0
   chapter_title: 25
   transition_decor: 20
 
 bonuses:
-  landscape: 5
+  landscape: 0
   animated: 8
   gif_boost: 25
 
@@ -38,6 +58,8 @@ prefer_gif_boost: false
 orientation:
   landscape_min_ratio: 1.25
   portrait_max_ratio: 1.0
+  landscape_bonus: 0
+  portrait_penalty: 0
 
 # 下载落库后的初筛（不入 VL；hard reject 可删文件）
 intake:
@@ -50,13 +72,14 @@ intake:
   max_aspect_ratio: 5.0
   url_hint_hard_reject: true
   on_hard_reject_delete_file: true
+  qrcode_detect: true  # 下载后 OpenCV 检出二维码则标记不可用（保留文件，不参与选图/成片）
   bad_url_hints: []  # 空则继承 prefilter.bad_url_hints
 
 prefilter:
   min_width: 220
   min_height: 140
   forced_d_score: 20
-  watermark_detect: true
+  watermark_detect: false  # 与自动去水印分工：评分不再因角标/平台 UI 误伤截图
   watermark_min_regions: 1
   bad_url_hints:
     - logo
@@ -94,8 +117,8 @@ vl:
   request_timeout_sec: 60
   batch_timeout_sec: 120
   single_timeout_sec: 60
-  max_tokens_per_image: 700
-  min_max_tokens: 2048
+  max_tokens_per_image: 2200
+  min_max_tokens: 4096
   max_max_tokens: 8192
 
 auto_select:
@@ -107,9 +130,21 @@ auto_select:
   supplement_grade: D
 
 # 短视频成片配图：优先本文/同题，素材库仅作补充
+# 传播判定「不适合硬发」(weak_for_spread) 仅作展示参考，不参与自动选图。
 video_selection:
+  include_asset_library: true
   min_own_story_images: 2
-  library_min_score: 68
+  library_sort_mode: relevance_first
+  library_min_relevance_score: 60
+  library_min_score: 60
+  library_min_cosine: null
+  library_phrase_required: false  # 暂时关闭：向量召回后不再要求标题/说明词重合
+  library_mmr_enabled: true
+  library_mmr_lambda: 0.72
+  library_mmr_window: 48
+  library_usage_cooldown_days: 7
+  library_usage_hard_exclude: false
+  library_max_per_source_article: 2
   library_search_in_url: false
   library_min_token_hits: 2
 

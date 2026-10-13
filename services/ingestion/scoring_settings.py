@@ -71,13 +71,16 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 def load_merged_scoring_config() -> dict[str, Any]:
     base = _load_yaml(SCORING_BASE_PATH)
     local = _load_local_yaml()
-    merged = _deep_merge(base, local) if local else base
+    merged = copy.deepcopy(base)
     from services.industry.config_loader import scoring_from_effective_cache
 
     effective = scoring_from_effective_cache()
     if effective:
         merged = _deep_merge(merged, effective)
-    # User edits in article_scoring.local.yaml win over stale effective cache snapshots.
+    from services.ingestion.scoring_signal_tuning import apply_signal_list_additions
+
+    merged = apply_signal_list_additions(merged)
+    # Local overrides (including rules UI saves) win over base, industry cache, and tuning.
     if local:
         merged = _deep_merge(merged, local)
     return merged
@@ -185,10 +188,14 @@ def get_media_pipeline_settings() -> dict[str, Any]:
     logic = str(trigger.get("logic", "or")).lower()
     if logic not in {"or", "and"}:
         logic = "or"
+    min_viral_grade = str(trigger.get("min_viral_grade", "S")).upper()
+    if min_viral_grade not in VALID_GRADES:
+        min_viral_grade = "S"
     return {
         "enabled": bool(post.get("enabled", True) and pipeline.get("enabled", True)),
         "min_grade": min_grade,
         "min_score": float(trigger.get("min_score", 80)),
+        "min_viral_grade": min_viral_grade,
         "logic": logic,
         "grade_options": ["S", "A", "B", "C"],
         "local_config_path": str(SCORING_LOCAL_PATH),

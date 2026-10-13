@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-PROMPT_VERSION = "wm_box_v1"
+PROMPT_VERSION = "wm_corner_smart_v1"
 MAX_EDGE_PX = 1280
 MAX_AREA_RATIO = 0.20
 MIN_BOX_PX = 8
@@ -192,9 +192,12 @@ def _result(
 
 class _DefaultInpaint:
     def is_available(self) -> bool:
-        from services.watermark_inpaint import get_lama_model, is_mock_lama
+        try:
+            from services.watermark_inpaint import get_lama_model, is_mock_lama
 
-        return not is_mock_lama(get_lama_model())
+            return not is_mock_lama(get_lama_model())
+        except Exception:
+            return False
 
     def inpaint(self, image_path: Path, regions: tuple[Region, ...], output_path: Path) -> Path:
         from services.watermark_inpaint import inpaint_regions
@@ -273,15 +276,34 @@ class _DefaultVision:
         return parsed if isinstance(parsed, dict) else {"has_watermark": False, "regions": []}
 
 
+class _OpenCvSmartDetector:
+    def model_id(self) -> str:
+        from services.watermark_detect import detect_config_from_dict, opencv_model_id
+
+        return opencv_model_id(detect_config_from_dict())
+
+    def detect(self, image_path: Path) -> dict[str, Any]:
+        from services.watermark_detect import detection_payload_for_clean
+
+        return detection_payload_for_clean(image_path)
+
+
 def _resolve_vision(vision: VisionBoxAdapter | None) -> VisionBoxAdapter | str:
     if vision is not None:
         return vision
-    from services.model_config.registry import get_vision_client
+    from services.watermark_detect.config import load_watermark_detect_config
 
-    client, profile = get_vision_client()
-    if client is None or not profile:
-        return "vision_unavailable"
-    return _DefaultVision(client, profile)
+    backend = str(load_watermark_detect_config().get("backend") or "opencv_smart")
+    if backend == "vl":
+        from services.model_config.registry import get_vision_client
+
+        client, profile = get_vision_client()
+        if client is None or not profile:
+            return "vision_unavailable"
+        return _DefaultVision(client, profile)
+    if backend == "opencv_smart":
+        return _OpenCvSmartDetector()
+    return "detector_unavailable"
 
 
 def clean_images_for_render(
@@ -317,7 +339,7 @@ def clean_images_for_render(
         try:
             payload = resolved_vision.detect(src)
         except Exception:
-            results[key] = _result(original_path=key, status="failed", reason="vl_error")
+            results[key] = _result(original_path=key, status="failed", reason="detect_error")
             continue
         from PIL import Image
 
