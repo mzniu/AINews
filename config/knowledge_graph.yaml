@@ -1,0 +1,10 @@
+enabled: false
+daily_extract_cap: 40
+max_pending: 100
+min_content_chars: 200
+min_alias_chars: 3
+seed_organizations: []
+embedding:
+  model: text-embedding-3-small
+  dimensions: 1536
+  candidate_cosine: 0.92

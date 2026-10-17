@@ -15,6 +15,7 @@ def register_orm_models() -> None:
     import src.db.models.publishing_metrics  # noqa: F401
     import src.db.models.llm_usage  # noqa: F401
     import src.db.models.playbook  # noqa: F401
+    import src.db.models.knowledge_graph  # noqa: F401
 
 
 @dataclass(frozen=True)
