@@ -1,10 +1,22 @@
 """Persist knowledge graph nodes and exact name matches."""
 from __future__ import annotations
 
-from services.knowledge_graph.catalog import NODE_TYPES, SUBTYPES
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from services.knowledge_graph.catalog import NODE_TYPES, RELATIONS, SUBTYPES
 from services.knowledge_graph.config import load_knowledge_graph_config
 from services.knowledge_graph.normalize import normalize_alias
-from src.db.models.knowledge_graph import KgAlias, KgNode, KgResolutionCandidate
+from src.db.models.ingestion import IngestedArticle
+from src.db.models.knowledge_graph import (
+    KgAlias,
+    KgEdge,
+    KgEdgeEvidence,
+    KgMention,
+    KgNode,
+    KgResolutionCandidate,
+)
 
 
 def resolve_entity(
@@ -117,3 +129,257 @@ def _record_conflict(session, existing: KgNode, proposed_name: str, node_type: s
         )
     )
     session.flush()
+
+
+_PROP_KEYS = ("occurred_on", "amount", "currency", "quantity", "unit", "role")
+
+
+def input_text(title: str, summary: str, content: str) -> str:
+    return f"{title or ''}\n{summary or ''}\n{(content or '')[:4000]}"
+
+
+def build_extract_prompt(title: str, summary: str, content: str) -> str:
+    types = ", ".join(NODE_TYPES)
+    relations = ", ".join(RELATIONS)
+    return (
+        "从下面的资讯中抽出产业节点和关系，只输出一个 JSON 对象。"
+        f"节点类型只能是：{types}。关系只能是：{relations}。"
+        "aliases 和 span 必须是原文里的连续文字。\n\n"
+        f"{input_text(title, summary, content)}"
+    )
+
+
+def apply_extraction(session, article, payload: dict) -> dict:
+    source = input_text(article.title or "", article.summary or "", article.content_text or "")
+    nodes = payload.get("nodes") if isinstance(payload, dict) else []
+    edges = payload.get("edges") if isinstance(payload, dict) else []
+    if not isinstance(nodes, list):
+        nodes = []
+    if not isinstance(edges, list):
+        edges = []
+    resolved: dict[str, str] = {}
+    event_cache: dict[tuple, str] = {}
+    for item in nodes:
+        if not isinstance(item, dict) or item.get("node_type") == "event":
+            continue
+        node_id = resolve_entity(
+            session,
+            node_type=str(item.get("node_type") or ""),
+            subtype=str(item.get("subtype") or ""),
+            canonical_name=str(item.get("canonical_name") or ""),
+            aliases=list(item.get("aliases") or []),
+            summary=str(item.get("summary") or ""),
+        )
+        if node_id and item.get("temp_id"):
+            resolved[str(item["temp_id"])] = node_id
+    for item in nodes:
+        if not isinstance(item, dict) or item.get("node_type") != "event":
+            continue
+        temp_id = str(item.get("temp_id") or "")
+        node_id = _resolve_event(session, article, item, edges, resolved, source, event_cache)
+        if node_id and temp_id:
+            resolved[temp_id] = node_id
+    accepted = proposed = dropped = 0
+    for item in edges:
+        if not isinstance(item, dict):
+            dropped += 1
+            continue
+        outcome = _apply_edge(session, article, item, resolved, source)
+        if outcome == "accepted":
+            accepted += 1
+        elif outcome == "proposed":
+            proposed += 1
+        else:
+            dropped += 1
+    for node_id in set(resolved.values()):
+        _mention(session, article, node_id)
+    return {
+        "nodes": len(set(resolved.values())),
+        "accepted_edges": accepted,
+        "proposed_edges": proposed,
+        "dropped_edges": dropped,
+    }
+
+
+def _resolve_event(session, article, item: dict, edges: list, resolved: dict[str, str], source: str, cache: dict) -> str | None:
+    subtype = str(item.get("subtype") or "")
+    if subtype not in SUBTYPES["event"]:
+        return None
+    temp_id = str(item.get("temp_id") or "")
+    participants: list[str] = []
+    dates: list[str] = []
+    for edge in edges:
+        if not isinstance(edge, dict) or edge.get("relation") != "involves":
+            continue
+        if str(edge.get("src") or "") != temp_id:
+            continue
+        span = str(edge.get("span") or "")
+        if span and span not in source:
+            continue
+        other = resolved.get(str(edge.get("dst") or ""))
+        if other:
+            participants.append(other)
+        occurred = str((edge.get("props") or {}).get("occurred_on") or "")
+        if len(occurred) >= 10:
+            dates.append(occurred[:10])
+    day = min(dates) if dates else _article_day(article)
+    key = (subtype, tuple(sorted(set(participants))), day)
+    if key in cache:
+        return cache[key]
+    for event in (
+        session.query(KgNode)
+        .filter_by(node_type="event", source_article_id=article.id, subtype=subtype, status="active")
+        .all()
+    ):
+        if _event_identity(session, event) == key:
+            cache[key] = event.id
+            return event.id
+    name = str(item.get("canonical_name") or "事件")
+    event = KgNode(
+        node_type="event",
+        subtype=subtype,
+        canonical_name=name,
+        name_norm=normalize_alias(name) or name,
+        summary=str(item.get("summary") or "")[:200],
+        status="active",
+        source_article_id=article.id,
+    )
+    session.add(event)
+    session.flush()
+    cache[key] = event.id
+    return event.id
+
+
+def _article_day(article) -> str:
+    if getattr(article, "published_at", None) is not None:
+        return article.published_at.date().isoformat()
+    return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+
+
+def _event_identity(session, event: KgNode):
+    participants = []
+    day = ""
+    for edge in session.query(KgEdge).filter_by(src_id=event.id, relation="involves").all():
+        participants.append(edge.dst_id)
+        props = json.loads(edge.props_json or "{}")
+        occurred = str(props.get("occurred_on") or "")
+        if occurred:
+            day = occurred[:10]
+    if not day and event.source_article_id:
+        article = session.get(IngestedArticle, event.source_article_id)
+        if article is not None:
+            day = _article_day(article)
+    return (event.subtype, tuple(sorted(set(participants))), day)
+
+
+def _apply_edge(session, article, item: dict, resolved: dict[str, str], source: str) -> str:
+    relation = str(item.get("relation") or "")
+    if relation not in RELATIONS:
+        return "dropped"
+    span = str(item.get("span") or "")
+    if not span or span not in source:
+        return "dropped"
+    src_id = resolved.get(str(item.get("src") or ""))
+    dst_id = resolved.get(str(item.get("dst") or ""))
+    if not src_id or not dst_id:
+        return "dropped"
+    src = session.get(KgNode, src_id)
+    dst = session.get(KgNode, dst_id)
+    if src is None or dst is None or not _endpoints_allowed(src, dst, relation):
+        return "dropped"
+    if relation == "competes_with":
+        if src.node_type != dst.node_type:
+            return "dropped"
+        if src.id > dst.id:
+            src, dst = dst, src
+    if relation == "succeeds" and src.node_type != dst.node_type:
+        return "dropped"
+    props = _clean_props(item.get("props") or {})
+    date_bucket = str(props.get("occurred_on") or "")[:10]
+    amount = "" if props.get("amount") in (None, "") else str(props["amount"])
+    existing = _find_edge(session, src.id, dst.id, relation, date_bucket, amount)
+    if existing is None:
+        confidence = str(item.get("confidence") or "low")
+        status = "accepted" if confidence == "high" else "proposed"
+        existing = KgEdge(
+            src_id=src.id,
+            dst_id=dst.id,
+            relation=relation,
+            props_json=json.dumps(props, ensure_ascii=False),
+            date_bucket=date_bucket,
+            status=status,
+            confidence=confidence,
+        )
+        session.add(existing)
+        session.flush()
+    _add_evidence(session, existing.id, article.id, span[:240])
+    return existing.status if existing.status in {"accepted", "proposed"} else "dropped"
+
+
+def _endpoints_allowed(src: KgNode, dst: KgNode, relation: str) -> bool:
+    src_ok, dst_ok = RELATIONS[relation]
+    if relation == "involves" and dst.node_type == "event":
+        return False
+    return _type_ok(src.node_type, src_ok) and _type_ok(dst.node_type, dst_ok)
+
+
+def _type_ok(node_type: str, allowed: tuple[str, ...]) -> bool:
+    return "*" in allowed or node_type in allowed
+
+
+def _clean_props(raw) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    return {key: raw[key] for key in _PROP_KEYS if key in raw and raw[key] not in (None, "")}
+
+
+def _find_edge(session, src_id: str, dst_id: str, relation: str, date_bucket: str, amount: str):
+    rows = (
+        session.query(KgEdge)
+        .filter_by(src_id=src_id, dst_id=dst_id, relation=relation, date_bucket=date_bucket)
+        .all()
+    )
+    for row in rows:
+        props = json.loads(row.props_json or "{}")
+        current = "" if props.get("amount") in (None, "") else str(props.get("amount"))
+        if current == amount:
+            return row
+    return None
+
+
+def _add_evidence(session, edge_id: str, article_id: str, span: str) -> None:
+    exists = (
+        session.query(KgEdgeEvidence)
+        .filter_by(edge_id=edge_id, article_id=article_id)
+        .one_or_none()
+    )
+    if exists is not None:
+        return
+    session.add(
+        KgEdgeEvidence(
+            edge_id=edge_id,
+            article_id=article_id,
+            span=span,
+            extractor="kg-extract-v1",
+        )
+    )
+    session.flush()
+
+
+def _mention(session, article, node_id: str) -> None:
+    exists = (
+        session.query(KgMention).filter_by(article_id=article.id, node_id=node_id).one_or_none()
+    )
+    if exists is not None:
+        exists.method = "extract"
+        return
+    session.add(
+        KgMention(
+            article_id=article.id,
+            node_id=node_id,
+            industry_id=article.industry_id or "",
+            method="extract",
+        )
+    )
+    session.flush()
+
