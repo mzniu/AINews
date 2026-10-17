@@ -197,6 +197,28 @@ class IngestionWorker:
         )
         logger.info(f"Registered hot radar refresh: {cron}")
 
+    def _register_knowledge_graph_schedule(self) -> None:
+        from apscheduler.triggers.interval import IntervalTrigger
+
+        self.scheduler.add_job(
+            self._tick_knowledge_graph,
+            IntervalTrigger(seconds=30),
+            id="knowledge_graph_tick",
+            replace_existing=True,
+            max_instances=1,
+        )
+        logger.info("Registered knowledge graph tick: 30s")
+
+    def _tick_knowledge_graph(self) -> None:
+        from services.knowledge_graph.jobs import process_one_extraction, production_extract_complete
+
+        try:
+            with self.session_factory() as session:
+                process_one_extraction(session, complete=production_extract_complete)
+                session.commit()
+        except Exception as exc:
+            logger.warning(f"Knowledge graph tick failed: {exc}")
+
     def _refresh_hot_radar(self) -> None:
         from services.ingestion.hot_radar_service import refresh_hot_radar
 
@@ -222,12 +244,13 @@ class IngestionWorker:
         if not self.scheduler.running:
             return
         for job in list(self.scheduler.get_jobs()):
-            if job.id.startswith("schedule_") or job.id == "hot_radar_refresh":
+            if job.id.startswith("schedule_") or job.id in {"hot_radar_refresh", "knowledge_graph_tick"}:
                 self.scheduler.remove_job(job.id)
         with self.session_factory() as session:
             sync_sources_to_db(session)
             self._register_schedules(session)
         self._register_hot_radar_schedule()
+        self._register_knowledge_graph_schedule()
         self._register_poll_job()
         self._touch_heartbeat()
         logger.info("Ingestion worker schedules refreshed")
@@ -243,6 +266,7 @@ class IngestionWorker:
                 logger.warning(f"Recovered {recovered} stale ingestion job(s)")
             self._register_schedules(session)
         self._register_hot_radar_schedule()
+        self._register_knowledge_graph_schedule()
         self._register_poll_job()
         self.scheduler.start()
         _embedded_instance = self
@@ -267,6 +291,7 @@ class IngestionWorker:
                 logger.warning(f"Recovered {recovered} stale ingestion job(s)")
             self._register_schedules(session)
         self._register_hot_radar_schedule()
+        self._register_knowledge_graph_schedule()
         self._register_poll_job()
         logger.info("Ingestion worker started (separate process)")
         try:

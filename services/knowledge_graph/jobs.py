@@ -1,6 +1,7 @@
 """Queue knowledge graph extraction without changing articles or videos."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -100,3 +101,69 @@ def _shanghai_midnight_utc() -> datetime:
     now = datetime.now(_SHANGHAI)
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     return start.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def process_one_extraction(session, *, complete) -> dict:
+    cfg = load_knowledge_graph_config()
+    if not cfg.get("enabled"):
+        return {"status": "idle"}
+    done_today, _, _ = job_counts(session)
+    if done_today >= int(cfg.get("daily_extract_cap", 40)):
+        return {"status": "idle"}
+    job = (
+        session.query(KgExtractionJob)
+        .filter_by(status="pending")
+        .order_by(KgExtractionJob.created_at.asc())
+        .first()
+    )
+    if job is None:
+        return {"status": "idle"}
+    job.status = "running"
+    job.attempt = int(job.attempt or 0) + 1
+    job.started_at = datetime.utcnow()
+    article = session.get(IngestedArticle, job.article_id)
+    try:
+        if article is None:
+            raise LookupError(job.article_id)
+        from services.knowledge_graph.store import apply_extraction, build_extract_prompt
+
+        raw = complete(
+            build_extract_prompt(article.title or "", article.summary or "", article.content_text or "")
+        )
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or not payload.get("nodes"):
+            raise ValueError("extractor returned no nodes")
+        apply_extraction(session, article, payload)
+    except Exception as exc:
+        job.last_error = str(exc)[:500]
+        job.status = "failed" if job.attempt >= 3 else "pending"
+        job.finished_at = datetime.utcnow()
+        session.flush()
+        return {"status": job.status, "job_id": job.id}
+    job.status = "done"
+    job.last_error = None
+    job.finished_at = datetime.utcnow()
+    session.flush()
+    return {"status": "done", "job_id": job.id}
+
+
+def production_extract_complete(prompt: str) -> str:
+    from services.content_generation_service import _build_openai_client
+    from utils.content_compliance import _complete_json_text
+
+    client, model, _base_url, profile = _build_openai_client()
+    _response, text, _tokens = _complete_json_text(
+        client=client,
+        create_kwargs={
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.1,
+            "max_tokens": 4096,
+            "response_format": {"type": "json_object"},
+            "timeout": 60,
+        },
+        model=model,
+        profile=profile,
+        task="kg_extract",
+    )
+    return text
