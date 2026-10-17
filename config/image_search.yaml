@@ -17,5 +17,6 @@ embedding:
 
 search:
   knn_limit: 80
-  min_cosine: 0.72
+  # 有邻居超过该相似度时只留这些；全部低于该值时仍保留最近的 12 张，避免退回行业套话关键词（0.58 较 0.72 更易保留语义近邻）。
+  min_cosine: 0.58
   index_min_embedded_ratio: 0.8

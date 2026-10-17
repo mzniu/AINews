@@ -137,8 +137,9 @@ video_selection:
   library_sort_mode: relevance_first
   library_min_relevance_score: 60
   library_min_score: 60
-  library_min_cosine: null
+  library_min_cosine: 0.58
   library_phrase_required: false  # 暂时关闭：向量召回后不再要求标题/说明词重合
+  # 关键词回退只搜标题/摘要里的专名和主题词，不用「AI」「人工智能」这类栏目套话。
   library_mmr_enabled: true
   library_mmr_lambda: 0.72
   library_mmr_window: 48

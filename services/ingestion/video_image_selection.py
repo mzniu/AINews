@@ -19,6 +19,8 @@ from services.ingestion.bridge import (
 from services.ingestion.image_dedupe import dedupe_image_entries
 from services.ingestion.image_scorer import load_image_scoring_config
 from services.ingestion.library_diversity import apply_library_diversity
+from services.ingestion.library_image_usage import recent_library_eval_ids
+from services.ingestion.render_keyword import SKIP_KEYWORDS
 from services.ingestion.library_image_ranking import (
     library_min_relevance_score,
     library_phrase_required,
@@ -313,36 +315,112 @@ def _own_story_picked_count(picked: list[dict[str, Any]]) -> int:
     )
 
 
+_GENERIC_LIBRARY_TERMS = frozenset(
+    {
+        "ai",
+        "人工智能",
+        "智能",
+        "科技",
+        "技术",
+        "公司",
+        "企业",
+        "行业",
+        "市场",
+        "发布",
+        "最新",
+        "快讯",
+        "资讯",
+        "大模型",
+        "机器学习",
+        "深度学习",
+        "算力",
+        "芯片",
+        "机器人",
+        "今天",
+        "我们",
+        "一个",
+        "这个",
+        "什么",
+        "如何",
+        "可以",
+        "已经",
+        "没有",
+        "不是",
+        "以及",
+        "进行",
+        "通过",
+        "对于",
+        "关于",
+        "因为",
+        "所以",
+        "如果",
+        "但是",
+        "而且",
+        "或者",
+    }
+    | {item.lower() for item in SKIP_KEYWORDS}
+)
+_VECTOR_NEAREST_FALLBACK = 12
+
+
+def _is_generic_library_term(token: str) -> bool:
+    text = token.strip()
+    if not text:
+        return True
+    return text.lower() in _GENERIC_LIBRARY_TERMS or text in SKIP_KEYWORDS
+
+
+def _library_topic_candidates(text: str) -> list[tuple[str, bool]]:
+    """Whole title/summary segments first, then shorter interior windows."""
+    found: list[tuple[str, bool]] = []
+    for match in re.finditer(r"[\u4e00-\u9fff]+|[A-Za-z][A-Za-z0-9._-]*", text or ""):
+        raw = match.group(0)
+        if re.match(r"^[A-Za-z]", raw):
+            if len(raw) >= 3 and not _is_generic_library_term(raw):
+                found.append((raw, True))
+            continue
+        if 2 <= len(raw) <= 6 and not _is_generic_library_term(raw):
+            found.append((raw, True))
+        for size in (4, 3, 2):
+            if len(raw) <= size:
+                continue
+            for piece in (raw[:size], raw[-size:]):
+                if _is_generic_library_term(piece):
+                    continue
+                found.append((piece, False))
+    return found
+
+
 def _library_search_phrases(article: IngestedArticle) -> list[str]:
-    """Phrases passed as ``q`` to /image-assets (title + keywords), longest first."""
-    phrases: list[str] = []
-    title = (article.title or "").strip()
-    if len(title) >= 4:
-        phrases.append(title[:48])
-    summary = (getattr(article, "summary", None) or "").strip()
-    if len(summary) >= 8:
-        phrases.append(summary[:64])
-    for token in _title_search_tokens(title):
-        if len(token) >= 4:
-            phrases.append(token)
+    """Distinctive title/summary terms. Industry labels such as 人工智能 are skipped."""
+    candidates: list[tuple[str, bool]] = []
+    candidates.extend(_library_topic_candidates(article.title or ""))
+    candidates.extend(_library_topic_candidates(getattr(article, "summary", None) or ""))
     raw_keywords = getattr(article, "keywords_json", None) or "[]"
     try:
         keywords = json.loads(raw_keywords) if isinstance(raw_keywords, str) else raw_keywords
     except (TypeError, ValueError):
         keywords = []
     if isinstance(keywords, list):
-        for item in keywords[:4]:
-            text = str(item or "").strip()
-            if len(text) >= 4:
-                phrases.append(text[:24])
-    deduped: list[str] = []
+        for item in keywords[:6]:
+            text = str(item or "").strip()[:24]
+            if len(text) >= 2 and not _is_generic_library_term(text):
+                candidates.append((text, True))
+    ranked = sorted(
+        enumerate(candidates),
+        key=lambda row: (0 if row[1][1] else 1, -len(row[1][0]), row[0]),
+    )
+    phrases: list[str] = []
     seen: set[str] = set()
-    for phrase in phrases:
-        key = phrase.strip()
-        if key and key not in seen:
-            seen.add(key)
-            deduped.append(key)
-    return deduped[:8]
+    for _index, (token, _whole) in ranked:
+        key = token.strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        phrases.append(key)
+        if len(phrases) >= 12:
+            break
+    return phrases
 
 
 def _library_phrase_hits_eval(
@@ -387,6 +465,48 @@ def _library_phrase_hits_eval(
     if len(phrase_tokens) == 1 and len(phrase_tokens[0]) >= 4 and hits >= 1:
         return True
     return False
+
+
+def _recent_library_ids(session: Session, sel_cfg: dict[str, Any]) -> tuple[set[str], bool]:
+    try:
+        cooldown_days = int(sel_cfg.get("library_usage_cooldown_days", 7))
+    except (TypeError, ValueError):
+        cooldown_days = 7
+    hard = bool(sel_cfg.get("library_usage_hard_exclude", False))
+    if cooldown_days <= 0:
+        return set(), hard
+    found = recent_library_eval_ids(session, cooldown_days=cooldown_days)
+    return found, hard
+
+
+def _library_rows_fresh_first(query, *, recent: set[str], hard_exclude: bool, limit: int):
+    """Drop recently used evals before the score LIMIT so cooldown can see the next images."""
+    order = ImageRelevanceEvaluation.relevance_score.desc().nullslast()
+    if not recent:
+        return query.order_by(order).limit(limit).all()
+    fresh = (
+        query.filter(~ImageRelevanceEvaluation.id.in_(recent))
+        .order_by(order)
+        .limit(limit)
+        .all()
+    )
+    if fresh or hard_exclude:
+        return fresh
+    return (
+        query.filter(ImageRelevanceEvaluation.id.in_(recent))
+        .order_by(order)
+        .limit(limit)
+        .all()
+    )
+
+
+def _prefer_fresh_hits(hits: list[Any], recent: set[str], *, hard: bool) -> list[Any]:
+    if not recent:
+        return hits
+    fresh = [hit for hit in hits if getattr(hit, "eval_id", None) not in recent]
+    if fresh or hard:
+        return fresh
+    return hits
 
 
 def _finalize_library_pool(
@@ -462,13 +582,21 @@ def _library_grade_pool_vector(
     )
     if library_trace is not None:
         library_trace[f"{trace_prefix}_knn"] = len(hits)
+    passed = [
+        hit
+        for hit in hits
+        if max_dist is None or hit.cosine_distance <= max_dist
+    ]
+    nearest_fallback = False
+    chosen = passed
+    if not chosen and hits:
+        chosen = sorted(hits, key=lambda hit: hit.cosine_distance)[:_VECTOR_NEAREST_FALLBACK]
+        nearest_fallback = True
+    recent, hard_exclude = _recent_library_ids(session, sel_cfg)
+    chosen = _prefer_fresh_hits(chosen, recent, hard=hard_exclude)
     pooled: list[dict[str, Any]] = []
-    after_cosine = 0
     after_phrase = 0
-    for hit in hits:
-        if max_dist is not None and hit.cosine_distance > max_dist:
-            continue
-        after_cosine += 1
+    for hit in chosen:
         ev = session.get(ImageRelevanceEvaluation, hit.eval_id)
         if ev is None:
             continue
@@ -489,10 +617,12 @@ def _library_grade_pool_vector(
         entry["library_cosine_distance"] = hit.cosine_distance
         pooled.append(entry)
     if library_trace is not None:
-        library_trace[f"{trace_prefix}_after_cosine"] = after_cosine
+        library_trace[f"{trace_prefix}_after_cosine"] = len(passed)
         library_trace[f"{trace_prefix}_after_phrase"] = after_phrase
         library_trace[f"{trace_prefix}_pooled"] = len(pooled)
         library_trace["library_sort_mode"] = resolve_library_sort_mode(sel_cfg)
+        if nearest_fallback and pooled:
+            library_trace[f"{trace_prefix}_nearest_fallback"] = len(pooled)
     return _finalize_library_pool(pooled, session=session, sel_cfg=sel_cfg, limit=limit)
 
 
@@ -520,7 +650,13 @@ def _library_grade_pool(
         library_trace[f"{grade.lower()}_vector_empty_fallback"] = True
 
     industry = industry_id or getattr(article, "industry_id", None) or resolve_list_industry_id(None)
-    phrases = _library_search_phrases(article)
+    phrases = [
+        p
+        for p in _library_search_phrases(article)
+        if not _is_generic_library_term(p)
+    ]
+    if library_trace is not None:
+        library_trace[f"{grade.lower()}_keyword_phrases"] = len(phrases)
     if not phrases:
         return []
 
@@ -534,8 +670,11 @@ def _library_grade_pool(
     ranked: dict[str, tuple[int, float, dict[str, Any]]] = {}
     per_phrase_limit = max(24, limit // max(len(phrases), 1))
     article_title = (article.title or "").strip()
+    recent, hard_exclude = _recent_library_ids(session, sel_cfg)
 
     for phrase_idx, phrase in enumerate(phrases):
+        if _is_generic_library_term(phrase):
+            continue
         query = image_assets_query(
             session,
             industry_id=industry,
@@ -545,10 +684,11 @@ def _library_grade_pool(
             min_score=min_score,
             search_in_url=search_in_url,
         )
-        rows = (
-            query.order_by(ImageRelevanceEvaluation.relevance_score.desc().nullslast())
-            .limit(per_phrase_limit)
-            .all()
+        rows = _library_rows_fresh_first(
+            query,
+            recent=recent,
+            hard_exclude=hard_exclude,
+            limit=per_phrase_limit,
         )
         for ev, source_title in rows:
             if phrase_required and not _library_phrase_hits_eval(
@@ -681,7 +821,8 @@ def _first_library_for_query(
     industry = industry_id or getattr(article, "industry_id", None) or resolve_list_industry_id(None)
     sel_cfg = _video_selection_cfg()
     min_score = library_min_relevance_score(sel_cfg)
-    rows = (
+    recent, hard_exclude = _recent_library_ids(session, sel_cfg)
+    rows = _library_rows_fresh_first(
         image_assets_query(
             session,
             industry_id=industry,
@@ -690,10 +831,10 @@ def _first_library_for_query(
             exclude_article_id=article.id,
             min_score=min_score,
             search_in_url=False,
-        )
-        .order_by(ImageRelevanceEvaluation.relevance_score.desc().nullslast())
-        .limit(24)
-        .all()
+        ),
+        recent=recent,
+        hard_exclude=hard_exclude,
+        limit=24,
     )
     for ev, source_title in rows:
         entry = _evaluation_entry(session, ev, source="library", selection_tier="library")

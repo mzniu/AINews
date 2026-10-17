@@ -84,7 +84,7 @@ export const ChronicleFrame: React.FC<Props> = ({
   const cardBottom = pct(Number(layout.card_bottom_percent || 68) / 100, height);
   const cardLeft = pct(Number(layout.card_left_percent || 8) / 100, width);
   const cardRight = pct(Number(layout.card_right_percent || 92) / 100, width);
-  const cardInset = Number(layout.card_inset_px || 16);
+  const cardInset = layout.card_inset_px == null ? 16 : Number(layout.card_inset_px);
 
   const innerLeft = cardLeft + cardInset;
   const innerTop = cardTop + cardInset;
@@ -131,6 +131,12 @@ export const ChronicleFrame: React.FC<Props> = ({
     ? Number(typo.summary_x_px)
     : pct(0.045, width) + 18;
   const summaryLineGap = Math.max(6, Math.round(summaryFontSize * 0.28));
+  const summaryPadBottom = typo.summary_pad_bottom_px == null
+    ? 12 + Math.round(summaryFontSize / 2)
+    : Math.max(0, Number(typo.summary_pad_bottom_px));
+  const titleLineGap = typo.title_line_gap_px == null
+    ? 14
+    : Math.max(0, Number(typo.title_line_gap_px));
   const placement = String(layout.title_placement || 'above_card');
 
   const useTypewriter = summaryAnimCfg?.mode === 'typewriter';
@@ -145,7 +151,22 @@ export const ChronicleFrame: React.FC<Props> = ({
   const displayLines = useTypewriter
     ? partialSummaryLines(footerLines, visibleCharCount)
     : footerLines;
-  const showSummary = (includeSummary || useTypewriter) && displayLines.length > 0;
+  const hasSummary = (includeSummary || useTypewriter) && footerLines.length > 0;
+  const summaryPanelLeft = summaryAlign === 'center' ? undefined : summaryX - 16;
+  const summaryPanelWidth = summaryAlign === 'center' ? undefined : width * summaryWidthPct + 32;
+  const summaryHalos = [
+    {x: 0.24, y: 0.40, size: 0.72, speed: 0.85, phase: 0},
+    {x: 0.76, y: 0.34, size: 0.54, speed: 1.15, phase: 1.7},
+    {x: 0.50, y: 0.68, size: 0.46, speed: 0.62, phase: 3.4},
+  ].map((blob) => {
+    const wave = globalTSec * blob.speed + blob.phase;
+    return {
+      left: `${(blob.x + 0.16 * Math.sin(wave)) * 100}%`,
+      top: `${(blob.y + 0.18 * Math.cos(wave * 0.85)) * 100}%`,
+      width: `${(blob.size + 0.12 * Math.sin(wave * 1.25)) * 100}%`,
+      opacity: 0.1 + 0.06 * (0.5 + 0.5 * Math.sin(wave * 1.1)),
+    };
+  });
   const showCursor =
     useTypewriter &&
     summaryAnimCfg &&
@@ -184,12 +205,12 @@ export const ChronicleFrame: React.FC<Props> = ({
         <div style={{position: 'absolute', left: pct(0.045, width) + 18, top: titleTop, maxWidth: width - inset - 40, color: textColor}}>
           <div style={{position: 'absolute', left: -18, top: 0, width: 2, height: pct(0.14, height), background: accentDim}} />
           {titleLines.map((line, i) => (
-            <div key={i} style={{marginBottom: 8, ...(i < 2 ? roleFonts.title : roleFonts.subtitle)}}>
+            <div key={i} style={{marginBottom: titleLineGap, ...(i < 2 ? roleFonts.title : roleFonts.subtitle)}}>
               {renderHighlighted(line, i < 2 ? titleSize : subSize, textColor, titleHi)}
             </div>
           ))}
-          {draft.sub_title ? <div style={{fontSize: subSize, marginTop: 4, ...roleFonts.subtitle}}>{draft.sub_title}</div> : null}
-          {draft.sub_title2 ? <div style={{fontSize: subSize, marginTop: 4, color: hookColor, ...roleFonts.subtitle}}>{draft.sub_title2}</div> : null}
+          {draft.sub_title ? <div style={{fontSize: subSize, marginBottom: titleLineGap, ...roleFonts.subtitle}}>{draft.sub_title}</div> : null}
+          {draft.sub_title2 ? <div style={{fontSize: subSize, color: hookColor, ...roleFonts.subtitle}}>{draft.sub_title2}</div> : null}
         </div>
       ) : null}
 
@@ -201,7 +222,7 @@ export const ChronicleFrame: React.FC<Props> = ({
           width: cardRight - cardLeft,
           height: cardBottom - cardTop,
           background: cardColor,
-          borderRadius: 12,
+          borderRadius: 0,
           overflow: 'hidden',
         }}
       >
@@ -225,32 +246,55 @@ export const ChronicleFrame: React.FC<Props> = ({
       {placement === 'below_card' ? (
         <div style={{position: 'absolute', left: pct(0.045, width) + 18, top: cardBottom + 24, maxWidth: width - inset - 40, color: textColor}}>
           {titleLines.map((line, i) => (
-            <div key={i} style={{marginBottom: 8}}>
+            <div key={i} style={{marginBottom: titleLineGap}}>
               {renderHighlighted(line, i < 2 ? titleSize : subSize, textColor, titleHi)}
             </div>
           ))}
         </div>
       ) : null}
 
-      {showSummary ? (
+      {hasSummary ? (
         <div
           style={{
             position: 'absolute',
-            left: summaryAlign === 'left' ? summaryX : '8%',
-            right: summaryAlign === 'center' ? '8%' : undefined,
-            top: summaryY,
-            maxWidth: summaryAlign === 'center' ? undefined : width * summaryWidthPct,
+            left: summaryPanelLeft ?? '6%',
+            right: summaryAlign === 'center' ? '6%' : undefined,
+            width: summaryPanelWidth,
+            top: summaryY - 12,
+            padding: `12px 16px ${summaryPadBottom}px`,
+            border: `2px solid ${accent}`,
+            borderRadius: 10,
+            background: 'rgba(7, 16, 28, 0.74)',
+            overflow: 'hidden',
             textAlign: summaryAlign,
             ...roleFonts.summary,
           }}
         >
+          {summaryHalos.map((halo, index) => (
+            <div
+              key={index}
+              style={{
+                position: 'absolute',
+                left: halo.left,
+                top: halo.top,
+                width: halo.width,
+                height: '90%',
+                transform: 'translate(-50%, -50%)',
+                borderRadius: '50%',
+                background: 'radial-gradient(circle, rgba(75,228,255,0.28) 0%, transparent 68%)',
+                opacity: halo.opacity,
+                filter: 'blur(10px)',
+                pointerEvents: 'none',
+              }}
+            />
+          ))}
           {displayLines.map((line, i) => (
             <div
               key={i}
               style={{
                 fontSize: summaryFontSize,
                 color: summaryColor,
-                marginBottom: summaryLineGap,
+                marginBottom: i === displayLines.length - 1 ? 0 : summaryLineGap,
                 lineHeight: 1.3,
                 textShadow: '0 1px 4px rgba(0,0,0,0.35)',
                 position: 'relative',

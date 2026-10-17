@@ -36,8 +36,11 @@ def preview_render_template_cover_route(body: dict):
     from services.ingestion.template_preview import preview_cover_from_yaml
 
     yaml_text = str((body or {}).get("yaml") or "")
+    draft = (body or {}).get("draft")
+    if draft is not None and not isinstance(draft, dict):
+        raise HTTPException(status_code=400, detail="draft 必须是对象")
     try:
-        return preview_cover_from_yaml(yaml_text)
+        return preview_cover_from_yaml(yaml_text, draft=draft if isinstance(draft, dict) else None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -47,8 +50,11 @@ def preview_render_template_video_route(body: dict):
     from services.ingestion.template_preview import preview_video_from_yaml
 
     yaml_text = str((body or {}).get("yaml") or "")
+    draft = (body or {}).get("draft")
+    if draft is not None and not isinstance(draft, dict):
+        raise HTTPException(status_code=400, detail="draft 必须是对象")
     try:
-        return preview_video_from_yaml(yaml_text)
+        return preview_video_from_yaml(yaml_text, draft=draft if isinstance(draft, dict) else None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

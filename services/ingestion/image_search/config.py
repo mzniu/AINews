@@ -24,7 +24,7 @@ _DEFAULTS: dict[str, Any] = {
     },
     "search": {
         "knn_limit": 80,
-        "min_cosine": 0.72,
+        "min_cosine": 0.58,
         "index_min_embedded_ratio": 0.8,
     },
 }
@@ -57,3 +57,37 @@ def load_image_search_config() -> dict[str, Any]:
             emb["dimensions"] = int(emb["local_dimensions"])
         merged["embedding"] = emb
     return merged
+
+
+def effective_search_min_cosine() -> float:
+    try:
+        raw = (load_image_search_config().get("search") or {}).get("min_cosine")
+        return float(raw if raw is not None else _DEFAULTS["search"]["min_cosine"])
+    except (TypeError, ValueError):
+        return float(_DEFAULTS["search"]["min_cosine"])
+
+
+def image_search_min_cosine_has_local_override() -> bool:
+    local = _load_yaml(IMAGE_SEARCH_LOCAL_PATH)
+    search = local.get("search")
+    return isinstance(search, dict) and search.get("min_cosine") is not None
+
+
+def save_search_min_cosine(value: float | None) -> None:
+    """Persist search.min_cosine to data/config/image_search.local.yaml."""
+    local = _load_yaml(IMAGE_SEARCH_LOCAL_PATH)
+    search = dict(local.get("search") or {})
+    if value is None:
+        search.pop("min_cosine", None)
+    else:
+        sim = float(value)
+        if sim <= 0 or sim > 1:
+            raise ValueError("min_cosine 须在 (0, 1] 之间")
+        search["min_cosine"] = sim
+    if search:
+        local["search"] = search
+    elif "search" in local:
+        del local["search"]
+    IMAGE_SEARCH_LOCAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(IMAGE_SEARCH_LOCAL_PATH, "w", encoding="utf-8") as handle:
+        yaml.dump(local, handle, allow_unicode=True, sort_keys=False)

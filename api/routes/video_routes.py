@@ -819,26 +819,11 @@ def _create_animated_video_blocking(request: CreateAnimatedVideoRequest):
                 else:
                     logger.info(f"片段 {idx} 动画类型：{anim}")
                 
-                # 检查是否需要放大效果（从 frame_info 中读取）
-                has_zoom = img_data.get('has_zoom', False)
-                zoom_start = img_data.get('zoom_start_scale', 1.0)
-                zoom_end = img_data.get('zoom_end_scale', 1.15)
-                
-                # ⚠️ 智能调整：如果使用了 scroll_up 动画（高图），禁用放大效果
-                if anim == 'scroll_up':
-                    has_zoom = False  # 高图不使用放大效果，改为向上滚动
-                    logger.info(f"片段 {idx} 高图使用 scroll_up 动画，已禁用放大效果")
-                else:
-                    # 首段多为 GitHub 主页截图；后续片段缩放区间略加大，动效更明显
-                    if idx == 1 and has_zoom:
-                        zoom_end = min(1.48, float(zoom_end) + 0.5)
-                        zoom_start = max(1, float(zoom_start))
-                    if idx >= 2 and has_zoom:
-                        zoom_end = min(1.48, float(zoom_end) )
-                        zoom_start = max(0.88, float(zoom_start) - 0.03)
-                    
-                    if has_zoom:
-                        logger.info(f"片段 {idx} 启用放大效果：{zoom_start} -> {zoom_end}")
+                # 入场动画可以缩放，落定后保持适配尺寸，不再持续放大。
+                has_zoom = False
+                zoom_start = 1.0
+                zoom_end = 1.0
+                logger.info(f"片段 {idx} 仅播放入场动画，入场后不放大")
                 
                 # 只有第一个片段启用摘要滚动效果
                 enable_summary_scroll = (idx == 1)

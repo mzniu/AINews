@@ -110,5 +110,6 @@ if ($still.Count -gt 0) {
 }
 
 Write-StopMsg "No ainews-desktop / web_server processes remain."
+& (Join-Path $PSScriptRoot "stop-embedded-postgres.ps1")
 Write-StopMsg "Done."
 exit 0

@@ -1,0 +1,65 @@
+const s = require("../../static/js/shared/tab_session.js");
+
+function assert(cond, msg) {
+  if (!cond) {
+    console.error(msg);
+    process.exit(1);
+  }
+}
+
+assert(s.normalizePath("/model-settings") === "/settings", "alias settings");
+assert(s.normalizePath("/media-jobs/") === "/media-jobs", "strip slash");
+assert(s.normalizePath("/index.html") === "/", "index alias");
+assert(s.isShellPath("/media-jobs") === true, "media jobs allowed");
+assert(s.isShellPath("/onboarding.html") === false, "onboarding excluded");
+assert(s.isShellPath("/api/health") === false, "api excluded");
+
+const merged = s.openHref(s.emptySession(), "/settings#render-templates", 10);
+assert(merged.action === "load", "first settings load");
+const again = s.openHref(merged.session, "/settings#industry", 20);
+assert(again.action === "hash", "settings hash is not a new tab");
+assert(again.session.tabs.length === 1, "still one settings tab");
+assert(again.session.tabs[0].hash === "#industry", "hash stored");
+
+const shown = s.openHref(again.session, "/settings", 30);
+assert(shown.action === "show", "empty search does not reload");
+
+const reloaded = s.openHref(shown.session, "/settings?article_id=1", 40);
+assert(reloaded.action === "load", "query reloads same tab");
+assert(reloaded.session.tabs.length === 1, "query does not add a tab");
+assert(!JSON.stringify(reloaded.session).includes("article_id"), "query is not persisted");
+
+let session = s.emptySession();
+const paths = ["/", "/ingestion-library", "/hot-radar", "/scrape", "/video-maker", "/pattern-lab", "/viral-ref", "/digital-human"];
+for (let i = 0; i < 8; i += 1) {
+  session = s.openHref(session, "/media-jobs?n=" + i, 100 + i).session;
+  session = s.openHref(session, paths[i], 200 + i).session;
+}
+assert(session.tabs.length === 8, "cap stays 8");
+assert(session.tabs.some((tab) => tab.path === "/digital-human"), "newest kept");
+assert(session.active === "/digital-human", "active is newest");
+
+const refused = s.closeTab({ active: "/", tabs: [{ path: "/", hash: "", label: "工作台", activatedAt: 1 }] }, "/");
+assert(refused.ok === false, "cannot close last tab");
+
+const two = s.openHref(s.openHref(s.emptySession(), "/", 1).session, "/media-jobs", 2).session;
+const closed = s.closeTab(two, "/");
+assert(closed.ok === true && closed.session.active === "/media-jobs", "close active activates the right neighbor");
+
+assert(s.restoreSession("not-json").tabs.length === 0, "bad json is empty");
+const restored = s.restoreSession(JSON.stringify({
+  active: "/missing",
+  tabs: [
+    { path: "/media-jobs", hash: "", activatedAt: 5 },
+    { path: "/onboarding.html", hash: "", activatedAt: 9 },
+  ],
+}));
+assert(restored.tabs.length === 1 && restored.active === "/media-jobs", "drop unknown and fix active");
+
+const decoded = s.parseOpenParam(encodeURIComponent("/ingestion-library?article_id=1&from=hot-radar#x"));
+assert(decoded.path === "/ingestion-library", "open path");
+assert(decoded.search === "?article_id=1&from=hot-radar", "open keeps both query pairs");
+assert(decoded.hash === "#x", "open keeps hash");
+assert(s.frameSrc("/media-jobs", "?job_id=9", "#logs") === "/media-jobs?job_id=9&embed=1#logs", "frame src");
+
+console.log("tab_session ok");

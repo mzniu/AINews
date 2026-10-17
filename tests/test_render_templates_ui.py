@@ -27,9 +27,12 @@ def test_settings_render_template_preview_hooks():
     js = SETTINGS_JS.read_text(encoding="utf-8")
 
     assert 'id="renderTemplatePreview"' in html
+    assert 'id="previewCopyMain1"' in html
+    assert 'id="previewCopySummary"' in html
     assert "预览短视频" in html
     assert "preview-cover" in js
     assert "preview-video" in js
+    assert "previewDraft" in js
     assert "1000" in js
     assert "AbortController" in js
 

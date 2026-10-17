@@ -1,12 +1,19 @@
 (function () {
 
+    function ainewsTauriHost() {
+        try {
+            if (window.top && window.top.__TAURI__) return window.top;
+        } catch (err) { /* cross-origin top */ }
+        return window;
+    }
+
     const $ = (id) => document.getElementById(id);
 
 
 
     function isDesktop() {
 
-        return Boolean(window.__TAURI__?.core?.invoke);
+        return Boolean(ainewsTauriHost().__TAURI__?.core?.invoke);
 
     }
 
@@ -14,7 +21,7 @@
 
     async function invoke(cmd, args = {}) {
 
-        const fn = window.__TAURI__?.core?.invoke;
+        const fn = ainewsTauriHost().__TAURI__?.core?.invoke;
 
         if (!fn) throw new Error('not_desktop');
 
@@ -374,7 +381,7 @@
 
         if (progressListener || !isDesktop()) return;
 
-        const listen = window.__TAURI__?.event?.listen;
+        const listen = ainewsTauriHost().__TAURI__?.event?.listen;
 
         if (!listen) return;
 

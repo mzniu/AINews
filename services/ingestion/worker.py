@@ -44,6 +44,98 @@ def is_embedded_ingestion_worker_running() -> bool:
     return worker is not None and worker.scheduler.running
 
 
+def read_heartbeat_age_seconds() -> float | None:
+    if not HEARTBEAT_PATH.is_file():
+        return None
+    try:
+        raw = HEARTBEAT_PATH.read_text(encoding="utf-8").strip()
+        beat = datetime.fromisoformat(raw)
+        if beat.tzinfo is not None:
+            beat = beat.astimezone(timezone.utc).replace(tzinfo=None)
+        return max(0.0, (datetime.utcnow() - beat).total_seconds())
+    except (ValueError, OSError):
+        return None
+
+
+def worker_reachable_from_heartbeat(max_age_sec: float = 90.0) -> bool:
+    age = read_heartbeat_age_seconds()
+    return age is not None and age < max_age_sec
+
+
+def build_ingestion_worker_status(
+    *,
+    embedded_worker: "IngestionWorker | None",
+    media_pending_count: int | None = None,
+    media_running_count: int | None = None,
+) -> dict:
+    mode = get_ingestion_worker_mode()
+    heartbeat_age_sec = read_heartbeat_age_seconds()
+    worker_reachable = False
+    if mode == "embedded":
+        if embedded_worker is not None and embedded_worker.scheduler.running:
+            worker_reachable = True
+        elif worker_reachable_from_heartbeat():
+            worker_reachable = True
+    elif worker_reachable_from_heartbeat():
+        worker_reachable = True
+
+    embedded_running = is_embedded_ingestion_worker_running()
+    poll_interval_sec = None
+    if embedded_worker is not None:
+        try:
+            poll_interval_sec = embedded_worker._poll_interval()
+        except Exception:
+            poll_interval_sec = None
+
+    payload: dict = {
+        "success": True,
+        "worker_mode": mode,
+        "worker_reachable": worker_reachable,
+        "embedded_running": embedded_running,
+        "heartbeat_age_sec": heartbeat_age_sec,
+        "poll_interval_sec": poll_interval_sec,
+        "restart_supported": mode == "embedded",
+    }
+    if media_pending_count is not None:
+        payload["media_pending_count"] = media_pending_count
+    if media_running_count is not None:
+        payload["media_running_count"] = media_running_count
+    return payload
+
+
+def restart_embedded_ingestion_worker(app) -> dict:
+    """Stop and start the in-process ingestion worker (出片/爬取队列消费)."""
+    if get_ingestion_worker_mode() != "embedded":
+        return {
+            "success": False,
+            "restarted": False,
+            "message": "当前为 separate 模式，请结束并重新运行 python -m services.ingestion.worker",
+        }
+
+    existing = getattr(app.state, "ingestion_worker", None)
+    if existing is not None:
+        try:
+            existing.shutdown()
+        except Exception as exc:
+            logger.warning(f"Ingestion worker shutdown before restart: {exc}")
+        app.state.ingestion_worker = None
+
+    from services.ingestion.job_recovery import recover_stale_media_jobs
+
+    worker = IngestionWorker(embedded=True)
+    with worker.session_factory() as session:
+        recover_stale_media_jobs(session)
+    worker.start_embedded()
+    app.state.ingestion_worker = worker
+    status = build_ingestion_worker_status(embedded_worker=worker)
+    return {
+        "success": True,
+        "restarted": True,
+        "message": "出片 Worker 已重启",
+        **status,
+    }
+
+
 class IngestionWorker:
     def __init__(self, *, embedded: bool) -> None:
         self.embedded = embedded

@@ -188,6 +188,15 @@ fields:
     min: 20
     max: 100
     affects: [cover, video]
+  - path: typography.title_line_gap_px
+    group: typography
+    label: 标题行距
+    help: 主标题、副标题每一行之间的像素间距。档案框默认 14（比原来的 8 多 6 像素）
+    widget: number
+    min: 0
+    max: 48
+    layout_kinds: [chronicle_frame]
+    affects: [cover, video]
   - path: typography.summary_font_size
     group: typography
     label: 摘要字号
@@ -395,6 +404,15 @@ fields:
     options: [left, center, right]
     layout_kinds: [chronicle_frame]
     affects: [video]
+  - path: typography.summary_pad_bottom_px
+    group: typography
+    label: 摘要底边距
+    help: 摘要最后一行到边框底部的像素距离。默认 31，大约是原来的 12 像素再加半行
+    widget: number
+    min: 0
+    max: 96
+    layout_kinds: [chronicle_frame]
+    affects: [cover, video]
   - path: layout.card_top_percent
     group: layout
     label: 证据卡顶边

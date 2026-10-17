@@ -171,3 +171,26 @@ def test_save_video_selection_block_persists_local(tmp_path, monkeypatch):
     assert settings["video_selection"]["library_min_relevance_score"] == 55
     merged = load_merged_image_scoring_config()
     assert merged["video_selection"]["library_min_score"] == 55
+
+
+def test_save_library_min_cosine_syncs_image_search_local(tmp_path, monkeypatch):
+    from services.ingestion.image_search.config import (
+        IMAGE_SEARCH_LOCAL_PATH,
+        load_image_search_config,
+    )
+
+    base_path = tmp_path / "config" / "image_scoring.yaml"
+    local_path = tmp_path / "config" / "image_scoring.local.yaml"
+    search_local = tmp_path / "config" / "image_search.local.yaml"
+    _write_base(base_path)
+    monkeypatch.setattr("services.ingestion.image_scoring_settings.IMAGE_SCORING_BASE_PATH", base_path)
+    monkeypatch.setattr("services.ingestion.image_scoring_settings.IMAGE_SCORING_LOCAL_PATH", local_path)
+    monkeypatch.setattr("services.ingestion.image_search.config.IMAGE_SEARCH_LOCAL_PATH", search_local)
+
+    save_image_scoring_criteria_settings(video_selection={"library_min_cosine": 0.61})
+    settings = get_image_scoring_criteria_settings()
+    assert settings["video_selection"]["library_min_cosine"] == 0.61
+    assert settings["image_search_min_cosine"] == 0.61
+    assert search_local.is_file()
+    merged_search = load_image_search_config()
+    assert float(merged_search["search"]["min_cosine"]) == 0.61

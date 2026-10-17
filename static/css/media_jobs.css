@@ -45,15 +45,56 @@
     margin-top: 0.75rem;
 }
 
+.media-jobs-worker {
+    margin-bottom: 1rem;
+}
+
+.media-jobs-worker.is-ok {
+    border-color: rgba(21, 128, 61, 0.35);
+}
+
+.media-jobs-worker.is-warn {
+    border-color: rgba(185, 28, 28, 0.35);
+}
+
+.worker-status-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.worker-status-main {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.worker-status-text {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.9rem;
+    line-height: 1.45;
+}
+
+.worker-status-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+
 .media-jobs-list-panel .list-footer {
     margin-top: 0.75rem;
     text-align: center;
 }
 
-.media-jobs-table .col-actions {
+.media-jobs-table th:nth-child(5),
+.media-jobs-table td:nth-child(5) {
     width: 5.5rem;
     text-align: right;
     white-space: nowrap;
+    overflow: visible;
 }
 
 .detail-actions {
@@ -74,6 +115,20 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
     gap: 1rem;
     margin-top: 1rem;
+    align-items: start;
+}
+
+.media-jobs-list-panel,
+.media-jobs-detail-panel {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.media-jobs-list-panel .table-wrap {
+    overflow-x: auto;
+    overflow-y: visible;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
 }
 
 @media (max-width: 960px) {
@@ -97,8 +152,10 @@
 
 .media-jobs-table {
     width: 100%;
+    min-width: 0;
     border-collapse: collapse;
     font-size: 0.85rem;
+    table-layout: fixed;
 }
 
 .media-jobs-table th,
@@ -107,6 +164,32 @@
     border-bottom: 1px solid var(--border-subtle, #e2e8f0);
     text-align: left;
     vertical-align: top;
+    overflow: hidden;
+}
+
+.media-jobs-table th:nth-child(1),
+.media-jobs-table td:nth-child(1) {
+    width: 4.75rem;
+}
+
+.media-jobs-table th:nth-child(3),
+.media-jobs-table td:nth-child(3) {
+    width: 26%;
+}
+
+.media-jobs-table th:nth-child(4),
+.media-jobs-table td:nth-child(4) {
+    width: 6.5rem;
+    white-space: nowrap;
+}
+
+.media-jobs-table td:nth-child(2) {
+    word-break: break-word;
+}
+
+.media-jobs-table td:nth-child(3) {
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .media-jobs-table tr.job-row {

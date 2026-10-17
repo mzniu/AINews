@@ -6,11 +6,11 @@
     <title>AINews · 出片任务</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
-    <link rel="stylesheet" href="/static/css/media_jobs.css?v=20261013a">
+    <link rel="stylesheet" href="/static/css/media_jobs.css?v=20261014c">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20261012a" defer></script>
-    <script src="/static/js/media_jobs.js?v=20261014a" defer></script>
+    <script src="/static/js/media_jobs.js?v=20261014b" defer></script>
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -30,6 +30,20 @@
                 <a class="btn btn-soft" href="/ingestion-library">资讯库</a>
             </div>
         </header>
+
+        <section class="soft-card media-jobs-worker" id="workerStatusCard" aria-live="polite">
+            <div class="worker-status-row">
+                <div class="worker-status-main">
+                    <span class="meta-label">出片 Worker</span>
+                    <span id="workerStatusText" class="worker-status-text">检测中…</span>
+                </div>
+                <div class="worker-status-actions">
+                    <button type="button" class="btn btn-soft btn-sm" id="refreshWorkerBtn" title="刷新 Worker 状态">刷新状态</button>
+                    <button type="button" class="btn btn-soft btn-sm" id="restartWorkerBtn" title="重启内嵌出片 Worker">重启 Worker</button>
+                </div>
+            </div>
+            <p id="workerStatusHint" class="summary-note small text-muted mb-0"></p>
+        </section>
 
         <section class="soft-card media-jobs-summary" id="jobsSummary">
             <div class="summary-grid summary-grid-4">

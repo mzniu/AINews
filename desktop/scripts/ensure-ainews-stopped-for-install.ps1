@@ -49,9 +49,12 @@ function Get-LockingHint {
     return ($hints -join "; ")
 }
 
-& (Join-Path $here "stop-embedded-postgres.ps1")
+# Kill the app first. taskkill does not run the process Drop hook, so a
+# pg_ctl stop issued while AINews is still up can be undone, and a stop
+# issued before the kill is skipped entirely once the process is forced down.
 & (Join-Path $here "stop-ainews.ps1") -Aggressive -Quiet
 & (Join-Path $here "stop-ainews-elevated.ps1") -Quiet
+& (Join-Path $here "stop-embedded-postgres.ps1")
 
 $deadline = (Get-Date).AddSeconds($MaxWaitSeconds)
 $targets = $ExePaths | Where-Object { $_ } | Select-Object -Unique

@@ -373,6 +373,20 @@
         scheduleCoverPreview(previewDelay);
     }
 
+    function previewDraft() {
+        const read = (id) => {
+            const el = $(id);
+            return el ? el.value : '';
+        };
+        return {
+            main_line1: read('previewCopyMain1'),
+            main_line2: read('previewCopyMain2'),
+            sub_title: read('previewCopySub1'),
+            sub_title2: read('previewCopySub2'),
+            summary: read('previewCopySummary'),
+        };
+    }
+
     function showCover(url) {
         const img = $('renderTemplatePreviewImg');
         const video = $('renderTemplatePreviewVideo');
@@ -398,13 +412,13 @@
             const resp = await fetch('/api/ingestion/render-templates/preview-cover', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ yaml: editor.value }),
+                body: JSON.stringify({ yaml: editor.value, draft: previewDraft() }),
                 signal: coverAbort.signal,
             });
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
             showCover(data.image_url);
-            if (hint) hint.textContent = '改表单或 YAML 后约 1 秒自动刷新封面。';
+            if (hint) hint.textContent = '改文案、表单或 YAML 后约 1 秒自动刷新。';
         } catch (err) {
             if (err && err.name === 'AbortError') return;
             if (hint) hint.textContent = err.message || String(err);
@@ -594,7 +608,7 @@
             const resp = await fetch('/api/ingestion/render-templates/preview-video', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ yaml: editor.value }),
+                body: JSON.stringify({ yaml: editor.value, draft: previewDraft() }),
             });
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
@@ -611,6 +625,10 @@
         }
     }
 
+    $('renderTemplateCopy')?.addEventListener('input', () => {
+        if (syncing) return;
+        scheduleCoverPreview(1000);
+    });
     $('renderTemplateForm')?.addEventListener('input', (event) => {
         if (syncing) return;
         const target = event.target;

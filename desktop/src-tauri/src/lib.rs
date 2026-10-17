@@ -348,7 +348,7 @@ fn main_entry_url(
     let base = state.ensure_backend_running(auth, progress_app)?;
     if dev_mode_enabled() {
         startup_progress::emit(progress_app, "ready", "正在打开主界面…", 100, true);
-        return Ok(base);
+        return Ok(format!("{}/app", base.trim_end_matches('/')));
     }
     startup_progress::emit(
         progress_app,
@@ -362,7 +362,7 @@ fn main_entry_url(
         Ok(format!("{}/onboarding.html", base.trim_end_matches('/')))
     } else {
         startup_progress::emit(progress_app, "ready", "正在打开主界面…", 100, true);
-        Ok(base)
+        Ok(format!("{}/app", base.trim_end_matches('/')))
     }
 }
 

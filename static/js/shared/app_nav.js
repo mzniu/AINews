@@ -7,6 +7,7 @@
         '/model-settings': '/settings',
         '/index.html': '/',
     };
+    let activePathOverride = '';
 
     const NAV_GROUPS = [
         {
@@ -93,6 +94,10 @@
     }
 
     function forceRefresh() {
+        if (window.AppShell && typeof window.AppShell.refreshActive === 'function') {
+            window.AppShell.refreshActive();
+            return;
+        }
         const url = new URL(window.location.href);
         url.searchParams.set('_refresh', String(Date.now()));
         if ('caches' in window) {
@@ -127,7 +132,7 @@
     }
 
     function renderNav(root) {
-        const pathname = window.location.pathname;
+        const pathname = activePathOverride || window.location.pathname;
         const groups = NAV_GROUPS.map((group) => renderGroup(group, pathname)).join('');
 
         root.innerHTML = `
@@ -354,6 +359,16 @@
             const action = item.dataset.action;
             closeUserMenu(root);
             if (item instanceof HTMLAnchorElement && item.getAttribute('href')) {
+                const href = item.getAttribute('href');
+                const path = window.AinewsTabSession
+                    ? window.AinewsTabSession.normalizePath(href)
+                    : href;
+                if (window.AppShell && typeof window.AppShell.open === 'function'
+                    && window.AinewsTabSession && window.AinewsTabSession.isShellPath(path)) {
+                    event.preventDefault();
+                    window.AppShell.open(href);
+                    return;
+                }
                 window.location.assign(item.href);
                 return;
             }
@@ -482,6 +497,7 @@
     }
 
     async function maybeRedirectIndustryOnboarding() {
+        if (document.documentElement.getAttribute('data-embed') === '1') return;
         const path = window.location.pathname || '';
         if (path.includes('onboarding') || path.includes('auth.html')) return;
         try {
@@ -533,13 +549,33 @@
         document.head.appendChild(icon);
     }
 
+    function setActivePath(path) {
+        activePathOverride = path || '';
+        const root = document.getElementById('app-nav-root');
+        if (root) renderNav(root);
+    }
+
+    function openShellLink(event) {
+        if (!window.AppShell || typeof window.AppShell.open !== 'function' || !window.AinewsTabSession) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const anchor = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+        if (!anchor) return;
+        let url;
+        try { url = new URL(anchor.href, window.location.href); } catch (err) { return; }
+        if (url.origin !== window.location.origin) return;
+        if (!window.AinewsTabSession.isShellPath(url.pathname)) return;
+        event.preventDefault();
+        window.AppShell.open(url.pathname + url.search + url.hash);
+    }
+
     function init() {
         ensureFavicon();
+        if (document.documentElement.getAttribute('data-embed') === '1') return;
         const root = document.getElementById('app-nav-root');
-        if (root) {
-            renderNav(root);
-            maybeRedirectIndustryOnboarding().catch((err) => console.warn(err));
-        }
+        if (!root) return;
+        root.addEventListener('click', openShellLink);
+        renderNav(root);
+        maybeRedirectIndustryOnboarding().catch((err) => console.warn(err));
     }
 
     if (document.readyState === 'loading') {
@@ -555,5 +591,6 @@
         normalizePath,
         isActive,
         forceRefresh,
+        setActivePath,
     };
 })();

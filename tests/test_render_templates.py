@@ -156,9 +156,11 @@ def test_repo_builtin_yaml_loads_three_templates():
     assert layout["card_bottom_percent"] == 72.8
     assert layout["card_left_percent"] == 3.8
     assert layout["card_right_percent"] == 96.2
-    assert layout["card_inset_px"] == 8
+    assert layout["card_inset_px"] == 0
     assert layout.get("title_placement") in (None, "above_card")
     assert typo["summary_y_percent"] == 73.2
+    assert typo["summary_pad_bottom_px"] == 31
+    assert typo["title_line_gap_px"] == 14
     motion = (chronicle.get("video") or {}).get("card_motion") or {}
     assert motion["enabled"] is True
     assert motion["random"] is True
@@ -177,12 +179,14 @@ def test_repo_builtin_yaml_loads_three_templates():
     assert elayout["card_bottom_percent"] == 52
     assert elayout["card_left_percent"] == 8
     assert elayout["card_right_percent"] == 92
-    assert elayout["card_inset_px"] == 16
+    assert elayout["card_inset_px"] == 0
     assert elayout["title_top_percent"] == 55
     assert elayout["title_rule"] is True
     assert elayout["title_rule_width_px"] == 4
     etypo = evidence["typography"]
     assert etypo["summary_y_percent"] == 75.0
+    assert etypo["summary_pad_bottom_px"] == 31
+    assert etypo["title_line_gap_px"] == 14
     assert etypo["summary_color"] == "#9EC9D8"
     assert etypo["footer_y_percent"] == 87.0
     emotion = (evidence.get("video") or {}).get("card_motion") or {}

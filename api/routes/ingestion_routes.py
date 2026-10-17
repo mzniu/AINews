@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Generator, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from loguru import logger
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -116,39 +117,49 @@ def list_sources(db: Session = Depends(get_db)):
     ]
 
 
+def _media_job_queue_counts(db: Session) -> tuple[int, int]:
+    pending = (
+        db.query(func.count(MediaGenerationJob.id))
+        .filter(MediaGenerationJob.status == "pending")
+        .scalar()
+        or 0
+    )
+    running = (
+        db.query(func.count(MediaGenerationJob.id))
+        .filter(MediaGenerationJob.status == "running")
+        .scalar()
+        or 0
+    )
+    return int(pending), int(running)
+
+
 @router.get("/health")
-def ingestion_health(request: Request):
-    from services.ingestion.worker import (
-        HEARTBEAT_PATH,
-        get_ingestion_worker_mode,
-        is_embedded_ingestion_worker_running,
+def ingestion_health(request: Request, db: Session = Depends(get_db)):
+    from services.ingestion.worker import build_ingestion_worker_status
+
+    embedded_worker = getattr(request.app.state, "ingestion_worker", None)
+    pending, running = _media_job_queue_counts(db)
+    return build_ingestion_worker_status(
+        embedded_worker=embedded_worker,
+        media_pending_count=pending,
+        media_running_count=running,
     )
 
-    mode = get_ingestion_worker_mode()
-    worker_reachable = False
-    embedded_worker = getattr(request.app.state, "ingestion_worker", None)
-    if mode == "embedded":
-        if embedded_worker is not None and embedded_worker.scheduler.running:
-            worker_reachable = True
-        elif HEARTBEAT_PATH.exists():
-            try:
-                age = (datetime.utcnow() - datetime.fromisoformat(HEARTBEAT_PATH.read_text(encoding="utf-8"))).total_seconds()
-                worker_reachable = age < 90
-            except ValueError:
-                worker_reachable = False
-    elif HEARTBEAT_PATH.exists():
-        try:
-            age = (datetime.utcnow() - datetime.fromisoformat(HEARTBEAT_PATH.read_text(encoding="utf-8"))).total_seconds()
-            worker_reachable = age < 90
-        except ValueError:
-            worker_reachable = False
 
-    return {
-        "success": True,
-        "worker_mode": mode,
-        "worker_reachable": worker_reachable,
-        "embedded_running": is_embedded_ingestion_worker_running(),
-    }
+@router.post("/worker/restart")
+def restart_ingestion_worker_route(request: Request):
+    from services.ingestion.worker import get_ingestion_worker_mode, restart_embedded_ingestion_worker
+
+    if get_ingestion_worker_mode() != "embedded":
+        raise HTTPException(
+            status_code=409,
+            detail="独立 Worker 模式无法在网页内重启，请结束并重新运行 python -m services.ingestion.worker",
+        )
+    try:
+        return restart_embedded_ingestion_worker(request.app)
+    except Exception as exc:
+        logger.exception("Ingestion worker restart failed")
+        raise HTTPException(status_code=500, detail=f"Worker 重启失败: {exc}") from exc
 
 
 @router.get("/settings")

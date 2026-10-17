@@ -562,3 +562,136 @@ def test_library_vector_empty_falls_back_to_keyword(selection_db, monkeypatch):
     trace = result.stats.get("library_trace") or {}
     assert trace.get("a_vector_empty_fallback") is True
     assert int(trace.get("a_keyword_matched") or 0) >= 1
+
+
+def test_keyword_fallback_skips_generic_phrases(selection_db, monkeypatch):
+    from services.ingestion.image_asset_query import image_assets_query as real_query
+    from services.ingestion.video_image_selection import _library_grade_pool
+
+    article = selection_db.get(IngestedArticle, "art_main")
+    queried: list[str] = []
+
+    def capture_query(session, **kwargs):
+        q = kwargs.get("q")
+        if q:
+            queried.append(str(q))
+        return real_query(session, **kwargs)
+
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._library_search_phrases",
+        lambda _art: ["人工智能", "英伟达", "AI"],
+    )
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._library_grade_pool_vector",
+        lambda *args, **kwargs: [],
+    )
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection.image_assets_query",
+        capture_query,
+    )
+    _library_grade_pool(selection_db, article, "A", industry_id="tech/ai")
+    assert "人工智能" not in queried
+    assert "AI" not in queried
+    assert "英伟达" in queried
+
+
+def test_library_phrases_use_title_topics_not_boilerplate():
+    from services.ingestion.video_image_selection import _library_search_phrases
+
+    article = IngestedArticle(
+        id="art_phrase",
+        source_id="src1",
+        canonical_url="https://example.com/phrase",
+        title="一脚踹翻CEO的众擎机器人，野心藏不住了",
+        summary="百亿具身智能“独角兽”能走多远？",
+        keywords_json='["AI", "人工智能"]',
+    )
+    phrases = _library_search_phrases(article)
+    assert "人工智能" not in phrases
+    assert article.title not in phrases
+    assert article.summary not in phrases
+    blob = " ".join(phrases)
+    assert "机器人" in blob
+    assert "具身智能" in blob
+    assert "独角兽" in blob
+
+
+def test_vector_keeps_nearest_when_cosine_gate_rejects_all(selection_db, monkeypatch):
+    _patch_vector_search(
+        monkeypatch,
+        hits=[
+            {
+                "eval_id": "ev_l_a",
+                "grade": "A",
+                "cosine_distance": 0.45,
+                "relevance_score": 85.0,
+            }
+        ],
+    )
+    article = selection_db.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=3,
+        min_count=1,
+        include_story_images=False,
+    )
+    library = [img for img in result.images if img.get("selection_tier") == "library"]
+    assert library
+    assert library[0].get("library_search_mode") == "vector"
+    trace = result.stats.get("library_trace") or {}
+    assert trace.get("a_vector_nearest_fallback")
+    assert not trace.get("a_vector_empty_fallback")
+
+
+def test_keyword_prefetch_skips_recently_used_images(selection_db):
+    from datetime import timedelta
+
+    from src.db.models.ingestion import ImageEvalVideoUsage
+
+    session = selection_db
+    session.delete(session.get(ImageRelevanceEvaluation, "ev_s_a"))
+    fresh = session.get(ImageRelevanceEvaluation, "ev_l_a")
+    fresh.relevance_score = 61.0
+    fresh.content_description = "英伟达发布新 GPU 架构配图"
+    fresh.caption = "英伟达 GPU"
+    lib_path = fresh.local_path
+    now = datetime.utcnow()
+    for i in range(24):
+        eval_id = f"ev_used_{i}"
+        session.add(
+            ImageRelevanceEvaluation(
+                id=eval_id,
+                article_id="art_lib",
+                source_type="article_image",
+                source_id=f"used{i}",
+                original_url=f"https://cdn.example/used{i}.jpg",
+                local_path=lib_path,
+                relevance_score=100.0 - i,
+                relevance_grade="A",
+                relevance_rank=i + 1,
+                content_description="英伟达发布新 GPU 架构高分旧图",
+                caption="英伟达 GPU",
+                scorer_version="1.0",
+                scored_at=now,
+            )
+        )
+        session.add(
+            ImageEvalVideoUsage(
+                eval_id=eval_id,
+                last_used_at=now - timedelta(hours=2),
+                use_count=3,
+            )
+        )
+    session.commit()
+    article = session.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        session,
+        article,
+        max_count=2,
+        min_count=1,
+        include_story_images=False,
+    )
+    library = [img for img in result.images if img.get("selection_tier") == "library"]
+    assert library
+    assert library[0].get("evaluation_id") == "ev_l_a"

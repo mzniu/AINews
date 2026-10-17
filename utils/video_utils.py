@@ -461,7 +461,7 @@ def _render_frame_animated(bg_template, user_img_resized, paste_x, final_paste_y
             _safe_paste(bg, user_img_resized, paste_x, cur_y)
 
     else:
-        # 小图已落定：scroll_up 持续上滑；或持续放大；否则静态粘贴
+        # 小图已落定：scroll_up 持续上滑；其余动画停在适配尺寸，不再放大
         if anim_type == 'scroll_up':
             if clip_duration and clip_duration > entrance_duration:
                 scroll_phase = clip_duration - entrance_duration
@@ -486,33 +486,9 @@ def _render_frame_animated(bg_template, user_img_resized, paste_x, final_paste_y
             offset_y = float(scroll_dist) * float(scroll_progress)
             cur_y = int(round(float(final_paste_y) - offset_y))
             _safe_paste(bg, user_img_resized, paste_x, cur_y)
-        elif zoom_effect and clip_duration and clip_duration > entrance_duration:
-            # 计算放大阶段的进度（从 entrance_duration 到 clip_duration）
-            zoom_progress = (t - entrance_duration) / (clip_duration - entrance_duration)
-            zoom_progress = max(0.0, min(1.0, zoom_progress))  # 限制在 [0, 1]
-            
-            # 使用缓动曲线让放大更自然（先快后慢）
-            zoom_ease = 1 - (1 - zoom_progress) ** 2
-            
-            # 计算当前缩放比例
-            current_scale = zoom_start_scale + (zoom_end_scale - zoom_start_scale) * zoom_ease
-            
-            # 计算缩放后的尺寸
-            scaled_w = int(target_width * current_scale)
-            scaled_h = int(target_height * current_scale)
-            
-            if scaled_w > 0 and scaled_h > 0:
-                # 缩放图片
-                scaled_img = user_img_resized.resize((scaled_w, scaled_h), Image.Resampling.LANCZOS)
-                
-                # 计算新的粘贴位置（保持中心点不变）
-                new_x = paste_x + (target_width - scaled_w) // 2
-                new_y = final_paste_y + (target_height - scaled_h) // 2
-                
-                # 安全粘贴
-                _safe_paste(bg, scaled_img, new_x, new_y)
         else:
-            # 没有放大效果，直接粘贴原图
+            # 入场结束后保持适配尺寸，不再持续放大，避免裁掉已经放进画面的图片。
+            del zoom_effect, zoom_start_scale, zoom_end_scale
             if user_img_resized.mode == 'RGBA':
                 bg.paste(user_img_resized, (paste_x, final_paste_y), user_img_resized)
             else:

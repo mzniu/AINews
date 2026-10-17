@@ -29,6 +29,8 @@ export const defaultChronicleTemplate: ChronicleTemplate = {
     summary_font_size: 38,
     summary_width_percent: 84,
     summary_align: 'left',
+    summary_pad_bottom_px: 31,
+    title_line_gap_px: 14,
     top_pad_percent: 5,
     title_highlight_color: '#FFEC30',
     main_line1_color: '#F4F7FA',
@@ -39,7 +41,7 @@ export const defaultChronicleTemplate: ChronicleTemplate = {
     card_bottom_percent: 71,
     card_left_percent: 8,
     card_right_percent: 92,
-    card_inset_px: 16,
+    card_inset_px: 0,
   },
   video: {
     summary_animation: {

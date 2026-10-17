@@ -1,6 +1,13 @@
 (function () {
+    function ainewsTauriHost() {
+        try {
+            if (window.top && window.top.__TAURI__) return window.top;
+        } catch (err) { /* cross-origin top */ }
+        return window;
+    }
+
     const invoke = (cmd, args) => {
-        const tauri = window.__TAURI__;
+        const tauri = ainewsTauriHost().__TAURI__;
         if (!tauri?.core?.invoke) return Promise.reject(new Error('请在 AINews 桌面客户端中打开'));
         return tauri.core.invoke(cmd, args);
     };
@@ -43,7 +50,7 @@
 
     function ensureUpdateProgressListener() {
         if (updateProgressUnlisten) return;
-        const listen = window.__TAURI__?.event?.listen;
+        const listen = ainewsTauriHost().__TAURI__?.event?.listen;
         if (!listen) return;
         listen('ainews:update-progress', (event) => {
             const p = event.payload || {};
@@ -172,7 +179,7 @@
 
     ensureUpdateProgressListener();
 
-    const tauri = window.__TAURI__;
+    const tauri = ainewsTauriHost().__TAURI__;
     tauri?.event?.listen?.('update://gate', (event) => {
         const gate = event?.payload;
         if (!gate || gate.state !== 'optionalUpdate' || !gate.manifest) return;

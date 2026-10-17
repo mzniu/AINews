@@ -26,8 +26,29 @@ SAMPLE_DRAFT: dict[str, Any] = {
     "tags": "快讯",
 }
 
+_DRAFT_LIMITS = {
+    "main_line1": 40,
+    "main_line2": 40,
+    "sub_title": 40,
+    "sub_title2": 40,
+    "summary": 280,
+    "tags": 24,
+}
+
 PREVIEW_ARTICLE_ID = "template-preview"
 PREVIEW_VIDEO_SEC = 3.0
+
+
+def merge_preview_draft(overrides: dict[str, Any] | None) -> dict[str, Any]:
+    """Preview-only copy. Missing keys keep the sample; provided strings replace them."""
+    draft = dict(SAMPLE_DRAFT)
+    if not isinstance(overrides, dict):
+        return draft
+    for key, limit in _DRAFT_LIMITS.items():
+        if key not in overrides or overrides[key] is None:
+            continue
+        draft[key] = str(overrides[key])[:limit]
+    return draft
 
 
 def parse_preview_yaml(yaml_text: str) -> dict[str, Any]:
@@ -91,12 +112,33 @@ def _data_url(filename: str) -> str:
     return f"/data/cache/template-preview/{filename}?t={stamp}"
 
 
-def preview_cover_from_yaml(yaml_text: str) -> dict[str, Any]:
+def _preview_chronicle_still(template: dict[str, Any], draft: dict[str, Any], image_path: str) -> None:
+    from services.ingestion.chronicle_render import render_chronicle_frame
+
+    with Image.open(image_path) as src:
+        frame = render_chronicle_frame(
+            draft=draft,
+            image=src.convert("RGB"),
+            template=template,
+            include_footer=True,
+            include_summary=True,
+        )
+    if frame.mode != "RGB":
+        frame = frame.convert("RGB")
+    dest = _preview_dir() / "cover.jpg"
+    frame.save(dest, format="JPEG", quality=90)
+
+
+def preview_cover_from_yaml(yaml_text: str, draft: dict[str, Any] | None = None) -> dict[str, Any]:
     template = parse_preview_yaml(yaml_text)
+    preview_draft = merge_preview_draft(draft)
     image_path = _sample_image(template)
+    if str(template.get("layout_kind") or "") == "chronicle_frame":
+        _preview_chronicle_still(template, preview_draft, image_path)
+        return {"success": True, "image_url": _data_url("cover.jpg")}
     result = render_article_cover(
         article_id=PREVIEW_ARTICLE_ID,
-        draft=SAMPLE_DRAFT,
+        draft=preview_draft,
         image_path=image_path,
         background_image=str(template.get("background_image") or image_path),
         template=template,
@@ -107,8 +149,9 @@ def preview_cover_from_yaml(yaml_text: str) -> dict[str, Any]:
     return {"success": True, "image_url": _data_url("cover.jpg")}
 
 
-def preview_video_from_yaml(yaml_text: str) -> dict[str, Any]:
+def preview_video_from_yaml(yaml_text: str, draft: dict[str, Any] | None = None) -> dict[str, Any]:
     template = parse_preview_yaml(yaml_text)
+    preview_draft = merge_preview_draft(draft)
     spec = copy.deepcopy(template)
     video = dict(spec.get("video") or {})
     video["min_duration_sec"] = PREVIEW_VIDEO_SEC
@@ -121,7 +164,7 @@ def preview_video_from_yaml(yaml_text: str) -> dict[str, Any]:
     bgm = str(video.get("bgm_path") or "static/music/background.mp3")
     result = render_ingested_video(
         article_id=PREVIEW_ARTICLE_ID,
-        draft=SAMPLE_DRAFT,
+        draft=preview_draft,
         image_paths=[image_path],
         bgm_path=bgm,
         background_image=str(spec.get("background_image") or image_path),

@@ -165,6 +165,10 @@ def test_media_jobs_page_exists():
     assert "/api/ingestion/media-jobs" in js
     assert "loadMoreJobsBtn" in html
     assert "cancelJobBtn" in js or "cancelSelectedJob" in js
+    assert "workerStatusCard" in html
+    assert "restartWorkerBtn" in html
+    assert "/api/ingestion/worker/restart" in js
+    assert "loadWorkerHealth" in js
 
 
 def test_ingestion_library_shows_article_id():

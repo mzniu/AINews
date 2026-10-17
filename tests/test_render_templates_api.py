@@ -116,6 +116,8 @@ def test_get_render_template_includes_filtered_schema(client):
     assert chronicle.status_code == 200
     chronicle_paths = {item["path"] for item in chronicle.json()["schema"]["fields"]}
     assert "chrome.brand" in chronicle_paths
+    assert "typography.summary_pad_bottom_px" in chronicle_paths
+    assert "typography.title_line_gap_px" in chronicle_paths
 
 
 def test_put_render_template_yaml_updates_typography(client, tmp_path):
@@ -182,8 +184,9 @@ def test_preview_cover_returns_image_url(client, monkeypatch, tmp_path):
 
     get_data_dir.cache_clear()
 
-    def fake_cover(yaml_text: str):
+    def fake_cover(yaml_text: str, draft=None):
         assert "classic_overlay" in yaml_text
+        assert draft["main_line1"] == "改过的标题"
         return {"success": True, "image_url": "/data/cache/template-preview/cover.jpg"}
 
     monkeypatch.setattr(
@@ -192,14 +195,15 @@ def test_preview_cover_returns_image_url(client, monkeypatch, tmp_path):
     )
     resp = client.post(
         "/api/ingestion/render-templates/preview-cover",
-        json={"yaml": "layout_kind: classic_overlay\n"},
+        json={"yaml": "layout_kind: classic_overlay\n", "draft": {"main_line1": "改过的标题"}},
     )
     assert resp.status_code == 200
     assert resp.json()["image_url"].endswith(".jpg")
 
 
 def test_preview_video_returns_video_url(client, monkeypatch):
-    def fake_video(yaml_text: str):
+    def fake_video(yaml_text: str, draft=None):
+        assert draft is None
         return {"success": True, "video_url": "/data/cache/template-preview/clip.mp4"}
 
     monkeypatch.setattr(

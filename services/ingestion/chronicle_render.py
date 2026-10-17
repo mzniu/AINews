@@ -1,6 +1,7 @@
 """Chronicle-frame compositor: 9:16 video frame; cover uses the same canvas without summary."""
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 from datetime import datetime
@@ -9,7 +10,7 @@ from typing import Any
 
 import numpy as np
 from loguru import logger
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from services.ingestion.title_layout import resolve_title_box
 from src.utils.config import Config
@@ -38,6 +39,14 @@ DEFAULT_CARD_RIGHT_PERCENT = 92.0
 DEFAULT_CARD_INSET_PX = 16
 DEFAULT_CARD_MOTION_END_SCALE = 1.22
 DEFAULT_CARD_MOTION_PAN = 0.7
+HERO_ENTRANCE_SEC = 0.4
+SUMMARY_CHROME_PAD_X = 16
+SUMMARY_CHROME_PAD_Y = 12
+# Bottom inset is the old 12px plus about half a 38px summary line.
+DEFAULT_SUMMARY_PAD_BOTTOM_PX = 31
+# Was 8px between title lines; a few pixels more so stacked titles breathe.
+DEFAULT_TITLE_LINE_GAP_PX = 14
+SUMMARY_CHROME_RADIUS = 10
 DEFAULT_CARD_MOTION_EFFECTS = (
     "zoom_in",
     "zoom_out",
@@ -106,6 +115,26 @@ def _wrap_line(text: str, font: ImageFont.ImageFont, max_width: int, draw: Image
     return lines
 
 
+def _summary_pad_bottom(typo: dict[str, Any] | None, font_size: int) -> int:
+    raw = (typo or {}).get("summary_pad_bottom_px")
+    if raw is None or raw == "":
+        return SUMMARY_CHROME_PAD_Y + max(0, int(font_size) // 2)
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_SUMMARY_PAD_BOTTOM_PX
+
+
+def _title_line_gap(typo: dict[str, Any] | None) -> int:
+    raw = (typo or {}).get("title_line_gap_px")
+    if raw is None or raw == "":
+        return DEFAULT_TITLE_LINE_GAP_PX
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_TITLE_LINE_GAP_PX
+
+
 def _summary_line_step(font_size: int) -> int:
     line_gap = max(6, int(round(font_size * 0.28)))
     return font_size + line_gap
@@ -139,12 +168,18 @@ def _prepare_summary_lines(
     preferred_font_size: int,
     min_font_size: int = 28,
     summary_font_id: str | None = None,
+    bottom_pad: int = 12,
 ) -> tuple[ImageFont.ImageFont, list[str], int]:
     font_size = max(min_font_size, int(preferred_font_size))
     while font_size >= min_font_size:
         font = _summary_font_at_size(font_size, summary_font_id)
         lines = _wrap_line(footer, font, max_width, draw)
-        budget = _summary_max_lines(summary_y=summary_y, footer_y=footer_y, font_size=font_size)
+        budget = _summary_max_lines(
+            summary_y=summary_y,
+            footer_y=footer_y,
+            font_size=font_size,
+            bottom_pad=bottom_pad,
+        )
         if len(lines) <= budget:
             return font, lines, font_size
         if font_size <= min_font_size:
@@ -152,7 +187,12 @@ def _prepare_summary_lines(
         font_size -= 2
     font = _summary_font_at_size(min_font_size, summary_font_id)
     lines = _wrap_line(footer, font, max_width, draw)
-    budget = _summary_max_lines(summary_y=summary_y, footer_y=footer_y, font_size=min_font_size)
+    budget = _summary_max_lines(
+        summary_y=summary_y,
+        footer_y=footer_y,
+        font_size=min_font_size,
+        bottom_pad=bottom_pad,
+    )
     return font, lines[:budget], min_font_size
 
 
@@ -286,6 +326,9 @@ class SummaryLayout:
     footer_hi: tuple[int, int, int]
     footer_keywords: list[str]
     accent: tuple[int, int, int]
+    text_width: int
+    footer_y: int
+    pad_bottom: int = DEFAULT_SUMMARY_PAD_BOTTOM_PX
 
     @property
     def total_chars(self) -> int:
@@ -338,6 +381,7 @@ def build_summary_layout(
         summary_x = (width - summary_max_width) // 2
     scratch = Image.new("RGB", (width, height))
     draw = ImageDraw.Draw(scratch)
+    pad_bottom = _summary_pad_bottom(typo, summary_font_size)
     summary_font, footer_lines, summary_font_size = _prepare_summary_lines(
         draw,
         footer,
@@ -346,8 +390,10 @@ def build_summary_layout(
         footer_y=footer_y,
         preferred_font_size=summary_font_size,
         summary_font_id=typo.get("summary_font_id"),
+        bottom_pad=pad_bottom + 8,
     )
     line_gap = max(6, int(round(summary_font_size * 0.28)))
+    pad_bottom = _summary_pad_bottom(typo, summary_font_size)
     return SummaryLayout(
         lines=footer_lines,
         font=summary_font,
@@ -361,7 +407,122 @@ def build_summary_layout(
         footer_hi=footer_hi,
         footer_keywords=footer_keywords,
         accent=accent,
+        text_width=summary_max_width,
+        footer_y=footer_y,
+        pad_bottom=pad_bottom,
     )
+
+
+def summary_chrome_box(layout: SummaryLayout) -> tuple[int, int, int, int]:
+    """Bordered summary panel around the text."""
+    line_count = max(1, len(layout.lines))
+    text_h = line_count * layout.font_size + max(0, line_count - 1) * layout.line_gap
+    top = max(0, layout.summary_y - SUMMARY_CHROME_PAD_Y)
+    bottom = layout.summary_y + text_h + layout.pad_bottom
+    if layout.footer_y > top + 8:
+        bottom = min(bottom, layout.footer_y - 8)
+    text_w = max(1, layout.text_width)
+    if layout.summary_align == "center":
+        left = max(0, (layout.width - text_w) // 2 - SUMMARY_CHROME_PAD_X)
+    else:
+        left = max(0, layout.summary_x - SUMMARY_CHROME_PAD_X)
+    right = min(layout.width - 1, left + text_w + SUMMARY_CHROME_PAD_X * 2)
+    if bottom <= top + 8:
+        bottom = top + 8
+    return left, top, right, bottom
+
+
+def _halo_blob(
+    panel_w: int,
+    panel_h: int,
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    tint: tuple[int, int, int],
+    peak: float,
+) -> Image.Image:
+    yy, xx = np.ogrid[0:panel_h, 0:panel_w]
+    dist = np.sqrt(((xx - cx) / max(rx, 1.0)) ** 2 + ((yy - cy) / max(ry, 1.0)) ** 2)
+    falloff = np.clip(1.0 - dist, 0.0, 1.0) ** 1.7
+    alpha = np.clip(falloff * peak, 0, 255).astype(np.uint8)
+    arr = np.zeros((panel_h, panel_w, 4), dtype=np.uint8)
+    arr[..., 0] = tint[0]
+    arr[..., 1] = tint[1]
+    arr[..., 2] = tint[2]
+    arr[..., 3] = alpha
+    return Image.fromarray(arr, "RGBA")
+
+
+def _paint_summary_halo(
+    overlay: Image.Image,
+    box: tuple[int, int, int, int],
+    accent: tuple[int, int, int],
+    global_t: float,
+) -> None:
+    """Soft accent blooms that drift and pulse inside the summary panel."""
+    left, top, right, bottom = box
+    panel_w = max(1, right - left)
+    panel_h = max(1, bottom - top)
+    layer = Image.new("RGBA", (panel_w, panel_h), (0, 0, 0, 0))
+    accent_r, accent_g, accent_b = accent
+    blobs = (
+        (0.28, 0.42, 0.46, 0.85, 0),
+        (0.74, 0.36, 0.38, 1.15, 48),
+        (0.50, 0.62, 0.34, 0.62, 18),
+    )
+    for index, (anchor_x, anchor_y, radius_ratio, speed, lift) in enumerate(blobs):
+        phase = float(global_t) * speed + index * 1.7
+        cx = panel_w * (anchor_x + 0.18 * math.sin(phase))
+        cy = panel_h * (anchor_y + 0.22 * math.cos(phase * 0.85))
+        pulse = 0.5 + 0.5 * math.sin(phase * 1.1)
+        rx = panel_w * (radius_ratio + 0.08 * pulse)
+        ry = panel_h * (0.42 + 0.1 * math.sin(phase * 0.7))
+        tint = (
+            min(255, accent_r + lift),
+            min(255, accent_g + lift // 3),
+            min(255, accent_b),
+        )
+        layer = Image.alpha_composite(
+            layer,
+            _halo_blob(panel_w, panel_h, cx, cy, rx, ry, tint, 32 + 18 * pulse),
+        )
+    mask = Image.new("L", (panel_w, panel_h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (1, 1, max(2, panel_w - 2), max(2, panel_h - 2)),
+        radius=SUMMARY_CHROME_RADIUS,
+        fill=255,
+    )
+    layer.putalpha(ImageChops.multiply(layer.getchannel("A"), mask))
+    overlay.alpha_composite(layer, (left, top))
+
+
+def paint_summary_chrome(
+    frame: Image.Image,
+    layout: SummaryLayout,
+    global_t: float = 0.0,
+) -> Image.Image:
+    """Summary panel: dim shifting halo and a border. No bottom light band."""
+    if not layout.lines:
+        return frame
+    left, top, right, bottom = summary_chrome_box(layout)
+    overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    draw.rounded_rectangle(
+        (left, top, right, bottom),
+        radius=SUMMARY_CHROME_RADIUS,
+        fill=(7, 16, 28, 210),
+    )
+    _paint_summary_halo(overlay, (left, top, right, bottom), layout.accent, global_t)
+
+    draw.rounded_rectangle(
+        (left, top, right, bottom),
+        radius=SUMMARY_CHROME_RADIUS,
+        outline=layout.accent + (255,),
+        width=2,
+    )
+    merged = Image.alpha_composite(frame.convert("RGBA"), overlay)
+    return merged.convert("RGB")
 
 
 def _draw_summary_lines_block(
@@ -426,7 +587,7 @@ def draw_summary_typewriter(
     anim_cfg: dict[str, Any],
     content_start_t: float = 0.0,
 ) -> Image.Image:
-    out = frame.copy()
+    out = paint_summary_chrome(frame.copy(), layout, global_t)
     draw = ImageDraw.Draw(out)
     _draw_summary_lines_block(
         draw,
@@ -527,7 +688,8 @@ def hero_inner_box(
     template: dict[str, Any] | None = None,
 ) -> tuple[int, int, int, int]:
     left, top, right, bottom = _card_box(width, height, template)
-    inset = int(_layout_section(template).get("card_inset_px") or DEFAULT_CARD_INSET_PX)
+    raw_inset = _layout_section(template).get("card_inset_px")
+    inset = DEFAULT_CARD_INSET_PX if raw_inset is None else int(raw_inset)
     return left + inset, top + inset, right - inset, bottom - inset
 
 
@@ -547,32 +709,24 @@ def hero_motion_at(
     end_scale: float = DEFAULT_CARD_MOTION_END_SCALE,
     pan: float = DEFAULT_CARD_MOTION_PAN,
 ) -> tuple[float, float, float]:
-    """Return (scale, offset_x, offset_y). Offsets are -1..1 within the zoomed crop."""
-    progress = 1.0 if duration <= 0 else max(0.0, min(1.0, float(t) / float(duration)))
+    """Entrance only. After it, the hero rests at full letterbox (scale 1, no pan).
+
+    ``end_scale`` and ``pan`` stay in the signature so existing templates keep loading.
+    They no longer crop the held frame.
+    """
+    del end_scale, pan
+    if float(duration) <= 0 or float(t) >= HERO_ENTRANCE_SEC:
+        return (1.0, 0.0, 0.0)
+    progress = max(0.0, min(1.0, float(t) / HERO_ENTRANCE_SEC))
     ease = 1 - (1 - progress) ** 2
-    scale = max(1.0, float(end_scale))
-    amp = max(0.0, min(1.0, float(pan)))
     name = str(effect or "zoom_in").strip().lower()
-    zoom = 1.0 + (scale - 1.0) * ease
+    start = 0.88
     if name == "zoom_out":
-        return (scale + (1.0 - scale) * ease, 0.0, 0.0)
-    if name == "pan_left":
-        return (scale, amp * (1.0 - 2.0 * ease), 0.0)
-    if name == "pan_right":
-        return (scale, -amp * (1.0 - 2.0 * ease), 0.0)
-    if name == "pan_up":
-        return (scale, 0.0, amp * (1.0 - 2.0 * ease))
-    if name == "pan_down":
-        return (scale, 0.0, -amp * (1.0 - 2.0 * ease))
-    if name == "zoom_in_left":
-        return (zoom, -amp * ease, 0.0)
-    if name == "zoom_in_right":
-        return (zoom, amp * ease, 0.0)
-    if name == "zoom_in_up":
-        return (zoom, 0.0, -amp * ease)
-    if name == "zoom_in_down":
-        return (zoom, 0.0, amp * ease)
-    return (zoom, 0.0, 0.0)
+        start = 0.94
+    elif name.startswith("zoom_in"):
+        start = 0.82
+    scale = start + (1.0 - start) * ease
+    return (min(1.0, scale), 0.0, 0.0)
 
 
 def pick_card_motion_effect(
@@ -620,9 +774,19 @@ def scaled_hero(
     inner_w = max(1, int(inner_w))
     inner_h = max(1, int(inner_h))
     rgb = image.convert("RGB")
-    scale = max(1.0, float(scale))
+    scale = float(scale)
     if scale <= 1.0001:
-        return _letterbox_to_aspect(rgb, inner_w, inner_h)
+        fitted = _letterbox_to_aspect(rgb, inner_w, inner_h)
+        if scale >= 0.999:
+            return fitted
+        scale = max(0.05, scale)
+        small_w = max(1, int(round(inner_w * scale)))
+        small_h = max(1, int(round(inner_h * scale)))
+        small = fitted.resize((small_w, small_h), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGB", (inner_w, inner_h), HERO_LETTERBOX_BG)
+        canvas.paste(small, ((inner_w - small_w) // 2, (inner_h - small_h) // 2))
+        return canvas
+    scale = max(1.0, scale)
     zoom_w = max(inner_w, int(inner_w * scale))
     zoom_h = max(inner_h, int(inner_h * scale))
     hero = _letterbox_to_aspect(rgb, zoom_w, zoom_h)
@@ -819,11 +983,12 @@ def _draw_main_title_background(
     pad_x: int,
     pad_y: int,
     radius: int,
+    line_gap: int = DEFAULT_TITLE_LINE_GAP_PX,
 ) -> None:
-    lines: list[tuple[str, ImageFont.ImageFont, int]] = []
+    lines: list[tuple[str, ImageFont.ImageFont]] = []
     for line in _wrap_line(str(draft.get("main_line1") or ""), title_font, title_max_w, draw)[:2]:
         if line:
-            lines.append((line, title_font, 8))
+            lines.append((line, title_font))
     if not lines:
         return
 
@@ -831,12 +996,12 @@ def _draw_main_title_background(
     min_x = title_x
     max_x = title_x
     max_y = title_top
-    for line, font, gap in lines:
+    for line, font in lines:
         bbox = draw.textbbox((title_x, y), line, font=font)
         min_x = min(min_x, bbox[0])
         max_x = max(max_x, bbox[2])
         max_y = max(max_y, bbox[3])
-        y = bbox[3] + gap
+        y = bbox[3] + line_gap
 
     box = (min_x - pad_x, title_top - pad_y, max_x + pad_x, max_y + pad_y)
     if radius <= 0:
@@ -870,7 +1035,9 @@ def _draw_title_block(
     title_bg_pad_x: int = 14,
     title_bg_pad_y: int = 8,
     title_bg_radius: int = 10,
+    title_line_gap: int = DEFAULT_TITLE_LINE_GAP_PX,
 ) -> int:
+    gap = max(0, int(title_line_gap))
     if title_bg_color is not None:
         _draw_main_title_background(
             draw,
@@ -884,6 +1051,7 @@ def _draw_title_block(
             pad_x=title_bg_pad_x,
             pad_y=title_bg_pad_y,
             radius=title_bg_radius,
+            line_gap=gap,
         )
     y = title_top
     line1_color = main_line1_color if title_bg_color is not None and main_line1_color is not None else text_color
@@ -891,22 +1059,22 @@ def _draw_title_block(
         _draw_highlighted_line(
             draw, title_x, y, line, title_font, line1_color, title_hi, title_keywords
         )
-        y += (draw.textbbox((0, 0), line, font=title_font)[3] - draw.textbbox((0, 0), line, font=title_font)[1]) + 8
+        y += (draw.textbbox((0, 0), line, font=title_font)[3] - draw.textbbox((0, 0), line, font=title_font)[1]) + gap
     if draft.get("main_line2"):
         for line in _wrap_line(str(draft.get("main_line2")), subtitle_font, title_max_w, draw)[:1]:
             _draw_highlighted_line(
                 draw, title_x, y, line, subtitle_font, text_color, title_hi, title_keywords
             )
-            y += sub_size + 6
+            y += sub_size + gap
     if draft.get("sub_title"):
         for line in _wrap_line(str(draft.get("sub_title")), subtitle_font, title_max_w, draw)[:1]:
             draw.text((title_x, y), line, font=subtitle_font, fill=text_color)
-            y += sub_size + 4
+            y += sub_size + gap
     if draft.get("sub_title2"):
         for line in _wrap_line(str(draft.get("sub_title2")), subtitle_font, title_max_w, draw)[:1]:
             draw.text((title_x, y), line, font=subtitle_font, fill=hook_color)
             bbox = draw.textbbox((0, 0), line, font=subtitle_font)
-            y += (bbox[3] - bbox[1]) + 4
+            y += (bbox[3] - bbox[1]) + gap
     return y
 
 
@@ -1066,6 +1234,7 @@ def render_chronicle_frame(
         title_bg_pad_x=int(typo.get("title_bg_pad_x") or 16),
         title_bg_pad_y=int(typo.get("title_bg_pad_y") or 10),
         title_bg_radius=int(typo.get("title_bg_radius") or 12),
+        title_line_gap=_title_line_gap(typo),
     )
 
     if placement == "above_card":
@@ -1073,7 +1242,8 @@ def render_chronicle_frame(
         _draw_title_block(draw, **title_kwargs)
 
     left, top, right, bottom = _card_box(width, height, template)
-    draw.rounded_rectangle((left, top, right, bottom), radius=12, fill=card_color)
+    # Paste covers [left, right) x [top, bottom); keep the white fill inside that box.
+    draw.rectangle((left, top, max(left, right - 1), max(top, bottom - 1)), fill=card_color)
 
     inner = hero_inner_box(width, height, template)
     if include_hero:
@@ -1098,6 +1268,8 @@ def render_chronicle_frame(
                 width=width,
                 height=height,
             )
+            frame = paint_summary_chrome(frame, layout, 0.0)
+            draw = ImageDraw.Draw(frame)
             _draw_summary_lines_block(
                 draw,
                 layout=layout,

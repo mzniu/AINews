@@ -27,10 +27,10 @@ export const HeroImage: React.FC<Props> = ({
 }) => {
   const t = frame / fps;
   const durationSec = durationInFrames / fps;
-  const {scale, offsetX, offsetY} = heroMotionAt(t, durationSec, effect, endScale, pan);
+  const {scale} = heroMotionAt(t, durationSec, effect, endScale, pan);
 
-  const zoom = Math.max(1, scale);
-  const transform = `scale(${zoom}) translate(${offsetX * 12}%, ${offsetY * 12}%)`;
+  const zoom = Math.min(1, Math.max(0.05, scale));
+  const transform = `scale(${zoom})`;
 
   return (
     <div
@@ -38,7 +38,7 @@ export const HeroImage: React.FC<Props> = ({
         width,
         height,
         overflow: 'hidden',
-        borderRadius: 4,
+        borderRadius: 0,
         backgroundColor: '#111',
       }}
     >

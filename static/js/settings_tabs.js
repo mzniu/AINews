@@ -44,29 +44,12 @@
         });
     });
 
-    const hash = (location.hash || '').replace('#', '');
-    if (hash === 'ingestion') {
-        document.querySelector('.settings-tab[data-tab="ingestion"]')?.click();
+    function showHash() {
+        const hash = (location.hash || '').replace('#', '');
+        if (!hash) return;
+        document.querySelector(`.settings-tab[data-tab="${hash}"]`)?.click();
     }
-    if (hash === 'scoring') {
-        document.querySelector('.settings-tab[data-tab="scoring"]')?.click();
-    }
-    if (hash === 'image-scoring') {
-        document.querySelector('.settings-tab[data-tab="image-scoring"]')?.click();
-    }
-    if (hash === 'render-templates') {
-        document.querySelector('.settings-tab[data-tab="render-templates"]')?.click();
-    }
-    if (hash === 'video-renderer') {
-        document.querySelector('.settings-tab[data-tab="video-renderer"]')?.click();
-    }
-    if (hash === 'title-prompts') {
-        document.querySelector('.settings-tab[data-tab="title-prompts"]')?.click();
-    }
-    if (hash === 'hot-radar') {
-        document.querySelector('.settings-tab[data-tab="hot-radar"]')?.click();
-    }
-    if (hash === 'usage') {
-        document.querySelector('.settings-tab[data-tab="usage"]')?.click();
-    }
+
+    showHash();
+    window.addEventListener('hashchange', showHash);
 })();

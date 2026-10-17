@@ -1,5 +1,6 @@
 export const DEFAULT_CARD_MOTION_END_SCALE = 1.22;
 export const DEFAULT_CARD_MOTION_PAN = 0.7;
+export const HERO_ENTRANCE_SEC = 0.4;
 
 export const DEFAULT_CARD_MOTION_EFFECTS = [
   'zoom_in',
@@ -25,35 +26,22 @@ export const heroMotionAt = (
   endScale = DEFAULT_CARD_MOTION_END_SCALE,
   pan = DEFAULT_CARD_MOTION_PAN,
 ): {scale: number; offsetX: number; offsetY: number} => {
-  const progress = duration <= 0 ? 1 : Math.max(0, Math.min(1, t / duration));
-  const ease = easeOutQuad(progress);
-  const scale = Math.max(1, endScale);
-  const amp = Math.max(0, Math.min(1, pan));
-  const name = (effect || 'zoom_in').trim().toLowerCase();
-  const zoom = 1 + (scale - 1) * ease;
-
-  switch (name) {
-    case 'zoom_out':
-      return {scale: scale + (1 - scale) * ease, offsetX: 0, offsetY: 0};
-    case 'pan_left':
-      return {scale, offsetX: amp * (1 - 2 * ease), offsetY: 0};
-    case 'pan_right':
-      return {scale, offsetX: -amp * (1 - 2 * ease), offsetY: 0};
-    case 'pan_up':
-      return {scale, offsetX: 0, offsetY: amp * (1 - 2 * ease)};
-    case 'pan_down':
-      return {scale, offsetX: 0, offsetY: -amp * (1 - 2 * ease)};
-    case 'zoom_in_left':
-      return {scale: zoom, offsetX: -amp * ease, offsetY: 0};
-    case 'zoom_in_right':
-      return {scale: zoom, offsetX: amp * ease, offsetY: 0};
-    case 'zoom_in_up':
-      return {scale: zoom, offsetX: 0, offsetY: -amp * ease};
-    case 'zoom_in_down':
-      return {scale: zoom, offsetX: 0, offsetY: amp * ease};
-    default:
-      return {scale: zoom, offsetX: 0, offsetY: 0};
+  // Entrance only. The held frame stays at full letterbox so the picture is not cropped.
+  void endScale;
+  void pan;
+  if (duration <= 0 || t >= HERO_ENTRANCE_SEC) {
+    return {scale: 1, offsetX: 0, offsetY: 0};
   }
+  const progress = Math.max(0, Math.min(1, t / HERO_ENTRANCE_SEC));
+  const ease = easeOutQuad(progress);
+  const name = (effect || 'zoom_in').trim().toLowerCase();
+  let start = 0.88;
+  if (name === 'zoom_out') {
+    start = 0.94;
+  } else if (name.startsWith('zoom_in')) {
+    start = 0.82;
+  }
+  return {scale: Math.min(1, start + (1 - start) * ease), offsetX: 0, offsetY: 0};
 };
 
 const hashString = (input: string): number => {

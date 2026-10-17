@@ -27,16 +27,14 @@ pub struct EmbeddedPostgresGuard {
     pg_ctl: PathBuf,
     #[cfg(windows)]
     data_dir: PathBuf,
-    #[cfg(windows)]
-    managed: bool,
 }
 
 #[cfg(windows)]
 impl Drop for EmbeddedPostgresGuard {
     fn drop(&mut self) {
-        if !self.managed {
-            return;
-        }
+        // Always stop the bundled cluster, including one left running by a
+        // previous session. Quit used to skip that case, so install kept
+        // seeing postgres.exe after AINews was closed.
         let _ = run_hidden(&self.pg_ctl)
             .arg("stop")
             .arg("-D")
@@ -44,6 +42,8 @@ impl Drop for EmbeddedPostgresGuard {
             .arg("-m")
             .arg("fast")
             .arg("-w")
+            .arg("-t")
+            .arg("20")
             .status();
     }
 }
@@ -165,14 +165,12 @@ pub fn ensure_embedded_postgres(
     wait_for_postgres_ready(&bundle, port, 45)?;
     ensure_database(&bundle, port)?;
     startup_progress::emit(progress_app, "database", "数据库已就绪", 55, false);
-    let managed = !already_running;
     let database_url = format!("postgresql+psycopg://{DB_USER}@127.0.0.1:{port}/{DB_NAME}");
     write_data_env_database_url(data_dir, &database_url)?;
     Ok(EmbeddedOutcome::Ready {
         guard: EmbeddedPostgresGuard {
             pg_ctl,
             data_dir: cluster_dir,
-            managed,
         },
         database_url,
     })

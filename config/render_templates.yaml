@@ -133,6 +133,8 @@ templates:
       summary_font_size: 38
       summary_width_percent: 84
       summary_align: left
+      summary_pad_bottom_px: 31
+      title_line_gap_px: 14
       top_pad_percent: 5
       title_highlight_color: "#FFEC30"
       # 主标题底：同色系抬升表面（介于 bg 与 accent_dim 之间），避免荧光色块突兀
@@ -150,7 +152,7 @@ templates:
       card_bottom_percent: 72.8
       card_left_percent: 3.8
       card_right_percent: 96.2
-      card_inset_px: 8
+      card_inset_px: 0
       title_rule_x_percent: 4.5
       title_x_pad_px: 18
       title_right_pad_px: 20
@@ -246,6 +248,8 @@ templates:
       summary_font_size: 38
       summary_width_percent: 84
       summary_align: left
+      summary_pad_bottom_px: 31
+      title_line_gap_px: 14
       top_pad_percent: 5
       title_highlight_color: "#FFEC30"
       # 主标题底：同色系抬升表面（介于 bg 与 accent_dim 之间），避免荧光色块突兀
@@ -266,7 +270,7 @@ templates:
       card_bottom_percent: 52
       card_left_percent: 8
       card_right_percent: 92
-      card_inset_px: 16
+      card_inset_px: 0
       title_top_percent: 55
       title_rule: true
       title_rule_width_px: 4

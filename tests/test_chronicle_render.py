@@ -9,13 +9,16 @@ from PIL import Image
 
 from services.ingestion.chronicle_render import (
     crop_top_cover,
+    build_summary_layout,
     hero_inner_box,
     hero_motion_at,
     ken_burns_scale_at,
+    paint_summary_chrome,
     pick_card_motion_effect,
     render_chronicle_cover,
     render_chronicle_frame,
     scaled_hero,
+    summary_chrome_box,
     _prepare_summary_lines,
     _wrap_line,
 )
@@ -507,24 +510,25 @@ def test_chronicle_layout_reads_card_and_summary_percents():
     assert float(layout["card_bottom_percent"]) == 72.8
     assert float(typo["summary_y_percent"]) == 73.2
     left, top, right, bottom = hero_inner_box(1080, 1920, template)
-    assert top == int(1920 * 0.332) + 8
-    assert bottom == int(1920 * 0.728) - 8
+    assert top == int(1920 * 0.332)
+    assert bottom == int(1920 * 0.728)
 
 
-def test_hero_motion_zoom_in_is_stronger_than_old_ken_burns():
+def test_hero_motion_entrance_settles_without_crop():
     start = hero_motion_at(0, 4, "zoom_in", end_scale=1.22, pan=0.7)
+    mid = hero_motion_at(0.2, 4, "zoom_in", end_scale=1.22, pan=0.7)
+    held = hero_motion_at(0.4, 4, "zoom_in", end_scale=1.22, pan=0.7)
     end = hero_motion_at(4, 4, "zoom_in", end_scale=1.22, pan=0.7)
-    assert start == (1.0, 0.0, 0.0)
-    assert end[0] == 1.22
-    assert end[0] > 1.15
+    assert start[0] < 1.0
+    assert start[1] == start[2] == 0.0
+    assert start[0] < mid[0] <= 1.0
+    assert held == (1.0, 0.0, 0.0)
+    assert end == (1.0, 0.0, 0.0)
 
 
-def test_hero_motion_pan_left_travels_across_x():
-    start = hero_motion_at(0, 2, "pan_left", end_scale=1.22, pan=0.7)
+def test_hero_motion_pan_rests_at_full_frame():
     end = hero_motion_at(2, 2, "pan_left", end_scale=1.22, pan=0.7)
-    assert start[0] == end[0] == 1.22
-    assert start[1] > 0
-    assert end[1] < 0
+    assert end == (1.0, 0.0, 0.0)
 
 
 def test_pick_card_motion_effect_is_stable_and_varies_by_index():
@@ -849,7 +853,7 @@ def test_chronicle_hero_at_gif_skips_ken_burns(tmp_path):
     assert first.getpixel((8, 8)) != second.getpixel((8, 8))
 
 
-def test_chronicle_hero_at_still_keeps_ken_burns(tmp_path):
+def test_chronicle_hero_at_still_rests_after_entrance(tmp_path):
     from services.ingestion.chronicle_render import chronicle_hero_at
     from services.ingestion.hero_animation import load_hero_animation
 
@@ -862,8 +866,86 @@ def test_chronicle_hero_at_still_keeps_ken_burns(tmp_path):
     _, scale_end, _, _ = chronicle_hero_at(
         anim, 4.0, duration=4.0, effect="zoom_in", end_scale=1.22, pan=0.7
     )
-    assert scale_start == 1.0
-    assert scale_end == 1.22
+    assert scale_start < 1.0
+    assert scale_end == 1.0
+
+
+def test_summary_bottom_pad_and_title_line_gap_follow_template():
+    from PIL import ImageDraw
+
+    from services.ingestion.chronicle_render import _draw_title_block, _truetype
+
+    template = _template()
+    layout = build_summary_layout(
+        draft={"summary": "第一行摘要足够长。第二行继续写完整。"},
+        template=template,
+        width=1080,
+        height=1920,
+    )
+    assert layout.pad_bottom == 31
+    _, _, _, bottom = summary_chrome_box(layout)
+    line_count = max(1, len(layout.lines))
+    text_h = line_count * layout.font_size + max(0, line_count - 1) * layout.line_gap
+    assert bottom - (layout.summary_y + text_h) == 31
+
+    tighter = dict(template)
+    tighter["typography"] = dict(template["typography"])
+    tighter["typography"]["summary_pad_bottom_px"] = 12
+    tight = build_summary_layout(
+        draft={"summary": "第一行摘要足够长。第二行继续写完整。"},
+        template=tighter,
+        width=1080,
+        height=1920,
+    )
+    assert tight.pad_bottom == 12
+
+    image = Image.new("RGB", (900, 700), (0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    title_font = _truetype(40, bold=True)
+    subtitle_font = _truetype(32)
+    draft = {
+        "main_line1": "主标题甲",
+        "main_line2": "主标题乙",
+        "sub_title": "副标题",
+        "sub_title2": "钩子",
+    }
+    common = dict(
+        draft=draft,
+        title_x=40,
+        title_top=40,
+        title_max_w=800,
+        title_font=title_font,
+        subtitle_font=subtitle_font,
+        sub_size=32,
+        text_color=(255, 255, 255),
+        title_hi=(255, 236, 48),
+        hook_color=(61, 220, 255),
+        title_keywords=[],
+    )
+    y_tight = _draw_title_block(draw, title_line_gap=8, **common)
+    y_loose = _draw_title_block(draw, title_line_gap=14, **common)
+    assert y_loose - y_tight == 24
+
+
+def test_summary_chrome_has_border_and_moving_bottom_glow():
+    template = _template()
+    layout = build_summary_layout(
+        draft={"summary": "小牛说：这是一段足够长的摘要，用来撑开底部光带。"},
+        template=template,
+        width=1080,
+        height=1920,
+    )
+    base = Image.new("RGB", (1080, 1920), (7, 11, 16))
+    early = paint_summary_chrome(base, layout, 0.0)
+    later = paint_summary_chrome(base, layout, 1.4)
+    left, top, right, bottom = summary_chrome_box(layout)
+    edge_samples = [early.getpixel((left + 1, y)) for y in range(top + 8, bottom - 8, 6)]
+    assert any(pixel[1] > 80 and pixel[2] > 120 for pixel in edge_samples)
+    interior_y = top + max(12, (bottom - top) // 3)
+    interior_early = [early.getpixel((x, interior_y)) for x in range(left + 30, right - 30, 10)]
+    interior_later = [later.getpixel((x, interior_y)) for x in range(left + 30, right - 30, 10)]
+    assert interior_early != interior_later
+    assert all(max(pixel) < 90 for pixel in interior_early)
 
 
 def test_chronicle_live_frame_gif_card_changes_color(tmp_path):

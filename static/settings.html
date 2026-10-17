@@ -305,8 +305,9 @@
                         <input id="videoLibraryMinScore" class="form-control" type="number" min="0" max="100" step="1">
                     </div>
                     <div>
-                        <label class="field-label" for="videoLibraryMinCosine">最低语义相似度（空=全局）</label>
-                        <input id="videoLibraryMinCosine" class="form-control" type="number" min="0" max="1" step="0.01" placeholder="默认">
+                        <label class="field-label" for="videoLibraryMinCosine">素材库向量最低相似度</label>
+                        <input id="videoLibraryMinCosine" class="form-control" type="number" min="0.01" max="1" step="0.01" required>
+                        <p class="hint" id="videoLibraryMinCosineHint">pgvector 余弦相似度下限，越高越严（推荐 0.55–0.65）。保存后写入 <code>image_scoring.local.yaml</code> 与 <code>image_search.local.yaml</code>。</p>
                     </div>
                     <div>
                         <label class="field-label" for="videoLibraryCooldownDays">跨稿复用冷却（天）</label>
@@ -367,10 +368,24 @@
                         </details>
                     </div>
                     <div id="renderTemplatePreview" class="render-template-preview">
+                        <div id="renderTemplateCopy" class="render-template-copy">
+                            <p class="field-label">预览文案</p>
+                            <label class="field-label" for="previewCopyMain1">主标题第一行</label>
+                            <input id="previewCopyMain1" class="form-control" type="text" maxlength="40" value="大模型又变贵了">
+                            <label class="field-label" for="previewCopyMain2">主标题第二行</label>
+                            <input id="previewCopyMain2" class="form-control" type="text" maxlength="40" value="这次是推理成本">
+                            <label class="field-label" for="previewCopySub1">副标题</label>
+                            <input id="previewCopySub1" class="form-control" type="text" maxlength="40" value="接口涨价背后">
+                            <label class="field-label" for="previewCopySub2">副标题第二行</label>
+                            <input id="previewCopySub2" class="form-control" type="text" maxlength="40" value="你的账单先响">
+                            <label class="field-label" for="previewCopySummary">摘要</label>
+                            <textarea id="previewCopySummary" class="form-control" rows="4" maxlength="280">样例摘要：只用于预览模板配色、字号与档案框，不会写入资讯库。</textarea>
+                            <p class="hint">只影响这次预览，不写入模板。纪年模板的图片会画出摘要、边框和光晕。</p>
+                        </div>
                         <p class="field-label">预览</p>
                         <img id="renderTemplatePreviewImg" alt="模板封面预览" hidden>
                         <video id="renderTemplatePreviewVideo" controls playsinline hidden></video>
-                        <p id="renderTemplatePreviewHint" class="hint">改表单或 YAML 后约 1 秒自动刷新封面。</p>
+                        <p id="renderTemplatePreviewHint" class="hint">改文案、表单或 YAML 后约 1 秒自动刷新。</p>
                         <button type="button" class="btn btn-outline btn-sm" id="previewRenderTemplateVideoBtn">预览短视频</button>
                     </div>
                 </div>
@@ -841,7 +856,7 @@
     <script src="/static/js/settings_content_prompts.js?v=20261011a"></script>
     <script src="/static/js/settings_scoring.js?v=20260927c"></script>
     <script src="/static/js/settings_scoring_rules.js?v=20261008a"></script>
-    <script src="/static/js/settings_image_scoring.js?v=20261009b"></script>
+    <script src="/static/js/settings_image_scoring.js?v=20261017a"></script>
     <script src="/static/js/settings_render_templates.js?v=20260924a"></script>
     <script src="/static/js/settings_video_renderer.js?v=20260924d"></script>
     <script src="/static/js/settings_ingestion.js?v=20261013c"></script>

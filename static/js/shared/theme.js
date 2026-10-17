@@ -26,6 +26,17 @@
 
     apply(getPreferred());
 
+    window.addEventListener('storage', (event) => {
+        if (event.key !== STORAGE_KEY) return;
+        const next = event.newValue === 'dark' ? 'dark' : 'light';
+        root.setAttribute('data-theme', next);
+        document.querySelectorAll('.theme-toggle-btn[data-theme-set]').forEach((btn) => {
+            const isActive = btn.getAttribute('data-theme-set') === next;
+            btn.classList.toggle('is-active', isActive);
+            btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        });
+    });
+
     document.addEventListener('click', (event) => {
         const setBtn = event.target.closest('.theme-toggle-btn[data-theme-set]');
         if (setBtn) {

@@ -108,10 +108,21 @@
             minScore.value = vs.library_min_relevance_score ?? vs.library_min_score ?? 60;
         }
         const minCos = $('videoLibraryMinCosine');
+        const effective =
+            vs.library_min_cosine_effective ??
+            vs.library_min_cosine ??
+            data.image_search_min_cosine ??
+            0.58;
         if (minCos) {
-            minCos.value = vs.library_min_cosine != null && vs.library_min_cosine !== ''
-                ? String(vs.library_min_cosine)
-                : '';
+            minCos.value = String(effective);
+        }
+        const cosHint = $('videoLibraryMinCosineHint');
+        if (cosHint) {
+            const local = data.image_search_min_cosine_local
+                || (vs.library_min_cosine != null && vs.library_min_cosine !== '');
+            cosHint.textContent = local
+                ? `当前生效值 ${effective}（已保存本地覆盖）。越高越严，过低易退回关键词搜库。`
+                : `当前生效值 ${effective}（来自默认配置）。保存后将写入本地覆盖。`;
         }
         const cooldown = $('videoLibraryCooldownDays');
         if (cooldown) cooldown.value = vs.library_usage_cooldown_days ?? 7;
@@ -125,20 +136,20 @@
 
     function collectVideoSelection() {
         const minCosRaw = ($('videoLibraryMinCosine')?.value || '').trim();
+        let libraryMinCosine = Number(minCosRaw);
+        if (!Number.isFinite(libraryMinCosine) || libraryMinCosine <= 0 || libraryMinCosine > 1) {
+            throw new Error('素材库向量最低相似度须在 0.01–1 之间');
+        }
         const payload = {
             include_asset_library: !!$('videoIncludeAssetLibrary')?.checked,
             library_sort_mode: $('videoLibrarySortMode')?.value || 'relevance_first',
             library_min_relevance_score: Number($('videoLibraryMinScore')?.value || 60),
+            library_min_cosine: libraryMinCosine,
             library_mmr_enabled: !!$('videoLibraryMmrEnabled')?.checked,
             library_usage_cooldown_days: Number($('videoLibraryCooldownDays')?.value || 0),
             library_usage_hard_exclude: !!$('videoLibraryUsageHardExclude')?.checked,
             library_max_per_source_article: Number($('videoLibraryMaxPerArticle')?.value || 2),
         };
-        if (minCosRaw !== '') {
-            payload.library_min_cosine = Number(minCosRaw);
-        } else {
-            payload.library_min_cosine = null;
-        }
         return payload;
     }
 
@@ -266,7 +277,13 @@
 
     $('saveImageScoringBtn')?.addEventListener('click', () => {
         const preset = $('imageScoringPresetSelect').value;
-        const videoSel = collectVideoSelection();
+        let videoSel;
+        try {
+            videoSel = collectVideoSelection();
+        } catch (err) {
+            setStatus(err.message || String(err), 'error');
+            return;
+        }
         const payload = {
             grades: collectGrades(),
             prefer_gif_boost: !!$('imagePreferGifBoost')?.checked,

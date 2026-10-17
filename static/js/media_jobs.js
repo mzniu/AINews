@@ -24,6 +24,7 @@
     let jobsCache = [];
     let listOffset = 0;
     let listTotal = 0;
+    let workerHealth = null;
 
     function $(id) {
         return document.getElementById(id);
@@ -97,6 +98,100 @@
 
     function postJson(path) {
         return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+    }
+
+    function formatHeartbeatAge(sec) {
+        if (sec == null || Number.isNaN(sec)) return '无心跳记录';
+        const s = Math.round(sec);
+        if (s < 60) return `${s} 秒前`;
+        const m = Math.floor(s / 60);
+        return `${m} 分钟前`;
+    }
+
+    function renderWorkerStatus(data) {
+        const card = $('workerStatusCard');
+        const textEl = $('workerStatusText');
+        const hintEl = $('workerStatusHint');
+        const restartBtn = $('restartWorkerBtn');
+        if (!card || !textEl) return;
+
+        workerHealth = data || null;
+        const ok = !!data?.worker_reachable;
+        const mode = data?.worker_mode || 'embedded';
+        const modeLabel = mode === 'separate' ? '独立进程' : '内嵌';
+        const heartbeat = formatHeartbeatAge(data?.heartbeat_age_sec);
+        const pending = data?.media_pending_count;
+        const running = data?.media_running_count;
+        const queueBits = [];
+        if (typeof running === 'number') queueBits.push(`执行中任务 ${running}`);
+        if (typeof pending === 'number') queueBits.push(`排队 ${pending}`);
+
+        card.classList.remove('is-ok', 'is-warn');
+        card.classList.add(ok ? 'is-ok' : 'is-warn');
+
+        textEl.innerHTML = ok
+            ? `✅ 运行中（${modeLabel}） · 心跳 ${esc(heartbeat)}`
+            : `⚠️ 未就绪（${modeLabel}） · 心跳 ${esc(heartbeat)}`;
+
+        if (hintEl) {
+            const parts = [];
+            if (queueBits.length) parts.push(queueBits.join(' · '));
+            if (data?.poll_interval_sec) parts.push(`轮询 ${data.poll_interval_sec}s`);
+            if (!ok && mode === 'embedded') {
+                parts.push('排队任务不会推进，可尝试「重启 Worker」或重启 AINews 应用');
+            }
+            if (!ok && mode === 'separate') {
+                parts.push('请运行 python -m services.ingestion.worker');
+            }
+            hintEl.textContent = parts.join(' · ') || '';
+        }
+
+        if (restartBtn) {
+            const canRestart = !!data?.restart_supported;
+            restartBtn.disabled = !canRestart;
+            restartBtn.title = canRestart
+                ? '重启内嵌出片 Worker（不影响已登录状态）'
+                : '独立 Worker 需在终端中手动重启进程';
+        }
+    }
+
+    async function loadWorkerHealth() {
+        try {
+            const data = await api('/api/ingestion/health');
+            renderWorkerStatus(data);
+        } catch (err) {
+            const card = $('workerStatusCard');
+            if (card) card.classList.add('is-warn');
+            const textEl = $('workerStatusText');
+            if (textEl) textEl.textContent = '无法检测 Worker：' + (err.message || String(err));
+        }
+    }
+
+    async function restartWorker() {
+        const btn = $('restartWorkerBtn');
+        if (!workerHealth?.restart_supported) {
+            window.alert('当前为独立 Worker 模式，请在终端运行：python -m services.ingestion.worker');
+            return;
+        }
+        if (
+            !window.confirm(
+                '确定重启出片 Worker？\n进行中的流水线可能中断；排队任务会在 Worker 恢复后继续。'
+            )
+        ) {
+            return;
+        }
+        if (btn) btn.disabled = true;
+        try {
+            const data = await postJson('/api/ingestion/worker/restart');
+            renderWorkerStatus(data);
+            window.alert(data.message || 'Worker 已重启');
+            await loadList();
+        } catch (err) {
+            window.alert(err.message || String(err));
+            await loadWorkerHealth();
+        } finally {
+            if (btn && workerHealth?.restart_supported) btn.disabled = false;
+        }
     }
 
     function rowTitle(job) {
@@ -314,6 +409,7 @@
         if ($('autoRefreshCheck').checked) {
             refreshTimer = setInterval(() => {
                 loadList().catch(() => {});
+                loadWorkerHealth().catch(() => {});
             }, 4000);
         }
     }
@@ -335,6 +431,9 @@
         $('loadMoreJobsBtn').addEventListener('click', () => loadMore().catch(alertError));
         $('statusFilter').addEventListener('change', () => loadList().catch(alertError));
         $('autoRefreshCheck').addEventListener('change', scheduleRefresh);
+        $('refreshWorkerBtn')?.addEventListener('click', () => loadWorkerHealth().catch(alertError));
+        $('restartWorkerBtn')?.addEventListener('click', () => restartWorker().catch(alertError));
+        loadWorkerHealth().catch(() => {});
         loadList()
             .then(scheduleRefresh)
             .catch(alertError);

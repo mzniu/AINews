@@ -19,7 +19,6 @@ export const ANIM_TYPES = [
 export type AnimType = (typeof ANIM_TYPES)[number];
 
 const easeOutCubic = (p: number): number => 1 - (1 - p) ** 3;
-const easeOutQuad = (p: number): number => 1 - (1 - p) ** 2;
 
 export const pickAnimType = (index: number, seed = 0): AnimType => {
   const shuffled = [...ANIM_TYPES];
@@ -97,13 +96,6 @@ export const computeImageMotion = (
     const maxDist = Math.min(viewportH * 0.28, SCROLL_UP_PX_PER_SEC * scrollPhase);
     const offset = maxDist * scrollProgress;
     return {opacity: 1, transform: `translateY(${-offset}px)`};
-  }
-
-  if (anim === 'zoom_in' && duration > entrance) {
-    const zoomProgress = Math.max(0, Math.min(1, (t - entrance) / (duration - entrance)));
-    const zoomEase = easeOutQuad(zoomProgress);
-    const scale = 1 + 0.15 * zoomEase;
-    return {opacity: 1, transform: `scale(${scale})`};
   }
 
   return {opacity: 1, transform: 'scale(1)'};

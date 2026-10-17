@@ -64,6 +64,15 @@ def _video_selection_for_ui(cfg: dict[str, Any]) -> dict[str, Any]:
             out[key] = block[key]
     if "library_min_relevance_score" not in out and "library_min_score" in out:
         out["library_min_relevance_score"] = out["library_min_score"]
+    from services.ingestion.image_search.config import effective_search_min_cosine
+
+    try:
+        raw_cos = out.get("library_min_cosine")
+        out["library_min_cosine_effective"] = (
+            float(raw_cos) if raw_cos is not None else effective_search_min_cosine()
+        )
+    except (TypeError, ValueError):
+        out["library_min_cosine_effective"] = effective_search_min_cosine()
     return out
 
 
@@ -116,7 +125,32 @@ def get_image_scoring_criteria_settings() -> dict[str, Any]:
         "has_local_override": IMAGE_SCORING_LOCAL_PATH.exists(),
         "video_include_asset_library": bool(video_sel.get("include_asset_library", True)),
         "video_selection": _video_selection_for_ui(cfg),
+        "image_search_min_cosine": _effective_video_min_cosine_for_ui(cfg),
+        "image_search_min_cosine_local": _image_search_min_cosine_local_flag(),
+        "image_search_local_config_path": str(
+            __import__(
+                "services.ingestion.image_search.config", fromlist=["IMAGE_SEARCH_LOCAL_PATH"]
+            ).IMAGE_SEARCH_LOCAL_PATH
+        ),
     }
+
+
+def _image_search_min_cosine_local_flag() -> bool:
+    from services.ingestion.image_search.config import image_search_min_cosine_has_local_override
+
+    return image_search_min_cosine_has_local_override()
+
+
+def _effective_video_min_cosine_for_ui(cfg: dict[str, Any]) -> float:
+    from services.ingestion.image_search.config import effective_search_min_cosine
+
+    video_sel = cfg.get("video_selection") or {}
+    if isinstance(video_sel, dict) and video_sel.get("library_min_cosine") is not None:
+        try:
+            return float(video_sel["library_min_cosine"])
+        except (TypeError, ValueError):
+            pass
+    return effective_search_min_cosine()
 
 
 def save_image_scoring_criteria_settings(
@@ -198,6 +232,7 @@ def save_image_scoring_criteria_settings(
     if video_selection is not None:
         if not isinstance(video_selection, dict):
             raise ValueError("video_selection 须为对象")
+        sync_min_cosine: float | None = None
         for key, value in video_selection.items():
             if key not in _VIDEO_SELECTION_UI_KEYS:
                 continue
@@ -205,8 +240,17 @@ def save_image_scoring_criteria_settings(
                 video_sel[key] = None
             else:
                 video_sel[key] = value
+            if key == "library_min_cosine":
+                if value is None:
+                    sync_min_cosine = None
+                else:
+                    sync_min_cosine = float(value)
         if "library_min_relevance_score" in video_selection:
             video_sel["library_min_score"] = video_selection["library_min_relevance_score"]
+        if "library_min_cosine" in video_selection:
+            from services.ingestion.image_search.config import save_search_min_cosine
+
+            save_search_min_cosine(sync_min_cosine)
     if video_sel:
         local["video_selection"] = video_sel
 

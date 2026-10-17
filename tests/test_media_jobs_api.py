@@ -68,6 +68,32 @@ def media_jobs_client(tmp_path, monkeypatch):
     return TestClient(app)
 
 
+def test_ingestion_health_includes_worker_queue(media_jobs_client):
+    res = media_jobs_client.get("/api/ingestion/health")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["success"] is True
+    assert "worker_reachable" in body
+    assert "media_pending_count" in body
+    assert "media_running_count" in body
+    assert "restart_supported" in body
+
+
+def test_restart_ingestion_worker_embedded(media_jobs_client, monkeypatch):
+    monkeypatch.setenv("INGESTION_WORKER_MODE", "embedded")
+    res = media_jobs_client.post("/api/ingestion/worker/restart")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["restarted"] is True
+    assert body["worker_reachable"] is True
+
+
+def test_restart_ingestion_worker_separate_rejected(media_jobs_client, monkeypatch):
+    monkeypatch.setenv("INGESTION_WORKER_MODE", "separate")
+    res = media_jobs_client.post("/api/ingestion/worker/restart")
+    assert res.status_code == 409
+
+
 def test_list_media_jobs(media_jobs_client):
     res = media_jobs_client.get("/api/ingestion/media-jobs")
     assert res.status_code == 200

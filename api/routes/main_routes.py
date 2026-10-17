@@ -12,18 +12,82 @@ from src.utils.config import Config
 
 router = APIRouter()
 
+_SHELL_BOOT = """<script>
+/* ainews-shell-boot */
+(function () {
+  var ALLOW = {"/":1,"/ingestion-library":1,"/media-jobs":1,"/image-asset-library":1,"/hot-radar":1,"/pattern-lab":1,"/viral-ref":1,"/video-maker":1,"/github-video-maker":1,"/digital-human":1,"/scrape":1,"/publish-center":1,"/publish-accounts":1,"/publish-queue":1,"/publish-metrics":1,"/publish-comments":1,"/candidate-pool":1,"/settings":1,"/video-editor3":1,"/system-logs":1,"/design-system":1};
+  function norm(path) {
+    var p = path || "/";
+    if (p.length > 1 && p.charAt(p.length - 1) === "/") p = p.slice(0, -1);
+    if (p === "/model-settings") return "/settings";
+    if (p === "/index.html") return "/";
+    return p;
+  }
+  function withEmbed(url) {
+    var u = new URL(url, location.href);
+    u.searchParams.set("embed", "1");
+    return u.pathname + u.search + u.hash;
+  }
+  if (new URLSearchParams(location.search).get("embed") === "1") {
+    document.documentElement.setAttribute("data-embed", "1");
+    if (window.top !== window.self) {
+      document.addEventListener("click", function (event) {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        var a = event.target && event.target.closest && event.target.closest("a[href]");
+        if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+        var url;
+        try { url = new URL(a.href, location.href); } catch (e) { return; }
+        if (url.origin !== location.origin || !ALLOW[norm(url.pathname)]) return;
+        event.preventDefault();
+        window.parent.postMessage({ type: "ainews-open", href: url.pathname + url.search + url.hash }, location.origin);
+      }, true);
+    }
+    return;
+  }
+  if (window.top !== window.self) {
+    window.stop();
+    location.replace(withEmbed(location.href));
+    return;
+  }
+  if (norm(location.pathname) === "/app") return;
+  if (!ALLOW[norm(location.pathname)]) return;
+  window.stop();
+  location.replace("/app?open=" + encodeURIComponent(location.pathname + location.search + location.hash));
+})();
+</script>
+"""
 
-def _read_static_html(name: str) -> str:
+
+def _inject_shell_boot(html: str) -> str:
+    head_at = html.lower().find("<head")
+    if head_at < 0:
+        return _SHELL_BOOT + html
+    head_end = html.find(">", head_at)
+    if head_end < 0:
+        return _SHELL_BOOT + html
+    return html[: head_end + 1] + _SHELL_BOOT + html[head_end + 1 :]
+
+
+def _read_static_html(name: str, *, inject_shell_boot: bool = True) -> str:
     path = Config.ROOT_DIR / "static" / name
     if not path.is_file():
         raise HTTPException(status_code=500, detail=f"页面文件不存在: {path}")
-    return path.read_text(encoding="utf-8")
+    html = path.read_text(encoding="utf-8")
+    if inject_shell_boot:
+        html = _inject_shell_boot(html)
+    return html
 
 
 @router.get("/", response_class=HTMLResponse)
 async def root():
     """工作台 Dashboard"""
     return _read_static_html("dashboard.html")
+
+
+@router.get("/app", response_class=HTMLResponse)
+async def app_shell_page():
+    """固定外壳：左侧导航、最近标签、业务页 iframe。"""
+    return _read_static_html("app_shell.html", inject_shell_boot=False)
 
 
 @router.get("/scrape", response_class=HTMLResponse)
