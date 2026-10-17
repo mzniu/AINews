@@ -144,6 +144,10 @@ def process_one_extraction(session, *, complete) -> dict:
     job.last_error = None
     job.finished_at = datetime.utcnow()
     session.flush()
+    from services.knowledge_graph.embeddings import embed_pending_nodes
+    from services.ingestion.embedding_service import embed_texts
+
+    embed_pending_nodes(session, limit=8, embed=embed_texts)
     return {"status": "done", "job_id": job.id}
 
 

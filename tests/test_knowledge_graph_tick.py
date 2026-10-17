@@ -20,6 +20,7 @@ def test_tick_uses_injected_complete_and_marks_done(monkeypatch):
     session.add(KgExtractionJob(article_id=article.id, reason="manual", status="pending"))
     session.commit()
     monkeypatch.setattr("services.knowledge_graph.jobs.load_knowledge_graph_config", lambda: _CFG)
+    monkeypatch.setattr("services.knowledge_graph.embeddings.embed_pending_nodes", lambda *args, **kwargs: 0)
 
     def complete(prompt: str) -> str:
         assert "库克担任苹果公司首席执行官" in prompt
@@ -72,6 +73,7 @@ def test_invalid_json_retries_then_fails(monkeypatch):
     session.add(job)
     session.commit()
     monkeypatch.setattr("services.knowledge_graph.jobs.load_knowledge_graph_config", lambda: _CFG)
+    monkeypatch.setattr("services.knowledge_graph.embeddings.embed_pending_nodes", lambda *args, **kwargs: 0)
     result = process_one_extraction(session, complete=lambda prompt: "not-json")
     session.commit()
     assert result["status"] == "failed"
