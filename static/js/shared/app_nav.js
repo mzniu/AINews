@@ -24,6 +24,7 @@
             label: '内容',
             items: [
                 { href: '/ingestion-library', label: '资讯库', icon: 'library' },
+                { href: '/knowledge-graph', label: '知识图谱', icon: 'library' },
                 { href: '/media-jobs', label: '出片任务', icon: 'queue' },
                 { href: '/image-asset-library', label: '配图素材库', icon: 'images' },
                 { href: '/hot-radar', label: '热榜雷达', icon: 'radar' },

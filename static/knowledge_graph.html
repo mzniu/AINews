@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AINews · 知识图谱</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261017">
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20261017" defer></script>
+    <script src="/static/js/knowledge_graph.js?v=20261017" defer></script>
+    <style>
+        .kg-shell { margin-left: var(--nav-width, 240px); padding: 28px 32px 48px; }
+        .kg-header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
+        .kg-actions, .kg-search-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .kg-grid { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; gap: 16px; }
+        .kg-svg { width: 100%; height: 420px; background: var(--color-surface); border-radius: 16px; }
+        .kg-node { cursor: pointer; }
+        .kg-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+        .kg-item, .kg-edge { padding: 10px 12px; border-radius: 12px; background: var(--color-surface); }
+        .kg-item button, .kg-edge button, .kg-candidate button { margin-left: 8px; }
+        .kg-muted { color: var(--color-text-muted); }
+        @media (max-width: 960px) {
+            .kg-shell { margin-left: 0; }
+            .kg-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body class="app-page">
+    <div id="app-nav-root"></div>
+    <main class="kg-shell">
+        <header class="kg-header">
+            <div>
+                <h1>知识图谱</h1>
+                <p id="kg-status" class="kg-muted">加载中…</p>
+            </div>
+            <div class="kg-actions">
+                <button class="btn btn-primary" id="kg-enable" type="button">开启图谱</button>
+                <button class="btn btn-soft" id="kg-backfill" type="button">回填抽取</button>
+            </div>
+        </header>
+        <div class="kg-grid">
+            <section class="soft-card">
+                <div class="kg-search-row">
+                    <input id="kg-search" class="form-control" type="search" placeholder="搜索节点名称或别名">
+                </div>
+                <div id="kg-results" class="kg-list"></div>
+                <h2>待确认</h2>
+                <div id="kg-candidates" class="kg-list"></div>
+            </section>
+            <section class="soft-card">
+                <label class="kg-muted">
+                    <input id="kg-show-proposed" type="checkbox">
+                    显示待确认关系
+                </label>
+                <div id="kg-graph"></div>
+                <div id="kg-edges" class="kg-list"></div>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

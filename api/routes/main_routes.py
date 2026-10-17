@@ -15,7 +15,7 @@ router = APIRouter()
 _SHELL_BOOT = """<script>
 /* ainews-shell-boot */
 (function () {
-  var ALLOW = {"/":1,"/ingestion-library":1,"/media-jobs":1,"/image-asset-library":1,"/hot-radar":1,"/pattern-lab":1,"/viral-ref":1,"/video-maker":1,"/github-video-maker":1,"/digital-human":1,"/scrape":1,"/publish-center":1,"/publish-accounts":1,"/publish-queue":1,"/publish-metrics":1,"/publish-comments":1,"/candidate-pool":1,"/settings":1,"/video-editor3":1,"/system-logs":1,"/design-system":1};
+  var ALLOW = {"/":1,"/ingestion-library":1,"/knowledge-graph":1,"/media-jobs":1,"/image-asset-library":1,"/hot-radar":1,"/pattern-lab":1,"/viral-ref":1,"/video-maker":1,"/github-video-maker":1,"/digital-human":1,"/scrape":1,"/publish-center":1,"/publish-accounts":1,"/publish-queue":1,"/publish-metrics":1,"/publish-comments":1,"/candidate-pool":1,"/settings":1,"/video-editor3":1,"/system-logs":1,"/design-system":1};
   function norm(path) {
     var p = path || "/";
     if (p.length > 1 && p.charAt(p.length - 1) === "/") p = p.slice(0, -1);
@@ -119,6 +119,12 @@ async def digital_human_page():
 async def ingestion_library_page():
     """资讯库：定时抓取入库文章的浏览与选题"""
     return _read_static_html("ingestion_library.html")
+
+
+@router.get("/knowledge-graph", response_class=HTMLResponse)
+async def knowledge_graph_page():
+    """知识图谱：浏览节点、一跳关系和待确认候选。"""
+    return _read_static_html("knowledge_graph.html")
 
 
 @router.get("/media-jobs", response_class=HTMLResponse)

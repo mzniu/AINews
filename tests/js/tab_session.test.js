@@ -11,6 +11,8 @@ assert(s.normalizePath("/model-settings") === "/settings", "alias settings");
 assert(s.normalizePath("/media-jobs/") === "/media-jobs", "strip slash");
 assert(s.normalizePath("/index.html") === "/", "index alias");
 assert(s.isShellPath("/media-jobs") === true, "media jobs allowed");
+assert(s.isShellPath("/knowledge-graph") === true, "knowledge graph is a shell path");
+assert(s.labelFor("/knowledge-graph") === "知识图谱", "knowledge graph label");
 assert(s.isShellPath("/onboarding.html") === false, "onboarding excluded");
 assert(s.isShellPath("/api/health") === false, "api excluded");
 

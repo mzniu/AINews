@@ -12,6 +12,7 @@
   const LABELS = {
     "/": "工作台",
     "/ingestion-library": "资讯库",
+    "/knowledge-graph": "知识图谱",
     "/media-jobs": "出片任务",
     "/image-asset-library": "配图素材库",
     "/hot-radar": "热榜雷达",
