@@ -135,3 +135,121 @@ def test_manual_reset_of_done_job(monkeypatch):
     assert job.status == "pending"
     assert job.attempt == 0
 
+
+def test_merge_requires_same_subtype_and_moves_aliases():
+    from services.knowledge_graph.store import merge_nodes, resolve_entity
+    from src.db.models.knowledge_graph import KgNode
+    from tests.kg_support import kg_session
+
+    session = kg_session()
+    keep = resolve_entity(
+        session,
+        node_type="organization",
+        subtype="company",
+        canonical_name="字节跳动",
+        aliases=[],
+        summary="",
+    )
+    other = resolve_entity(
+        session,
+        node_type="organization",
+        subtype="company",
+        canonical_name="ByteDance",
+        aliases=[],
+        summary="",
+    )
+    lab = resolve_entity(
+        session,
+        node_type="organization",
+        subtype="lab",
+        canonical_name="某实验室",
+        aliases=[],
+        summary="",
+    )
+    try:
+        merge_nodes(session, lab, keep)
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+    survivor = merge_nodes(session, other, keep)
+    assert survivor == keep
+    assert session.get(KgNode, other).status == "merged"
+    assert session.get(KgNode, keep).status == "active"
+
+
+def test_neighbors_hide_proposed_and_rejected():
+    from services.knowledge_graph.query import neighbor_edges
+    from services.knowledge_graph.store import apply_extraction, reject_edge
+    from src.db.models.knowledge_graph import KgEdge, KgNode
+    from tests.kg_support import kg_session, make_article
+
+    session = kg_session()
+    article = make_article(session, content_text="库克担任苹果公司首席执行官")
+    apply_extraction(
+        session,
+        article,
+        {
+            "nodes": [
+                {
+                    "temp_id": "n1",
+                    "node_type": "person",
+                    "subtype": "",
+                    "canonical_name": "蒂姆·库克",
+                    "aliases": [],
+                    "summary": "",
+                },
+                {
+                    "temp_id": "n2",
+                    "node_type": "organization",
+                    "subtype": "company",
+                    "canonical_name": "苹果",
+                    "aliases": [],
+                    "summary": "",
+                },
+            ],
+            "edges": [
+                {
+                    "src": "n1",
+                    "dst": "n2",
+                    "relation": "employed_by",
+                    "confidence": "high",
+                    "span": "库克担任苹果公司首席执行官",
+                    "props": {"role": "首席执行官"},
+                },
+                {
+                    "src": "n1",
+                    "dst": "n2",
+                    "relation": "founded",
+                    "confidence": "low",
+                    "span": "库克担任苹果公司首席执行官",
+                    "props": {},
+                },
+            ],
+        },
+    )
+    person = session.query(KgNode).filter_by(node_type="person").one()
+    shown = neighbor_edges(session, person.id, include_proposed=False)
+    assert [row["relation"] for row in shown] == ["employed_by"]
+    edge = session.query(KgEdge).filter_by(relation="employed_by").one()
+    reject_edge(session, edge.id)
+    assert neighbor_edges(session, person.id, include_proposed=False) == []
+
+
+def test_routes_return_404_and_400(monkeypatch):
+    import pytest
+    import api.routes.knowledge_graph_routes as kg_routes
+    from fastapi import HTTPException
+
+    from tests.kg_support import kg_session
+
+    session = kg_session()
+    monkeypatch.setattr(kg_routes, "get_session", lambda: session)
+    with pytest.raises(HTTPException) as missing:
+        kg_routes.knowledge_graph_node("missing")
+    assert missing.value.status_code == 404
+    with pytest.raises(HTTPException) as bad:
+        kg_routes.knowledge_graph_merge("missing", kg_routes.MergeBody(into_id="also-missing"))
+    assert bad.value.status_code in (404, 400)
+
+

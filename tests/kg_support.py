@@ -5,12 +5,18 @@ from datetime import datetime
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from src.db.engine import Base
 from src.db.models.ingestion import IngestedArticle, IngestionSource
 
 
 def kg_session():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     engine = create_engine("sqlite://")
     import src.db.models.ingestion  # noqa: F401
     import src.db.models.knowledge_graph  # noqa: F401

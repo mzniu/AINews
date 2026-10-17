@@ -383,3 +383,105 @@ def _mention(session, article, node_id: str) -> None:
     )
     session.flush()
 
+
+def merge_nodes(session, node_id: str, into_id: str) -> str:
+    source = session.get(KgNode, node_id)
+    if source is None:
+        raise LookupError(node_id)
+    if source.status != "active":
+        raise ValueError("source is not active")
+    target = _final_active(session, into_id)
+    if source.id == target.id:
+        raise ValueError("cannot merge a node into itself")
+    if source.node_type != target.node_type or (source.subtype or "") != (target.subtype or ""):
+        raise ValueError("type mismatch")
+    target_norms = {
+        row.alias_norm for row in session.query(KgAlias).filter_by(node_id=target.id).all()
+    }
+    target_norms.add(target.name_norm)
+    for alias in session.query(KgAlias).filter_by(node_id=source.id).all():
+        if alias.alias_norm in target_norms:
+            session.delete(alias)
+        else:
+            alias.node_id = target.id
+            target_norms.add(alias.alias_norm)
+    for edge in session.query(KgEdge).filter((KgEdge.src_id == source.id) | (KgEdge.dst_id == source.id)).all():
+        if edge.src_id == source.id:
+            edge.src_id = target.id
+        if edge.dst_id == source.id:
+            edge.dst_id = target.id
+    session.flush()
+    _fold_duplicate_edges(session)
+    for mention in session.query(KgMention).filter_by(node_id=source.id).all():
+        existing = (
+            session.query(KgMention)
+            .filter_by(article_id=mention.article_id, node_id=target.id)
+            .one_or_none()
+        )
+        if existing is None:
+            mention.node_id = target.id
+        else:
+            session.delete(mention)
+    for candidate in session.query(KgResolutionCandidate).filter_by(status="open").all():
+        if source.id in {candidate.left_node_id, candidate.right_node_id}:
+            candidate.status = "merged"
+    source.status = "merged"
+    source.merged_into_id = target.id
+    session.flush()
+    return target.id
+
+
+def reject_edge(session, edge_id: str) -> None:
+    edge = session.get(KgEdge, edge_id)
+    if edge is None:
+        raise LookupError(edge_id)
+    edge.status = "rejected"
+    session.flush()
+
+
+def dismiss_candidate(session, candidate_id: str) -> None:
+    row = session.get(KgResolutionCandidate, candidate_id)
+    if row is None:
+        raise LookupError(candidate_id)
+    row.status = "dismissed"
+    session.flush()
+
+
+def _final_active(session, node_id: str) -> KgNode:
+    node = session.get(KgNode, node_id)
+    seen = 0
+    while node is not None and node.status == "merged":
+        seen += 1
+        if seen > 5 or not node.merged_into_id:
+            raise ValueError("merge chain")
+        node = session.get(KgNode, node.merged_into_id)
+    if node is None or node.status != "active":
+        raise LookupError(node_id)
+    return node
+
+
+def _fold_duplicate_edges(session) -> None:
+    groups: dict[tuple, list] = {}
+    for edge in session.query(KgEdge).all():
+        props = json.loads(edge.props_json or "{}")
+        amount = "" if props.get("amount") in (None, "") else str(props.get("amount"))
+        key = (edge.src_id, edge.dst_id, edge.relation, edge.date_bucket or "", amount)
+        groups.setdefault(key, []).append(edge)
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        keep = group[0]
+        for extra in group[1:]:
+            for evidence in session.query(KgEdgeEvidence).filter_by(edge_id=extra.id).all():
+                clash = (
+                    session.query(KgEdgeEvidence)
+                    .filter_by(edge_id=keep.id, article_id=evidence.article_id)
+                    .one_or_none()
+                )
+                if clash is None:
+                    evidence.edge_id = keep.id
+                else:
+                    session.delete(evidence)
+            session.delete(extra)
+    session.flush()
+
