@@ -37,3 +37,101 @@ def test_status_endpoint_reports_disabled(monkeypatch, tmp_path):
     assert body["done_today"] == 0
     assert body["pending"] == 0
     assert body["pgvector"] is False
+
+
+def test_backfill_skips_short_text_and_stops_at_pending_cap(monkeypatch):
+    from datetime import datetime
+
+    from services.knowledge_graph.jobs import enqueue_backfill
+    from src.db.models.ingestion import MediaGenerationJob
+    from src.db.models.knowledge_graph import KgExtractionJob
+    from tests.kg_support import kg_session, make_article
+
+    session = kg_session()
+    monkeypatch.setattr(
+        "services.knowledge_graph.jobs.load_knowledge_graph_config",
+        lambda: {
+            "enabled": True,
+            "max_pending": 1,
+            "min_content_chars": 200,
+            "daily_extract_cap": 40,
+        },
+    )
+    make_article(
+        session,
+        canonical_url="https://example.com/new",
+        title="新",
+        content_text="甲" * 200,
+        published_at=datetime(2026, 10, 17),
+    )
+    make_article(
+        session,
+        canonical_url="https://example.com/old",
+        title="旧",
+        content_text="乙" * 200,
+        published_at=datetime(2026, 10, 16),
+    )
+    make_article(
+        session,
+        canonical_url="https://example.com/short",
+        title="短",
+        content_text="太短",
+        published_at=datetime(2026, 10, 18),
+    )
+    result = enqueue_backfill(session)
+    session.commit()
+    assert result["enqueued"] == 1
+    assert result["skipped_pending_full"] == 1
+    jobs = session.query(KgExtractionJob).all()
+    assert len(jobs) == 2
+    assert {job.status for job in jobs} == {"pending", "skipped"}
+    assert session.query(MediaGenerationJob).count() == 0
+
+
+def test_disabled_backfill_creates_nothing(monkeypatch):
+    from services.knowledge_graph.jobs import enqueue_backfill
+    from src.db.models.knowledge_graph import KgExtractionJob
+    from tests.kg_support import kg_session, make_article
+
+    session = kg_session()
+    monkeypatch.setattr(
+        "services.knowledge_graph.jobs.load_knowledge_graph_config",
+        lambda: {
+            "enabled": False,
+            "max_pending": 100,
+            "min_content_chars": 200,
+            "daily_extract_cap": 40,
+        },
+    )
+    make_article(session, content_text="甲" * 200)
+    assert enqueue_backfill(session)["enqueued"] == 0
+    assert session.query(KgExtractionJob).count() == 0
+
+
+def test_manual_reset_of_done_job(monkeypatch):
+    from services.knowledge_graph.jobs import enqueue_manual
+    from src.db.models.knowledge_graph import KgExtractionJob
+    from tests.kg_support import kg_session, make_article
+
+    session = kg_session()
+    monkeypatch.setattr(
+        "services.knowledge_graph.jobs.load_knowledge_graph_config",
+        lambda: {
+            "enabled": True,
+            "max_pending": 100,
+            "min_content_chars": 200,
+            "daily_extract_cap": 40,
+        },
+    )
+    article = make_article(session, content_text="甲" * 200)
+    first = enqueue_manual(session, article.id)
+    job = session.get(KgExtractionJob, first["job_id"])
+    job.status = "done"
+    job.attempt = 2
+    session.commit()
+    again = enqueue_manual(session, article.id)
+    session.refresh(job)
+    assert again["job_id"] == job.id
+    assert job.status == "pending"
+    assert job.attempt == 0
+
