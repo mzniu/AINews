@@ -396,3 +396,51 @@ def test_store_copy_failure_keeps_the_new_file(tmp_path, monkeypatch):
     assert fields["content_sha256"] == file_sha256(fresh)
     assert fresh.is_file()
     assert session.get(ArticleImage, "canon").local_path == stored
+
+
+def test_hard_reject_does_not_delete_a_shared_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("AINEWS_DATA_DIR", str(tmp_path / "data"))
+    from src.utils.paths import get_data_dir, path_relative_to_data
+    from services.ingestion.image_intake import apply_intake_to_article_image_row
+
+    get_data_dir.cache_clear()
+    session = _session(tmp_path)
+    shared = tmp_path / "data" / "ingested" / "shared.jpg"
+    _jpeg(shared, (30, 30, 30))
+    stored = path_relative_to_data(shared)
+    session.add(
+        ArticleImage(
+            id="owner",
+            article_id="old",
+            original_url="https://cdn.example/owner.jpg",
+            local_path=stored,
+            download_status="ok",
+            screen_status="passed",
+            width=640,
+            height=360,
+            byte_size=shared.stat().st_size,
+        )
+    )
+    session.add(
+        ArticleImage(
+            id="reject-me",
+            article_id="new",
+            original_url="https://cdn.example/reject.jpg",
+            local_path="/data/ingested/shared.jpg",
+            download_status="ok",
+            screen_status="passed",
+            width=640,
+            height=360,
+            byte_size=shared.stat().st_size,
+        )
+    )
+    session.commit()
+    row = session.get(ArticleImage, "reject-me")
+    apply_intake_to_article_image_row(
+        row,
+        config={"intake": {"min_short_edge": 10000, "min_file_bytes": 1, "bad_url_hints": []}},
+    )
+    session.commit()
+    assert row.local_path is None
+    assert row.screen_status == "rejected"
+    assert shared.is_file()

@@ -273,7 +273,16 @@ def apply_intake_to_article_image_row(
         return result
 
     if result.hard_reject:
-        apply_hard_reject_file_delete(row.local_path, result)
+        from sqlalchemy.orm import object_session
+
+        from services.ingestion.image_content_dedupe import resolved_path_shared
+
+        session = object_session(row)
+        shared = session is not None and resolved_path_shared(
+            session, row.local_path, exclude_id=row.id
+        )
+        if not shared:
+            apply_hard_reject_file_delete(row.local_path, result)
         row.screen_status = "rejected"
         row.download_status = "rejected"
         row.local_path = None

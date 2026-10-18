@@ -87,7 +87,12 @@ def delete_article_image(session: Session, article_image_id: str) -> dict[str, A
     if article is not None:
         _prune_selected_images(article, article_image_id)
 
-    deleted_files = _delete_local_image_files(local_path)
+    from services.ingestion.image_content_dedupe import resolved_path_shared
+
+    if resolved_path_shared(session, local_path, exclude_id=row.id):
+        deleted_files: list[str] = []
+    else:
+        deleted_files = _delete_local_image_files(local_path)
     session.delete(row)
     session.commit()
 

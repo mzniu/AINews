@@ -112,3 +112,48 @@ def test_delete_article_image_api(delete_client):
 def test_delete_article_image_not_found(delete_client):
     resp = delete_client.delete("/api/ingestion/article-images/missing")
     assert resp.status_code == 404
+
+
+def test_delete_keeps_file_while_another_row_resolves_to_it(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    shot = data_dir / "ingested" / "shot.jpg"
+    shot.parent.mkdir(parents=True)
+    shot.write_bytes(b"shared-bytes")
+    monkeypatch.setenv("AINEWS_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("INGESTION_DATABASE_URL", f"sqlite:///{tmp_path / 'del.db'}")
+    from src.utils.paths import get_data_dir
+
+    get_data_dir.cache_clear()
+    _reset_db_engine()
+    init_db()
+    session = get_session_factory()()
+    session.add(IngestionSource(id="src", slug="src", display_name="T", adapter_class="noop"))
+    session.flush()
+    session.add(IngestedArticle(id="art1", source_id="src", canonical_url="https://example.com/a", title="A"))
+    session.add(IngestedArticle(id="art2", source_id="src", canonical_url="https://example.com/b", title="B"))
+    session.add(
+        ArticleImage(
+            id="img1",
+            article_id="art1",
+            original_url="https://cdn.example/shot.jpg",
+            local_path="data/ingested/shot.jpg",
+            download_status="ok",
+        )
+    )
+    session.add(
+        ArticleImage(
+            id="img2",
+            article_id="art2",
+            original_url="https://cdn.example/shot.jpg",
+            local_path="/data/ingested/shot.jpg",
+            download_status="ok",
+        )
+    )
+    session.commit()
+    from services.ingestion.article_image_delete import delete_article_image
+
+    delete_article_image(session, "img1")
+    assert shot.is_file()
+    session2 = get_session_factory()()
+    delete_article_image(session2, "img2")
+    assert not shot.is_file()

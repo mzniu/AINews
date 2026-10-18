@@ -266,3 +266,21 @@ def settle_downloaded_image(
     fields["image_dhash"] = dhash
     fields["linked_image_id"] = None
     return fields
+
+
+def resolved_path_shared(session, local_path: str | None, *, exclude_id: str | None) -> bool:
+    from src.db.models.ingestion import ArticleImage
+    from src.utils.paths import resolve_local_asset_path
+
+    target = resolve_local_asset_path(local_path) if local_path else None
+    if target is None:
+        return False
+    target = target.resolve()
+    rows = session.query(ArticleImage).filter(ArticleImage.local_path.isnot(None))
+    if exclude_id:
+        rows = rows.filter(ArticleImage.id != exclude_id)
+    for row in rows:
+        other = resolve_local_asset_path(row.local_path)
+        if other is not None and other.resolve() == target:
+            return True
+    return False
