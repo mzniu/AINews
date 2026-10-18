@@ -33,6 +33,8 @@ def load_image_intake_config(config: dict[str, Any] | None = None) -> dict[str, 
         "url_hint_hard_reject": bool(intake.get("url_hint_hard_reject", True)),
         "on_hard_reject_delete_file": bool(intake.get("on_hard_reject_delete_file", True)),
         "qrcode_detect": bool(intake.get("qrcode_detect", True)),
+        "dedupe_enabled": bool(intake.get("dedupe_enabled", True)),
+        "dhash_max_distance": int(intake.get("dhash_max_distance", 6)),
     }
 
 

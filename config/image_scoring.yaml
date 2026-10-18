@@ -73,6 +73,8 @@ intake:
   url_hint_hard_reject: true
   on_hard_reject_delete_file: true
   qrcode_detect: true  # 下载后 OpenCV 检出二维码则标记不可用（保留文件，不参与选图/成片）
+  dedupe_enabled: true
+  dhash_max_distance: 6
   bad_url_hints: []  # 空则继承 prefilter.bad_url_hints
 
 prefilter:
