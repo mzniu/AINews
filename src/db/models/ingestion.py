@@ -135,6 +135,9 @@ class ArticleImage(Base):
     byte_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     screen_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     screen_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    image_dhash: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    linked_image_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     article: Mapped[IngestedArticle] = relationship(back_populates="images")
 

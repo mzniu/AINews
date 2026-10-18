@@ -316,7 +316,10 @@ def init_db(database_url: str | None = None) -> None:
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False)
     Base.metadata.create_all(_engine)
     _ensure_sqlite_columns(_engine)
+    from src.db.article_image_schema import ensure_article_image_hash_columns
     from src.db.image_search_schema import ensure_image_search_columns
+
+    ensure_article_image_hash_columns(_engine)
     from src.db.kg_schema import ensure_kg_embedding_table
 
     ensure_image_search_columns(_engine)
