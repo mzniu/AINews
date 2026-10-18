@@ -144,6 +144,7 @@ def download_image(
     referer: str | None = None,
     max_retries: int = 3,
     retry_delay_sec: float = 2.0,
+    reserved_paths: set[Path] | None = None,
 ) -> dict:
     dest_dir.mkdir(parents=True, exist_ok=True)
     http = session or requests.Session()
@@ -177,7 +178,7 @@ def download_image(
                         url=url,
                     )
                     filename = f"img_{index:03d}{ext}"
-                    path = dest_dir / filename
+                    path = _path_outside_reserved(dest_dir, filename, ext, index, reserved_paths)
                     path.write_bytes(content)
                     sha = hashlib.sha256(content).hexdigest()
                     return {
@@ -208,3 +209,30 @@ def download_image(
                     break
 
     return {"success": False, "error": last_error, "original_url": image_url}
+
+
+def _path_outside_reserved(
+    dest_dir: Path,
+    filename: str,
+    ext: str,
+    index: int,
+    reserved_paths: set[Path] | None,
+) -> Path:
+    reserved: set[Path] = set()
+    for item in reserved_paths or []:
+        try:
+            reserved.add(Path(item).resolve())
+        except OSError:
+            continue
+    path = dest_dir / filename
+    n = 1
+    while n <= 50:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        if resolved not in reserved:
+            return path
+        path = dest_dir / f"img_{index:03d}_{n}{ext}"
+        n += 1
+    return path

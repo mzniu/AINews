@@ -12,7 +12,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from services.ingestion.asset_downloader import get_ingested_root, download_image
-from services.ingestion.image_intake import process_post_download_intake
 from services.ingestion.db_retry import run_with_sqlite_retry, serialized_sqlite_write
 from services.ingestion.registry import build_adapter, get_source_config
 from services.ingestion.score_service import apply_score_to_article
@@ -54,18 +53,32 @@ def _download_article_images(
     images_dir: Path,
     page_url: str,
     cfg: dict,
+    session,
+    article_id: str,
+    reserved_paths: set[Path] | None = None,
 ) -> list[dict]:
+    from services.ingestion.image_content_dedupe import (
+        ImageCandidate,
+        batch_has_same_url,
+        candidate_from_record,
+        settle_downloaded_image,
+    )
+
     max_images = int(cfg.get("max_images_per_article", 20))
     max_bytes = int(cfg.get("max_image_bytes", 10 * 1024 * 1024))
     downloaded: list[dict] = []
+    batch: list[ImageCandidate] = []
     if cfg.get("download_images", True):
         for idx, image_url in enumerate(image_urls[:max_images], start=1):
+            if batch_has_same_url(image_url, batch):
+                continue
             result = download_image(
                 image_url,
                 images_dir,
                 index=idx,
                 max_bytes=max_bytes,
                 referer=page_url,
+                reserved_paths=reserved_paths,
             )
             image_record = {
                 "original_url": image_url,
@@ -75,14 +88,22 @@ def _download_article_images(
                 "local_path": result.get("local_path"),
             }
             if image_record["download_status"] == "ok":
-                image_record.update(
-                    process_post_download_intake(
-                        original_url=image_record["original_url"],
-                        download_status=image_record["download_status"],
-                        local_path=image_record["local_path"],
-                    )
+                fields = settle_downloaded_image(
+                    session,
+                    article_id=article_id,
+                    original_url=image_record["original_url"],
+                    local_path=image_record["local_path"],
+                    sha256=result.get("sha256"),
+                    download_status="ok",
+                    batch=batch,
                 )
+                if fields is None:
+                    continue
+                image_record.update(fields)
             downloaded.append(image_record)
+            kept = candidate_from_record(article_id, image_record)
+            if kept is not None:
+                batch.append(kept)
 
     if cfg.get("download_embedded_videos", True) and video_urls:
         from services.ingestion.article_video_intake import intake_embedded_videos
@@ -98,6 +119,10 @@ def _download_article_images(
                 start_sort_order=start_order,
                 max_videos=max_videos,
                 max_frames_per_video=max_frames,
+                session=session,
+                article_id=article_id,
+                batch=batch,
+                reserved_paths=reserved_paths,
             )
         )
     return downloaded
@@ -305,16 +330,20 @@ class IngestionOrchestrator:
 
             images_dir = article_dir / "images"
             images_dir.mkdir(parents=True, exist_ok=True)
-            for path in images_dir.iterdir():
-                if path.is_file():
-                    path.unlink()
+            from services.ingestion.image_content_dedupe import (
+                referenced_image_paths,
+                unlink_unreferenced_files,
+            )
+
+            self.session.query(ArticleImage).filter_by(article_id=article_id).delete()
+            referenced = referenced_image_paths(self.session, exclude_article_id=article_id)
+            unlink_unreferenced_files(images_dir, referenced)
             videos_dir = article_dir / "videos"
             if videos_dir.exists():
                 for path in videos_dir.iterdir():
                     if path.is_file():
                         path.unlink()
 
-            self.session.query(ArticleImage).filter_by(article_id=article_id).delete()
             self.session.query(ImageRelevanceEvaluation).filter_by(article_id=article_id).delete()
             article.images_scored_at = None
             article.images_score_summary_json = None
@@ -329,6 +358,9 @@ class IngestionOrchestrator:
                 images_dir=images_dir,
                 page_url=url,
                 cfg=cfg,
+                session=self.session,
+                article_id=article_id,
+                reserved_paths=referenced,
             )
 
             article.title = (detail.title if detail else article.title) or article.title
@@ -371,6 +403,9 @@ class IngestionOrchestrator:
                         byte_size=image.get("byte_size"),
                         screen_status=image.get("screen_status"),
                         screen_reason=image.get("screen_reason"),
+                        content_sha256=image.get("content_sha256"),
+                        image_dhash=image.get("image_dhash"),
+                        linked_image_id=image.get("linked_image_id"),
                     )
                 )
 
@@ -536,12 +571,18 @@ class IngestionOrchestrator:
         video_urls = list(detail.video_urls) if detail and detail.video_urls else []
 
         images_dir = article_dir / "images"
+        from services.ingestion.image_content_dedupe import referenced_image_paths
+
+        referenced = referenced_image_paths(self.session)
         downloaded_images = _download_article_images(
             image_urls=image_urls,
             video_urls=video_urls,
             images_dir=images_dir,
             page_url=url,
             cfg=cfg,
+            session=self.session,
+            article_id=article_id,
+            reserved_paths=referenced,
         )
 
         from services.industry.profile import get_active_industry_id
@@ -587,6 +628,9 @@ class IngestionOrchestrator:
                     byte_size=image.get("byte_size"),
                     screen_status=image.get("screen_status"),
                     screen_reason=image.get("screen_reason"),
+                    content_sha256=image.get("content_sha256"),
+                    image_dhash=image.get("image_dhash"),
+                    linked_image_id=image.get("linked_image_id"),
                 )
             )
         serialized_sqlite_write(lambda: self.session.commit())

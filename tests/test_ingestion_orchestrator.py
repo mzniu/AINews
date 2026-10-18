@@ -68,7 +68,7 @@ def test_ingest_from_fixtures_dedupes(db_session, monkeypatch):
         lambda self, url: fake_fetch(url),
     )
     monkeypatch.setattr(
-        "services.ingestion.asset_downloader.download_image",
+        "services.ingestion.orchestrator.download_image",
         lambda *args, **kwargs: {"success": True, "local_path": "images/img_001.jpg"},
     )
 
@@ -104,7 +104,7 @@ def test_ingest_url_returns_article_id_on_new_and_duplicate(db_session, monkeypa
         lambda self, url: fake_fetch(url),
     )
     monkeypatch.setattr(
-        "services.ingestion.asset_downloader.download_image",
+        "services.ingestion.orchestrator.download_image",
         lambda *args, **kwargs: {"success": True, "local_path": "images/img_001.jpg"},
     )
 
@@ -128,7 +128,7 @@ def test_recrawl_article_refreshes_existing_record(db_session, monkeypatch):
         lambda self, url: detail_html,
     )
     monkeypatch.setattr(
-        "services.ingestion.asset_downloader.download_image",
+        "services.ingestion.orchestrator.download_image",
         lambda *args, **kwargs: {"success": True, "local_path": "images/img_001.jpg"},
     )
 

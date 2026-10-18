@@ -98,6 +98,7 @@ def extract_video_frame_paths(
     *,
     max_frames: int = 3,
     prefix: str,
+    reserved_paths: set[Path] | None = None,
 ) -> list[Path]:
     from services.video_embedding_service import VideoEmbeddingService
 
@@ -108,9 +109,25 @@ def extract_video_frame_paths(
         str(video_path),
         max_frames=max(1, min(int(max_frames), 6)),
     )
+    reserved = set()
+    for item in reserved_paths or []:
+        try:
+            reserved.add(Path(item).resolve())
+        except OSError:
+            continue
     paths: list[Path] = []
     for idx, frame in enumerate(arrays, start=1):
         out = frames_dir / f"{prefix}_frame_{idx:02d}.jpg"
+        n = 1
+        while n <= 50:
+            try:
+                resolved = out.resolve()
+            except OSError:
+                resolved = out
+            if resolved not in reserved:
+                break
+            out = frames_dir / f"{prefix}_frame_{idx:02d}_{n}.jpg"
+            n += 1
         if cv2.imwrite(str(out), frame):
             paths.append(out)
     return paths
@@ -124,6 +141,10 @@ def intake_embedded_videos(
     start_sort_order: int,
     max_videos: int = 1,
     max_frames_per_video: int = 3,
+    session=None,
+    article_id: str | None = None,
+    batch: list | None = None,
+    reserved_paths: set[Path] | None = None,
 ) -> list[dict[str, Any]]:
     """Download videos and register extracted frames as image assets."""
     records: list[dict[str, Any]] = []
@@ -146,6 +167,7 @@ def intake_embedded_videos(
             images_dir,
             max_frames=max_frames_per_video,
             prefix=f"v{vidx}",
+            reserved_paths=reserved_paths,
         )
         for fpath in frame_paths:
             sort_order += 1
@@ -157,12 +179,34 @@ def intake_embedded_videos(
                 "download_status": "ok",
                 "local_path": rel,
             }
-            record.update(
-                process_post_download_intake(
-                    original_url=record["original_url"],
-                    download_status="ok",
-                    local_path=rel,
+            if session is not None and article_id is not None:
+                from services.ingestion.image_content_dedupe import (
+                    candidate_from_record,
+                    settle_downloaded_image,
                 )
-            )
+
+                fields = settle_downloaded_image(
+                    session,
+                    article_id=article_id,
+                    original_url=record["original_url"],
+                    local_path=rel,
+                    sha256=None,
+                    download_status="ok",
+                    batch=batch or [],
+                )
+                if fields is None:
+                    continue
+                record.update(fields)
+                kept = candidate_from_record(article_id, record)
+                if kept is not None and batch is not None:
+                    batch.append(kept)
+            else:
+                record.update(
+                    process_post_download_intake(
+                        original_url=record["original_url"],
+                        download_status="ok",
+                        local_path=rel,
+                    )
+                )
             records.append(record)
     return records

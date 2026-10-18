@@ -6,9 +6,12 @@ from sqlalchemy.orm import sessionmaker
 
 from services.ingestion.image_content_dedupe import (
     ImageCandidate,
+    batch_has_same_url,
     choose_content_match,
     promote_file_to_content_store,
+    referenced_image_paths,
     settle_downloaded_image,
+    unlink_unreferenced_files,
 )
 from services.ingestion.image_fingerprint import file_sha256, image_dhash
 from services.ingestion.image_intake import load_image_intake_config
@@ -444,3 +447,109 @@ def test_hard_reject_does_not_delete_a_shared_file(tmp_path, monkeypatch):
     assert row.local_path is None
     assert row.screen_status == "rejected"
     assert shared.is_file()
+
+
+def test_unlink_skips_referenced_file_and_keeps_content_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("AINEWS_DATA_DIR", str(tmp_path / "data"))
+    from src.utils.paths import get_data_dir, path_relative_to_data
+
+    get_data_dir.cache_clear()
+    session = _session(tmp_path)
+    images = tmp_path / "data" / "ingested" / "src" / "new" / "images"
+    shared = images / "img_001.jpg"
+    loose = images / "img_002.jpg"
+    _jpeg(shared, (1, 1, 1))
+    _jpeg(loose, (2, 2, 2))
+    store = tmp_path / "data" / "image-store" / "ab" / "abcd.jpg"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_bytes(b"store")
+    session.add(
+        ArticleImage(
+            id="keep",
+            article_id="old",
+            original_url="https://cdn.example/shared.jpg",
+            local_path=path_relative_to_data(shared),
+            download_status="ok",
+            screen_status="passed",
+            content_sha256="abc",
+        )
+    )
+    session.commit()
+    referenced = referenced_image_paths(session, exclude_article_id="new")
+    unlink_unreferenced_files(images, referenced)
+    assert shared.is_file()
+    assert not loose.is_file()
+    assert store.is_file()
+
+
+def test_batch_url_skip_ignores_other_article_query_string():
+    batch = [
+        ImageCandidate(
+            image_id=None,
+            article_id="new",
+            original_url="https://cdn.example/a.jpg?x=1",
+            local_path="data/ingested/a.jpg",
+            content_sha256="abc",
+            image_dhash=None,
+            linked_image_id=None,
+        )
+    ]
+    assert batch_has_same_url("https://cdn.example/a.jpg?x=2", batch) is True
+    assert batch_has_same_url("https://cdn.example/b.jpg", batch) is False
+
+
+def test_embedded_frame_uses_settle_and_links(tmp_path, monkeypatch):
+    monkeypatch.setenv("AINEWS_DATA_DIR", str(tmp_path / "data"))
+    from src.utils.paths import get_data_dir, path_relative_to_data
+    from services.ingestion.article_video_intake import intake_embedded_videos
+
+    get_data_dir.cache_clear()
+    session = _session(tmp_path)
+    original = tmp_path / "data" / "ingested" / "still.jpg"
+    original.parent.mkdir(parents=True, exist_ok=True)
+    image = Image.new("RGB", (640, 360))
+    pixels = image.load()
+    for y in range(360):
+        for x in range(640):
+            pixels[x, y] = ((x * 3) % 256, (y * 5) % 256, (x + y) % 256)
+    image.save(original, quality=95)
+    session.add(
+        ArticleImage(
+            id="still",
+            article_id="old",
+            original_url="https://cdn.example/still.jpg",
+            local_path=path_relative_to_data(original),
+            download_status="ok",
+            screen_status="passed",
+            content_sha256=file_sha256(original),
+            image_dhash=image_dhash(original),
+        )
+    )
+    session.commit()
+    video = tmp_path / "data" / "videos" / "v.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"placeholder")
+    frame = tmp_path / "data" / "ingested" / "src" / "new" / "images" / "v1_frame_01.jpg"
+    frame.parent.mkdir(parents=True, exist_ok=True)
+    frame.write_bytes(original.read_bytes())
+    monkeypatch.setattr(
+        "services.ingestion.article_video_intake.download_article_video",
+        lambda *args, **kwargs: {"success": True, "local_path": "data/videos/v.mp4"},
+    )
+    monkeypatch.setattr(
+        "services.ingestion.article_video_intake.extract_video_frame_paths",
+        lambda *args, **kwargs: [frame],
+    )
+    records = intake_embedded_videos(
+        ["https://cdn.example/clip.mp4"],
+        images_dir=frame.parent,
+        referer="https://cdn.example/page",
+        start_sort_order=0,
+        session=session,
+        article_id="new",
+        batch=[],
+    )
+    assert len(records) == 1
+    assert records[0]["screen_reason"] == "linked_duplicate"
+    assert records[0]["linked_image_id"] == "still"
+    assert not frame.is_file()

@@ -284,3 +284,61 @@ def resolved_path_shared(session, local_path: str | None, *, exclude_id: str | N
         if other is not None and other.resolve() == target:
             return True
     return False
+
+
+def batch_has_same_url(url: str, batch: list[ImageCandidate]) -> bool:
+    from services.ingestion.image_dedupe import normalize_image_url
+
+    needle = normalize_image_url(url)
+    if not needle:
+        return False
+    return any(normalize_image_url(item.original_url) == needle for item in batch)
+
+
+def candidate_from_record(article_id: str, record: dict) -> ImageCandidate | None:
+    sha = record.get("content_sha256")
+    path = record.get("local_path")
+    if record.get("screen_status") != "passed" or not sha or not path:
+        return None
+    return ImageCandidate(
+        image_id=None,
+        article_id=article_id,
+        original_url=str(record.get("original_url") or ""),
+        local_path=str(path),
+        content_sha256=str(sha),
+        image_dhash=record.get("image_dhash"),
+        linked_image_id=record.get("linked_image_id"),
+    )
+
+
+def referenced_image_paths(session, *, exclude_article_id: str | None = None) -> set[Path]:
+    from src.db.models.ingestion import ArticleImage
+    from src.utils.paths import resolve_local_asset_path
+
+    query = session.query(ArticleImage).filter(ArticleImage.local_path.isnot(None))
+    if exclude_article_id:
+        query = query.filter(ArticleImage.article_id != exclude_article_id)
+    found: set[Path] = set()
+    for row in query:
+        path = resolve_local_asset_path(row.local_path)
+        if path is not None:
+            found.add(path.resolve())
+    return found
+
+
+def unlink_unreferenced_files(images_dir: Path, referenced: set[Path]) -> None:
+    if not images_dir.is_dir():
+        return
+    for path in images_dir.iterdir():
+        if not path.is_file():
+            continue
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in referenced:
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            pass
