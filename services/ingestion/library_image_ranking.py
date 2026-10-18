@@ -100,6 +100,13 @@ def library_min_relevance_score(sel_cfg: dict[str, Any], *, default: float = 60.
     return default
 
 
+def library_admit_by_verdict(sel_cfg: dict[str, Any]) -> bool:
+    """Missing key means on. Query functions do not call this; video selection does."""
+    if "library_admit_by_verdict" not in sel_cfg:
+        return True
+    return bool(sel_cfg.get("library_admit_by_verdict"))
+
+
 def resolve_min_cosine(sel_cfg: dict[str, Any], search_cfg: dict[str, Any]) -> float | None:
     if sel_cfg.get("library_min_cosine") is not None:
         try:

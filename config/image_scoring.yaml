@@ -130,13 +130,14 @@ auto_select:
   supplement_grade: D
 
 # 短视频成片配图：优先本文/同题，素材库仅作补充
-# 传播判定「不适合硬发」(weak_for_spread) 仅作展示参考，不参与自动选图。
+# 素材库 tier：有传播判断时，不适合硬发不入选。文章内自动勾选仍可在优先档不够时用它补张数。
 video_selection:
   include_asset_library: true
   min_own_story_images: 2
   library_sort_mode: relevance_first
   library_min_relevance_score: 60
   library_min_score: 60
+  library_admit_by_verdict: true
   library_min_cosine: 0.58
   library_phrase_required: false  # 暂时关闭：向量召回后不再要求标题/说明词重合
   # 关键词回退只搜标题/摘要里的专名和主题词，不用「AI」「人工智能」这类栏目套话。
