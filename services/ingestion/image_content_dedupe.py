@@ -342,3 +342,40 @@ def unlink_unreferenced_files(images_dir: Path, referenced: set[Path]) -> None:
             path.unlink()
         except OSError:
             pass
+
+
+def backfill_image_hashes(session) -> dict:
+    from sqlalchemy import or_
+
+    from src.db.models.ingestion import ArticleImage
+    from src.utils.paths import resolve_local_asset_path
+
+    rows = (
+        session.query(ArticleImage)
+        .filter(
+            ArticleImage.download_status == "ok",
+            ArticleImage.local_path.isnot(None),
+            or_(ArticleImage.screen_status.is_(None), ArticleImage.screen_status == "passed"),
+            or_(ArticleImage.content_sha256.is_(None), ArticleImage.image_dhash.is_(None)),
+        )
+        .all()
+    )
+    updated = 0
+    skipped_missing = 0
+    sha_only = 0
+    for row in rows:
+        path = resolve_local_asset_path(row.local_path)
+        sha = file_sha256(path) if path is not None and path.is_file() else None
+        if not sha:
+            skipped_missing += 1
+            continue
+        if not row.content_sha256:
+            row.content_sha256 = sha
+        dhash = image_dhash(path)
+        if dhash and not row.image_dhash:
+            row.image_dhash = dhash
+        elif not dhash:
+            sha_only += 1
+        updated += 1
+    session.commit()
+    return {"updated": updated, "skipped_missing": skipped_missing, "sha_only": sha_only}
