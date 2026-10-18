@@ -129,3 +129,14 @@ def test_score_floor_returns_when_verdict_gate_is_off(gate_db):
 def test_admit_by_verdict_requires_min_score():
     with pytest.raises(ValueError, match="admit_by_verdict requires min_score"):
         image_assets_query(None, industry_id="tech/ai", admit_by_verdict=True)
+
+
+def test_settings_hint_explains_verdict_gate_and_save_payload_omits_flag():
+    html = Path("static/settings.html").read_text(encoding="utf-8")
+    assert 'for="videoLibraryMinScore"' in html
+    assert "库内最低综合分" in html
+    assert "有传播判断时，可修和可读不受这个分数限制，不适合硬发不入选" in html
+    js = Path("static/js/settings_image_scoring.js").read_text(encoding="utf-8")
+    start = js.index("function collectVideoSelection")
+    end = js.index("function renderGifBoost")
+    assert "library_admit_by_verdict" not in js[start:end]

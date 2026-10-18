@@ -249,3 +249,68 @@ def test_rescore_image_asset_keeps_eval_id(asset_client, monkeypatch):
 
     missing = asset_client.post("/api/ingestion/image-assets/missing-eval/rescore")
     assert missing.status_code == 404
+
+
+def test_browse_min_score_still_hides_fixable_below_floor(asset_client):
+    from datetime import datetime
+
+    from src.db.engine import get_session_factory
+    from src.db.models.ingestion import ImageRelevanceEvaluation
+
+    session = get_session_factory()()
+    session.add(
+        ImageRelevanceEvaluation(
+            id="ev-fixable-low",
+            article_id="art-chip",
+            source_type="article_image",
+            source_id="img-fixable",
+            original_url="https://cdn.example/fixable.jpg",
+            relevance_score=40,
+            relevance_grade="A",
+            breakdown_json='{"frame_verdict":"fixable"}',
+            scorer_version="2.0",
+            scored_at=datetime.utcnow(),
+        )
+    )
+    session.commit()
+    session.close()
+    resp = asset_client.get(
+        "/api/ingestion/image-assets",
+        params={"q": "芯片", "min_score": 60, "sort": "score_desc"},
+    )
+    assert resp.status_code == 200
+    ids = {item["id"] for item in resp.json()["items"]}
+    assert "ev-fixable-low" not in ids
+
+
+def test_vector_browse_does_not_pass_verdict_gate(monkeypatch):
+    from services.ingestion.image_search.list_assets import list_assets_by_vector
+
+    captured: dict = {}
+
+    def fake_knn(*args, **kwargs):
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(
+        "services.ingestion.image_search.list_assets.get_image_search_capability",
+        lambda: "pgvector",
+    )
+    monkeypatch.setattr(
+        "services.ingestion.image_search.list_assets.embed_query",
+        lambda _text: [0.1],
+    )
+    monkeypatch.setattr(
+        "services.ingestion.image_search.list_assets.knn_image_evaluations",
+        fake_knn,
+    )
+    list_assets_by_vector(
+        object(),
+        "芯片",
+        industry_id="tech/ai",
+        grade="A",
+        article_id=None,
+        min_score=60,
+        limit=10,
+    )
+    assert "admit_by_verdict" not in captured

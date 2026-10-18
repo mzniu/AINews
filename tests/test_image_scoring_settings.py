@@ -173,6 +173,28 @@ def test_save_video_selection_block_persists_local(tmp_path, monkeypatch):
     assert merged["video_selection"]["library_min_score"] == 55
 
 
+def test_save_video_selection_keeps_handwritten_verdict_gate_false(tmp_path, monkeypatch):
+    base_path = tmp_path / "config" / "image_scoring.yaml"
+    local_path = tmp_path / "config" / "image_scoring.local.yaml"
+    _write_base(base_path)
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    local_path.write_text(
+        yaml.dump(
+            {"video_selection": {"library_admit_by_verdict": False, "library_sort_mode": "relevance_first"}},
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("services.ingestion.image_scoring_settings.IMAGE_SCORING_BASE_PATH", base_path)
+    monkeypatch.setattr("services.ingestion.image_scoring_settings.IMAGE_SCORING_LOCAL_PATH", local_path)
+    save_image_scoring_criteria_settings(
+        video_selection={"library_sort_mode": "score_first", "library_min_relevance_score": 55}
+    )
+    saved = yaml.safe_load(local_path.read_text(encoding="utf-8"))
+    assert saved["video_selection"]["library_admit_by_verdict"] is False
+    assert saved["video_selection"]["library_sort_mode"] == "score_first"
+
+
 def test_save_library_min_cosine_syncs_image_search_local(tmp_path, monkeypatch):
     from services.ingestion.image_search.config import (
         IMAGE_SEARCH_LOCAL_PATH,
