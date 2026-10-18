@@ -1,3 +1,5 @@
+import pytest
+
 from services.ingestion.image_search.search_text import (
     build_search_text,
     build_video_query_text,
@@ -69,3 +71,67 @@ def test_build_video_query_text_includes_summary_and_keywords():
     assert "英伟达" in text
     assert "架构发布" in text
     assert "AI芯片" in text
+
+
+def _capture_knn(monkeypatch, **kwargs):
+    from services.ingestion.image_search import index as idx
+
+    captured: dict = {}
+
+    class _Result:
+        def mappings(self):
+            return self
+
+        def all(self):
+            return []
+
+    class _Session:
+        def execute(self, sql, params=None):
+            captured["sql"] = str(sql)
+            captured["params"] = dict(params or {})
+            return _Result()
+
+    monkeypatch.setattr(idx, "get_image_search_capability", lambda: "pgvector")
+    idx.knn_image_evaluations(
+        _Session(),
+        [0.1] * 8,
+        industry_id="tech/ai",
+        grade="A",
+        exclude_article_id=None,
+        **kwargs,
+    )
+    return captured
+
+
+def test_knn_default_keeps_score_floor_without_verdict(monkeypatch):
+    captured = _capture_knn(monkeypatch, min_relevance_score=60)
+    sql = captured["sql"]
+    assert "frame_verdict" not in sql
+    assert "e.relevance_score >= :min_score" in sql
+    assert captured["params"]["min_score"] == 60
+
+
+def test_knn_verdict_gate_replaces_score_floor_before_limit(monkeypatch):
+    captured = _capture_knn(monkeypatch, min_relevance_score=60, admit_by_verdict=True)
+    sql = captured["sql"]
+    assert "breakdown_json::jsonb->>'frame_verdict'" in sql
+    assert "IS DISTINCT FROM 'weak_for_spread'" in sql
+    assert "IN ('readable', 'fixable')" in sql
+    assert "e.relevance_score >= :min_score" in sql
+    assert sql.index("frame_verdict") < sql.index("LIMIT")
+    assert captured["params"]["min_score"] == 60
+
+
+def test_knn_admit_by_verdict_requires_min_score(monkeypatch):
+    from services.ingestion.image_search import index as idx
+
+    monkeypatch.setattr(idx, "get_image_search_capability", lambda: "pgvector")
+    with pytest.raises(ValueError, match="admit_by_verdict requires min_score"):
+        idx.knn_image_evaluations(
+            object(),
+            [0.1] * 8,
+            industry_id="tech/ai",
+            grade="A",
+            exclude_article_id=None,
+            admit_by_verdict=True,
+        )

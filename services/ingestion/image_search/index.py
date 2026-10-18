@@ -28,11 +28,14 @@ def knn_image_evaluations(
     exclude_article_id: str | None,
     limit: int = 80,
     min_relevance_score: float | None = None,
+    admit_by_verdict: bool = False,
 ) -> list[ImageSearchHit]:
     if get_image_search_capability() != "pgvector":
         return []
     if not query_vector:
         return []
+    if admit_by_verdict and min_relevance_score is None:
+        raise ValueError("admit_by_verdict requires min_score")
 
     industry = resolve_list_industry_id(industry_id)
     vec_literal = "[" + ",".join(f"{v:.8f}" for v in query_vector) + "]"
@@ -48,7 +51,16 @@ def knn_image_evaluations(
     if exclude_article_id:
         optional_filters += "          AND e.article_id != :exclude_id\n"
         params["exclude_id"] = exclude_article_id
-    if min_relevance_score is not None:
+    if admit_by_verdict:
+        optional_filters += (
+            "          AND (e.breakdown_json::jsonb->>'frame_verdict') IS DISTINCT FROM 'weak_for_spread'\n"
+            "          AND (\n"
+            "            (e.breakdown_json::jsonb->>'frame_verdict') IN ('readable', 'fixable')\n"
+            "            OR e.relevance_score >= :min_score\n"
+            "          )\n"
+        )
+        params["min_score"] = min_relevance_score
+    elif min_relevance_score is not None:
         optional_filters += "          AND e.relevance_score >= :min_score\n"
         params["min_score"] = min_relevance_score
 
