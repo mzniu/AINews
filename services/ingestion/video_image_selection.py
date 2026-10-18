@@ -22,6 +22,7 @@ from services.ingestion.library_diversity import apply_library_diversity
 from services.ingestion.library_image_usage import recent_library_eval_ids
 from services.ingestion.render_keyword import SKIP_KEYWORDS
 from services.ingestion.library_image_ranking import (
+    library_admit_by_verdict,
     library_min_relevance_score,
     library_phrase_required,
     max_cosine_distance,
@@ -561,6 +562,7 @@ def _library_grade_pool_vector(
     knn_limit = int(search_cfg.get("knn_limit", 80))
     sel_cfg = _video_selection_cfg()
     min_score = library_min_relevance_score(sel_cfg)
+    admit = library_admit_by_verdict(sel_cfg)
     min_token_hits = max(1, int(sel_cfg.get("library_min_token_hits", 2)))
     phrase_required = (
         library_phrase_required(sel_cfg)
@@ -579,6 +581,7 @@ def _library_grade_pool_vector(
         exclude_article_id=article.id,
         limit=knn_limit,
         min_relevance_score=min_score,
+        admit_by_verdict=admit,
     )
     if library_trace is not None:
         library_trace[f"{trace_prefix}_knn"] = len(hits)
@@ -682,6 +685,7 @@ def _library_grade_pool(
             grade=grade,
             exclude_article_id=article.id,
             min_score=min_score,
+            admit_by_verdict=library_admit_by_verdict(sel_cfg),
             search_in_url=search_in_url,
         )
         rows = _library_rows_fresh_first(
@@ -830,6 +834,7 @@ def _first_library_for_query(
             grade=grade,
             exclude_article_id=article.id,
             min_score=min_score,
+            admit_by_verdict=library_admit_by_verdict(sel_cfg),
             search_in_url=False,
         ),
         recent=recent,
@@ -876,7 +881,9 @@ def select_video_flash_images(
     min_own_story = min(max(0, int(min_own_story_images)), max_n)
     library_source_counts: dict[str, int] = {}
     stats: dict[str, Any] = {}
-    library_trace: dict[str, Any] = {}
+    library_trace: dict[str, Any] = {
+        "admit_by_verdict": library_admit_by_verdict(sel_cfg),
+    }
     stats["min_own_story_images"] = min_own_story
     stats["include_asset_library"] = include_asset_library
     picked: list[dict[str, Any]] = []

@@ -695,3 +695,234 @@ def test_keyword_prefetch_skips_recently_used_images(selection_db):
     library = [img for img in result.images if img.get("selection_tier") == "library"]
     assert library
     assert library[0].get("evaluation_id") == "ev_l_a"
+
+
+def test_keyword_window_keeps_low_score_fixable_behind_weak_rows(selection_db, monkeypatch):
+    from PIL import Image
+
+    from services.ingestion.video_image_selection import _library_grade_pool
+    from src.utils.paths import get_data_dir
+
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._library_grade_pool_vector",
+        lambda *args, **kwargs: [],
+    )
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._library_search_phrases",
+        lambda _art: ["英伟达"],
+    )
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {
+            "library_admit_by_verdict": True,
+            "library_min_relevance_score": 60,
+            "library_phrase_required": False,
+            "library_sort_mode": "relevance_first",
+        },
+    )
+    data_dir = get_data_dir()
+    for index in range(24):
+        eval_id = f"weak_{index}"
+        rel = f"ingested/src1/art_lib/{eval_id}.jpg"
+        path = data_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (640, 480), color="red").save(path)
+        selection_db.add(
+            IngestedArticle(
+                id=f"art_{eval_id}",
+                source_id="src1",
+                canonical_url=f"https://example.com/{eval_id}",
+                title=f"英伟达配图 {eval_id}",
+                industry_id="tech/ai",
+            )
+        )
+        selection_db.flush()
+        selection_db.add(
+            ImageRelevanceEvaluation(
+                id=eval_id,
+                article_id=f"art_{eval_id}",
+                source_type="article_image",
+                source_id=eval_id,
+                original_url=f"https://cdn.example/{eval_id}.jpg",
+                local_path=f"data/{rel}",
+                relevance_score=90,
+                relevance_grade="A",
+                breakdown_json=json.dumps({"frame_verdict": "weak_for_spread"}),
+                scorer_version="2.0",
+                scored_at=datetime.utcnow(),
+            )
+        )
+    rel = "ingested/src1/art_lib/fixable_low.jpg"
+    path = data_dir / rel
+    Image.new("RGB", (640, 480), color="green").save(path)
+    selection_db.add(
+        IngestedArticle(
+            id="art_fixable_low",
+            source_id="src1",
+            canonical_url="https://example.com/fixable-low",
+            title="英伟达配图 fixable",
+            industry_id="tech/ai",
+        )
+    )
+    selection_db.flush()
+    selection_db.add(
+        ImageRelevanceEvaluation(
+            id="fixable_low",
+            article_id="art_fixable_low",
+            source_type="article_image",
+            source_id="fixable_low",
+            original_url="https://cdn.example/fixable_low.jpg",
+            local_path=f"data/{rel}",
+            relevance_score=40,
+            relevance_grade="A",
+            breakdown_json=json.dumps({"frame_verdict": "fixable"}),
+            scorer_version="2.0",
+            scored_at=datetime.utcnow(),
+        )
+    )
+    selection_db.commit()
+    article = selection_db.get(IngestedArticle, "art_main")
+    pooled = _library_grade_pool(selection_db, article, "A", industry_id="tech/ai", limit=24)
+    assert any(item.get("evaluation_id") == "fixable_low" for item in pooled)
+    assert all(item.get("evaluation_id") != "weak_0" for item in pooled)
+
+
+def test_slot_keyword_passes_verdict_gate(selection_db, monkeypatch):
+    from services.ingestion.image_asset_query import image_assets_query as real_query
+    from services.ingestion.video_image_selection import _first_library_for_query
+
+    seen: dict = {}
+
+    def capture(session, **kwargs):
+        seen.update(kwargs)
+        return real_query(session, **kwargs)
+
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._library_grade_pool_vector",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr("services.ingestion.video_image_selection.image_assets_query", capture)
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {"library_admit_by_verdict": True, "library_min_relevance_score": 60},
+    )
+    article = selection_db.get(IngestedArticle, "art_main")
+    _first_library_for_query(
+        selection_db,
+        article,
+        "英伟达",
+        "A",
+        seen_urls=set(),
+        industry_id="tech/ai",
+    )
+    assert seen["admit_by_verdict"] is True
+    assert seen["min_score"] == 60
+
+
+def test_library_trace_records_admit_by_verdict_without_pgvector(selection_db, monkeypatch):
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {"include_asset_library": True, "library_phrase_required": False},
+    )
+    article = selection_db.get(IngestedArticle, "art_main")
+    result = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=2,
+        min_count=1,
+        include_story_images=False,
+    )
+    trace = result.stats.get("library_trace") or {}
+    assert trace.get("admit_by_verdict") is True
+
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {
+            "include_asset_library": True,
+            "library_admit_by_verdict": False,
+            "library_phrase_required": False,
+        },
+    )
+    closed = select_video_flash_images(
+        selection_db,
+        article,
+        max_count=2,
+        min_count=1,
+        include_story_images=False,
+    )
+    assert (closed.stats.get("library_trace") or {}).get("admit_by_verdict") is False
+
+
+def test_nearest_fallback_keeps_fixable_below_score_floor(selection_db, monkeypatch):
+    from PIL import Image
+
+    from services.ingestion.image_search.index import ImageSearchHit
+    from services.ingestion.video_image_selection import _library_grade_pool_vector
+    from src.utils.paths import get_data_dir
+
+    rel = "ingested/src1/art_lib/near_fixable.jpg"
+    path = get_data_dir() / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (640, 480), color="blue").save(path)
+    selection_db.add(
+        ImageRelevanceEvaluation(
+            id="near_fixable",
+            article_id="art_lib",
+            source_type="article_image",
+            source_id="near_fixable",
+            original_url="https://cdn.example/near-fixable.jpg",
+            local_path=f"data/{rel}",
+            relevance_score=40,
+            relevance_grade="A",
+            breakdown_json=json.dumps({"frame_verdict": "fixable"}),
+            scorer_version="2.0",
+            scored_at=datetime.utcnow(),
+        )
+    )
+    selection_db.commit()
+    captured: dict = {}
+
+    def fake_knn(*args, **kwargs):
+        captured.update(kwargs)
+        return [
+            ImageSearchHit(
+                eval_id="near_fixable",
+                cosine_distance=0.9,
+                relevance_score=40,
+                source_article_title="英伟达配图",
+            )
+        ]
+
+    monkeypatch.setattr(
+        "services.ingestion.image_search.index.knn_image_evaluations",
+        fake_knn,
+    )
+    monkeypatch.setattr(
+        "services.ingestion.embedding_service.embed_query",
+        lambda _text: [0.1, 0.2],
+    )
+    monkeypatch.setattr(
+        "services.ingestion.image_search.capability.get_image_search_capability",
+        lambda: "pgvector",
+    )
+    monkeypatch.setattr(
+        "services.ingestion.video_image_selection._video_selection_cfg",
+        lambda: {
+            "library_admit_by_verdict": True,
+            "library_min_relevance_score": 60,
+            "library_min_cosine": 0.58,
+            "library_phrase_required": False,
+        },
+    )
+    article = selection_db.get(IngestedArticle, "art_main")
+    pooled = _library_grade_pool_vector(
+        selection_db,
+        article,
+        "A",
+        industry_id="tech/ai",
+        limit=12,
+    )
+    assert captured["admit_by_verdict"] is True
+    assert captured["min_relevance_score"] == 60
+    assert pooled is not None
+    assert any(item.get("evaluation_id") == "near_fixable" for item in pooled)
