@@ -8,23 +8,39 @@ from src.db.models.ingestion import IngestedArticle, Story, StoryArticle
 from src.db.models.knowledge_graph import KgEdge, KgEdgeEvidence, KgMention, KgNode
 
 
-def related_stories(session: Session, *, article_ids: list[str], limit: int = 5) -> list[dict]:
-    if not article_ids:
-        return []
-    mentions = (
-        session.query(KgMention)
-        .filter(KgMention.article_id.in_(article_ids))
-        .all()
-    )
-    counts: dict[str, int] = {}
-    for mention in mentions:
-        node = session.get(KgNode, mention.node_id)
-        if node is None or node.status != "active":
-            continue
-        counts[node.id] = counts.get(node.id, 0) + 1
-    seeds = [node_id for node_id, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:8]]
-    if not seeds:
-        return []
+def related_stories(
+    session: Session,
+    *,
+    article_ids: list[str],
+    limit: int = 5,
+    seed_node_ids: list[str] | None = None,
+) -> list[dict]:
+    if seed_node_ids:
+        seeds = []
+        for node_id in seed_node_ids:
+            node = session.get(KgNode, node_id)
+            if node is None or node.status != "active" or node.id in seeds:
+                continue
+            seeds.append(node.id)
+        if not seeds:
+            return []
+    else:
+        if not article_ids:
+            return []
+        mentions = (
+            session.query(KgMention)
+            .filter(KgMention.article_id.in_(article_ids))
+            .all()
+        )
+        counts: dict[str, int] = {}
+        for mention in mentions:
+            node = session.get(KgNode, mention.node_id)
+            if node is None or node.status != "active":
+                continue
+            counts[node.id] = counts.get(node.id, 0) + 1
+        seeds = [node_id for node_id, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:8]]
+        if not seeds:
+            return []
     seed_set = set(seeds)
     neighbors: set[str] = set()
     edges = []
