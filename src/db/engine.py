@@ -311,15 +311,18 @@ def init_db(database_url: str | None = None) -> None:
     import src.db.models.llm_usage  # noqa: F401 — register ORM tables
     import src.db.models.playbook  # noqa: F401 — register ORM tables
     import src.db.models.knowledge_graph  # noqa: F401 — register ORM tables
+    import src.db.models.premium_video  # noqa: F401 — register ORM tables
 
     _engine = create_app_engine(database_url)
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False)
     Base.metadata.create_all(_engine)
     _ensure_sqlite_columns(_engine)
     from src.db.article_image_schema import ensure_article_image_hash_columns
+    from src.db.crawl_heartbeat_schema import ensure_crawl_heartbeat_columns
     from src.db.image_search_schema import ensure_image_search_columns
 
     ensure_article_image_hash_columns(_engine)
+    ensure_crawl_heartbeat_columns(_engine)
     from src.db.kg_schema import ensure_kg_embedding_table
 
     ensure_image_search_columns(_engine)
