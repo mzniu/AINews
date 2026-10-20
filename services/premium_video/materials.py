@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from services.knowledge_graph.related import related_stories
 from src.db.models.ingestion import (
     ArticleImage,
     ImageRelevanceEvaluation,
@@ -108,9 +109,10 @@ def _images(session: Session, article_ids: list[str], is_renderable) -> list[dic
     rows = (
         session.query(ArticleImage)
         .filter(ArticleImage.article_id.in_(article_ids), ArticleImage.download_status == "ok")
-        .order_by(ArticleImage.article_id, ArticleImage.sort_order, ArticleImage.id)
         .all()
     )
+    order = {article_id: index for index, article_id in enumerate(article_ids)}
+    rows.sort(key=lambda image: (order.get(image.article_id, 999), image.sort_order, image.id))
     evals = {
         row.source_id: row
         for row in session.query(ImageRelevanceEvaluation)
@@ -140,6 +142,46 @@ def _images(session: Session, article_ids: list[str], is_renderable) -> list[dic
             "description": description,
         })
     return images
+
+
+RELATED_CHAR_CAP = 20000
+
+
+def attach_related(session: Session, pack: dict, *, enabled: bool, related_topics: bool) -> dict:
+    if not enabled or not related_topics:
+        return {**pack, "related": []}
+    loaded_ids = [row["id"] for row in pack.get("articles") or [] if row.get("loaded")]
+    found = related_stories(session, article_ids=loaded_ids)
+    related = []
+    used = 0
+    for index, row in enumerate(found):
+        story = session.get(Story, row["story_id"])
+        primary = session.get(IngestedArticle, story.primary_article_id) if story and story.primary_article_id else None
+        raw = (primary.content_text or primary.summary or "") if primary is not None else ""
+        text, truncated = _clip(raw)
+        item = {
+            "story_id": row["story_id"],
+            "title": row["title"],
+            "reason": row["reason"],
+            "direct": row["direct"],
+            "loaded": False,
+            "text": "",
+            "truncated": False,
+        }
+        if index >= 3 or used >= RELATED_CHAR_CAP:
+            related.append(item)
+            continue
+        room = RELATED_CHAR_CAP - used
+        if len(text) > room:
+            text = text[:room]
+            truncated = True
+        if text and room > 0:
+            item["loaded"] = True
+            item["text"] = text
+            item["truncated"] = truncated
+            used += len(text)
+        related.append(item)
+    return {**pack, "related": related}
 
 
 def open_article(pack: dict, article_id: str) -> dict:
