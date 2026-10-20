@@ -783,7 +783,7 @@
         });
         list.querySelectorAll('.story-tree-article').forEach((el) => {
             el.addEventListener('click', (e) => {
-                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, a')) return;
+                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, .premium-video-btn, a')) return;
                 e.stopPropagation();
                 selectArticle(el.dataset.id);
             });
@@ -791,6 +791,7 @@
         wirePrimaryArticleButtons(list);
         wireRecrawlArticleButtons(list);
         wireArticleIdCopyButtons(list);
+        wirePremiumVideoButtons(list);
     }
 
     async function toggleStory(storyId) {
@@ -1025,13 +1026,14 @@
     function wireArticleListEvents(list) {
         list.querySelectorAll('.article-item').forEach((el) => {
             el.addEventListener('click', (e) => {
-                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, a')) return;
+                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, .premium-video-btn, a')) return;
                 selectArticle(el.dataset.id);
             });
         });
         wirePrimaryArticleButtons(list);
         wireRecrawlArticleButtons(list);
         wireArticleIdCopyButtons(list);
+        wirePremiumVideoButtons(list);
     }
 
     function renderArticleList() {
@@ -1166,7 +1168,47 @@
             <code class="article-id-code">${escapeHtml(id)}</code>
             <button type="button" class="btn btn-link btn-sm p-0 ml-1 copy-article-id-btn" data-article-id="${escapeHtml(id)}">复制</button>
             <a class="btn btn-link btn-sm p-0 ml-1" href="/media-jobs?article_id=${encodeURIComponent(id)}">出片任务</a>
+            <button type="button" class="btn btn-link btn-sm p-0 ml-1 premium-video-btn" data-article-id="${escapeHtml(id)}">做精品视频</button>
         </div>`;
+    }
+
+    function premiumActionLabel(activeJobId) {
+        return activeJobId ? '继续精品' : '做精品视频';
+    }
+
+    async function openPremiumVideo(articleId) {
+        const res = await api('/api/premium-videos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ article_id: articleId }),
+        });
+        window.location.href = '/premium-video/' + encodeURIComponent(res.job_id);
+    }
+
+    function wirePremiumVideoButtons(root) {
+        (root || document).querySelectorAll('.premium-video-btn').forEach((btn) => {
+            btn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                openPremiumVideo(btn.dataset.articleId).catch((err) => setStatus(err.message, 'error'));
+            });
+        });
+    }
+
+    async function renderPremiumHistory(article) {
+        const bar = document.getElementById('premiumJobBar');
+        if (!bar || !article) return;
+        let activeId = '';
+        let jobs = [];
+        if (article.story_id) {
+            const data = await api('/api/premium-videos?story_id=' + encodeURIComponent(article.story_id)).catch(() => ({}));
+            activeId = data.active_job_id || '';
+            jobs = (data.jobs || []).slice(0, 8);
+        }
+        const links = jobs.map((job) => (
+            `<a class="btn btn-link btn-sm p-0 ml-2" href="/premium-video/${encodeURIComponent(job.id)}">${escapeHtml(job.status || '记录')}</a>`
+        )).join('');
+        bar.innerHTML = `<button type="button" class="btn btn-sm btn-outline-primary premium-video-btn" data-article-id="${escapeHtml(article.id)}">${premiumActionLabel(activeId)}</button>${links}`;
+        wirePremiumVideoButtons(bar);
     }
 
     function wireArticleIdCopyButtons(root) {
@@ -1683,6 +1725,7 @@
         $('articleDetail').innerHTML = `
             <h5>${escapeHtml(article.title)}</h5>
             ${renderArticleIdLine(article.id, 'article-detail-id')}
+            <div class="mb-2" id="premiumJobBar"></div>
             <p class="small text-muted">${views || '浏览量未知'} · ${article.published_at ? formatBeijingDateTime(article.published_at) : '—'}</p>
             ${prepNote}
             ${renderMediaPipelineDiagnostics(article)}
@@ -1725,6 +1768,7 @@
             <pre class="meta mt-2" id="prepareMeta" style="display:none"></pre>
         `;
         wireArticleIdCopyButtons($('articleDetail'));
+        renderPremiumHistory(article).catch((err) => setStatus(err.message, 'error'));
         refreshPlaybookDraftArticleButton();
         const playbookDraftBtn = document.getElementById('playbookDraftArticleBtn');
         if (playbookDraftBtn) {

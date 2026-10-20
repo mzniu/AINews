@@ -16,6 +16,10 @@ _SHELL_BOOT = """<script>
 /* ainews-shell-boot */
 (function () {
   var ALLOW = {"/":1,"/ingestion-library":1,"/knowledge-graph":1,"/media-jobs":1,"/image-asset-library":1,"/hot-radar":1,"/pattern-lab":1,"/viral-ref":1,"/video-maker":1,"/github-video-maker":1,"/digital-human":1,"/scrape":1,"/publish-center":1,"/publish-accounts":1,"/publish-queue":1,"/publish-metrics":1,"/publish-comments":1,"/candidate-pool":1,"/settings":1,"/video-editor3":1,"/system-logs":1,"/design-system":1};
+  function allowed(path) {
+    if (path === "/premium-video" || path.indexOf("/premium-video/") === 0) return true;
+    return !!ALLOW[path];
+  }
   function norm(path) {
     var p = path || "/";
     if (p.length > 1 && p.charAt(p.length - 1) === "/") p = p.slice(0, -1);
@@ -37,7 +41,7 @@ _SHELL_BOOT = """<script>
         if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
         var url;
         try { url = new URL(a.href, location.href); } catch (e) { return; }
-        if (url.origin !== location.origin || !ALLOW[norm(url.pathname)]) return;
+        if (url.origin !== location.origin || !allowed(norm(url.pathname))) return;
         event.preventDefault();
         window.parent.postMessage({ type: "ainews-open", href: url.pathname + url.search + url.hash }, location.origin);
       }, true);
@@ -50,7 +54,7 @@ _SHELL_BOOT = """<script>
     return;
   }
   if (norm(location.pathname) === "/app") return;
-  if (!ALLOW[norm(location.pathname)]) return;
+  if (!allowed(norm(location.pathname))) return;
   window.stop();
   location.replace("/app?open=" + encodeURIComponent(location.pathname + location.search + location.hash));
 })();
