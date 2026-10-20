@@ -131,6 +131,13 @@ async def knowledge_graph_page():
     return _read_static_html("knowledge_graph.html")
 
 
+@router.get("/premium-video/{job_id}", response_class=HTMLResponse)
+async def premium_video_page(job_id: str):
+    """精品视频：分阶段对话。job_id 由页面脚本从地址读取。"""
+    del job_id
+    return _read_static_html("premium_video.html")
+
+
 @router.get("/media-jobs", response_class=HTMLResponse)
 async def media_jobs_page():
     """出片任务：媒体流水线队列与执行日志"""

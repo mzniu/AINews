@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AINews · 精品视频</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261020">
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20261017" defer></script>
+    <script src="/static/js/premium_video.js?v=20261020" defer></script>
+    <style>
+        .pv-shell { margin-left: var(--nav-width, 240px); min-height: 100vh; display: flex; flex-direction: column; }
+        .pv-stages { display: flex; gap: 8px; padding: 16px 24px 0; }
+        .pv-stage { padding: 6px 12px; border-radius: 999px; background: var(--color-surface); }
+        .pv-stage.active { background: var(--color-accent, #3b82f6); color: #fff; }
+        #thread { flex: 1; overflow: auto; padding: 16px 24px 96px; display: flex; flex-direction: column; gap: 12px; }
+        .pv-msg { max-width: 720px; padding: 12px 14px; border-radius: 14px; background: var(--color-surface); }
+        .pv-msg.user { align-self: flex-end; }
+        .pv-card { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,0.06); white-space: pre-wrap; }
+        .pv-composer { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 12px 24px 20px; background: var(--color-bg, #fff); }
+        .pv-composer input { flex: 1; }
+    </style>
+</head>
+<body>
+    <main class="pv-shell">
+        <div class="pv-stages" id="stages">
+            <span class="pv-stage" data-stage="plan">计划</span>
+            <span class="pv-stage" data-stage="narration">配音</span>
+            <span class="pv-stage" data-stage="avatar">数字人</span>
+            <span class="pv-stage" data-stage="render">成片</span>
+        </div>
+        <div id="thread"></div>
+        <form class="pv-composer" id="composer">
+            <input id="draft" type="text" placeholder="说一句，或输入打开文章 " autocomplete="off">
+            <button type="submit">发送</button>
+            <button type="button" id="agree">同意</button>
+        </form>
+    </main>
+</body>
+</html>
