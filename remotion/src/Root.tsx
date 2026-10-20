@@ -2,6 +2,7 @@ import React from 'react';
 import {CalculateMetadataFunction, Composition} from 'remotion';
 import {ChronicleVideo} from './compositions/ChronicleVideo';
 import {ClassicOverlayVideo} from './compositions/ClassicOverlayVideo';
+import {NarratedCut, narratedCutMetadata, type NarratedCutProps} from './compositions/NarratedCut';
 import {defaultChronicleTemplate} from './lib/defaultChronicleTemplate';
 import {ChronicleVideoProps, ClassicOverlayProps} from './lib/types';
 
@@ -57,6 +58,23 @@ const classicMetadata: CalculateMetadataFunction<ClassicOverlayProps> = ({props}
   };
 };
 
+const defaultNarratedProps: NarratedCutProps = {
+  width: 1080,
+  height: 1920,
+  fps: 24,
+  duration: 30,
+  duck: {db: -20, fade: 0.2},
+  clips: [
+    {
+      id: 'l1',
+      start: 0,
+      duration: 30,
+      text: '示例口播',
+      visual: {type: 'card', text: '示例口播', value: ''},
+    },
+  ],
+};
+
 export const RemotionRoot: React.FC = () => {
   return (
     <>
@@ -79,6 +97,16 @@ export const RemotionRoot: React.FC = () => {
         height={1920}
         defaultProps={defaultClassicProps}
         calculateMetadata={classicMetadata}
+      />
+      <Composition
+        id="NarratedCut"
+        component={NarratedCut}
+        durationInFrames={30 * 24}
+        fps={24}
+        width={1080}
+        height={1920}
+        defaultProps={defaultNarratedProps}
+        calculateMetadata={narratedCutMetadata}
       />
     </>
   );
