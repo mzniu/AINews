@@ -60,3 +60,35 @@ def list_selectable_profiles(session: Session) -> list[PresenterProfile]:
         .filter(PresenterProfile.test_status == "passed")
         .all()
     )
+
+
+TEST_SENTENCE = "今天用一句话，试听这个主播的声音和口型。"
+
+
+def resolve_test_engine(profile: PresenterProfile) -> str:
+    if profile.engine == "auto":
+        return "echomimic" if profile.avatar_kind == "image" else "musetalk"
+    return profile.engine
+
+
+def run_profile_test(session: Session, profile_id: str, *, synthesize, lipsync) -> PresenterProfile:
+    profile = session.get(PresenterProfile, profile_id)
+    if profile is None:
+        raise ValueError("方案不存在")
+    profile.test_status = "testing"
+    profile.resolved_engine = resolve_test_engine(profile)
+    try:
+        audio = synthesize(profile, TEST_SENTENCE)
+        video = lipsync(profile, audio)
+    except Exception as exc:
+        profile.test_status = "failed"
+        profile.resolved_engine = ""
+        profile.error = str(exc)
+        session.flush()
+        return profile
+    profile.sample_audio_path = str(audio or "")
+    profile.sample_video_path = str(video or "")
+    profile.test_status = "passed"
+    profile.error = ""
+    session.flush()
+    return profile

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from loguru import logger
 
@@ -131,3 +131,69 @@ async def get_engine_status():
         },
         "recommended": recommended,
     }
+
+
+def _profile_payload(profile) -> dict:
+    return {
+        "id": profile.id,
+        "name": profile.name,
+        "avatar_kind": profile.avatar_kind,
+        "voice_kind": profile.voice_kind,
+        "engine": profile.engine,
+        "test_status": profile.test_status,
+        "resolved_engine": profile.resolved_engine,
+    }
+
+
+def get_profile_db():
+    from src.db.engine import get_session_factory
+
+    db = get_session_factory()()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@router.post("/profiles")
+def create_presenter_profile(payload: dict, db=Depends(get_profile_db)):
+    from services.premium_video.profiles import save_profile
+
+    try:
+        profile = save_profile(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, "profile": _profile_payload(profile)}
+
+
+@router.get("/profiles")
+def list_presenter_profiles(selectable: int = 0, db=Depends(get_profile_db)):
+    from services.premium_video.profiles import list_selectable_profiles
+    from src.db.models.premium_video import PresenterProfile
+
+    if selectable:
+        rows = list_selectable_profiles(db)
+    else:
+        rows = db.query(PresenterProfile).all()
+    return {"success": True, "profiles": [_profile_payload(row) for row in rows]}
+
+
+@router.post("/profiles/{profile_id}/test")
+def test_presenter_profile(profile_id: str, db=Depends(get_profile_db)):
+    from services.premium_video.profiles import run_profile_test
+
+    def synthesize(profile, text):
+        return ""
+
+    def lipsync(profile, audio):
+        raise RuntimeError("试听引擎未在此请求中注入")
+
+    try:
+        profile = run_profile_test(db, profile_id, synthesize=synthesize, lipsync=lipsync)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"success": profile.test_status == "passed", "profile": _profile_payload(profile)}
