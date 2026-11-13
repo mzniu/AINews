@@ -5,3 +5,7 @@ from src.db.models.premium_video import (  # noqa: F401
     PremiumVideoMessage,
     PresenterProfile,
 )
+from src.db.models.media_agent import (  # noqa: F401
+    MediaAgentMessage,
+    MediaAgentWork,
+)

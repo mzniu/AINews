@@ -33,6 +33,7 @@
         {
             label: '制作',
             items: [
+                { href: '/media-agent', label: '自媒体 Agent', icon: 'agent' },
                 { href: '/pattern-lab', label: '打法学习', icon: 'playbook' },
                 { href: '/viral-ref', label: '爆款拆解', icon: 'film' },
                 { href: '/video-maker', label: '视频制作', icon: 'film' },

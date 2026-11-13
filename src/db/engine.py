@@ -312,6 +312,7 @@ def init_db(database_url: str | None = None) -> None:
     import src.db.models.playbook  # noqa: F401 — register ORM tables
     import src.db.models.knowledge_graph  # noqa: F401 — register ORM tables
     import src.db.models.premium_video  # noqa: F401 — register ORM tables
+    import src.db.models.media_agent  # noqa: F401 — register ORM tables
 
     _engine = create_app_engine(database_url)
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False)

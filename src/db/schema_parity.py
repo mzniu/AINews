@@ -17,6 +17,7 @@ def register_orm_models() -> None:
     import src.db.models.playbook  # noqa: F401
     import src.db.models.knowledge_graph  # noqa: F401
     import src.db.models.premium_video  # noqa: F401
+    import src.db.models.media_agent  # noqa: F401
 
 
 @dataclass(frozen=True)

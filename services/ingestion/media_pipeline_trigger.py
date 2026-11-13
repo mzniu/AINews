@@ -139,6 +139,8 @@ def load_media_pipeline_config(cfg: dict[str, Any] | None = None) -> dict[str, A
         for key in _FLAT_OVERRIDE_KEYS:
             if key in cfg:
                 defaults[key] = cfg[key]
+        if "cover_image_path" in cfg:
+            defaults["cover_image_path"] = cfg["cover_image_path"]
     defaults["cover_intro_duration_sec"] = resolve_cover_intro_duration_sec(
         video=video,
         canvas=canvas,

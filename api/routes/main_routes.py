@@ -15,7 +15,7 @@ router = APIRouter()
 _SHELL_BOOT = """<script>
 /* ainews-shell-boot */
 (function () {
-  var ALLOW = {"/":1,"/ingestion-library":1,"/knowledge-graph":1,"/media-jobs":1,"/image-asset-library":1,"/hot-radar":1,"/pattern-lab":1,"/viral-ref":1,"/video-maker":1,"/github-video-maker":1,"/digital-human":1,"/scrape":1,"/publish-center":1,"/publish-accounts":1,"/publish-queue":1,"/publish-metrics":1,"/publish-comments":1,"/candidate-pool":1,"/settings":1,"/video-editor3":1,"/system-logs":1,"/design-system":1};
+  var ALLOW = {"/":1,"/ingestion-library":1,"/knowledge-graph":1,"/media-jobs":1,"/image-asset-library":1,"/hot-radar":1,"/pattern-lab":1,"/viral-ref":1,"/video-maker":1,"/github-video-maker":1,"/digital-human":1,"/scrape":1,"/publish-center":1,"/publish-accounts":1,"/publish-queue":1,"/publish-metrics":1,"/publish-comments":1,"/candidate-pool":1,"/settings":1,"/video-editor3":1,"/system-logs":1,"/design-system":1,"/media-agent":1};
   function allowed(path) {
     if (path === "/premium-video" || path.indexOf("/premium-video/") === 0) return true;
     return !!ALLOW[path];
@@ -142,6 +142,12 @@ async def premium_video_page(job_id: str):
 async def media_jobs_page():
     """出片任务：媒体流水线队列与执行日志"""
     return _read_static_html("media_jobs.html")
+
+
+@router.get("/media-agent", response_class=HTMLResponse)
+async def media_agent_page():
+    """自媒体 Agent：把一篇资讯做成口播成片。"""
+    return _read_static_html("media_agent.html")
 
 
 @router.get("/pattern-lab", response_class=HTMLResponse)

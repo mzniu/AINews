@@ -211,6 +211,13 @@ def _generate_pipeline_draft(
     return _mark_attribution(fallback, "fact_gate_fallback", extra=gate_extra)
 
 
+def resolve_cover_source(session, article_id: str, cfg: dict) -> dict | None:
+    forced = str(cfg.get("cover_image_path") or "").strip()
+    if forced:
+        return {"local_path": forced}
+    return pick_best_cover_image(session, article_id)
+
+
 def run_media_pipeline(
     session: Session,
     article_id: str,
@@ -364,7 +371,7 @@ def run_media_pipeline(
     cover_source = None
     if cfg.get("render_cover", True):
         try:
-            cover_source = pick_best_cover_image(session, article.id)
+            cover_source = resolve_cover_source(session, article.id, cfg)
         except Exception as exc:
             logger.warning(f"media_pipeline pick cover before clean failed: {exc}")
 

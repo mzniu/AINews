@@ -1169,6 +1169,7 @@
             <button type="button" class="btn btn-link btn-sm p-0 ml-1 copy-article-id-btn" data-article-id="${escapeHtml(id)}">复制</button>
             <a class="btn btn-link btn-sm p-0 ml-1" href="/media-jobs?article_id=${encodeURIComponent(id)}">出片任务</a>
             <button type="button" class="btn btn-link btn-sm p-0 ml-1 premium-video-btn" data-article-id="${escapeHtml(id)}">做精品视频</button>
+            <button type="button" class="btn btn-link btn-sm p-0 ml-1 media-agent-btn" data-article-id="${escapeHtml(id)}">用 Agent 做这条</button>
         </div>`;
     }
 
@@ -1185,11 +1186,36 @@
         window.location.href = '/premium-video/' + encodeURIComponent(res.job_id);
     }
 
+    function openInShell(path) {
+        if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'ainews-open', href: path }, window.location.origin);
+            return;
+        }
+        window.location.href = path;
+    }
+
+    async function openMediaAgent(articleId) {
+        const res = await api('/api/media-agent/works/open', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ article_id: articleId }),
+        });
+        openInShell('/media-agent?work=' + encodeURIComponent(res.id));
+    }
+
     function wirePremiumVideoButtons(root) {
         (root || document).querySelectorAll('.premium-video-btn').forEach((btn) => {
             btn.addEventListener('click', (event) => {
                 event.stopPropagation();
                 openPremiumVideo(btn.dataset.articleId).catch((err) => setStatus(err.message, 'error'));
+            });
+        });
+        (root || document).querySelectorAll('.media-agent-btn').forEach((btn) => {
+            if (btn.dataset.bound === '1') return;
+            btn.dataset.bound = '1';
+            btn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                openMediaAgent(btn.dataset.articleId).catch((err) => setStatus(err.message, 'error'));
             });
         });
     }
