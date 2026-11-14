@@ -90,8 +90,9 @@ def test_shell_and_library_row_expose_premium_entry():
     assert 'path.indexOf("/premium-video/") === 0' in shell
     assert "function allowed" in shell
     library = Path("static/js/ingestion_library.js").read_text(encoding="utf-8")
-    assert "继续精品" in library
-    assert "做精品视频" in library
+    assert "用 Agent 做这条" in library
+    assert "做精品视频" not in library
+    assert "继续精品" not in library
     runner = Path("services/premium_video/dsh_runner.py").read_text(encoding="utf-8")
     for word in ("remotion", "edge-tts", "wav2lip", "musetalk", "echomimic"):
         assert word not in runner

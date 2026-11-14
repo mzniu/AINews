@@ -783,7 +783,7 @@
         });
         list.querySelectorAll('.story-tree-article').forEach((el) => {
             el.addEventListener('click', (e) => {
-                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, .premium-video-btn, a')) return;
+                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, a')) return;
                 e.stopPropagation();
                 selectArticle(el.dataset.id);
             });
@@ -1026,7 +1026,7 @@
     function wireArticleListEvents(list) {
         list.querySelectorAll('.article-item').forEach((el) => {
             el.addEventListener('click', (e) => {
-                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, .premium-video-btn, a')) return;
+                if (e.target.closest('.open-primary-btn, .recrawl-article-btn, .copy-article-id-btn, a')) return;
                 selectArticle(el.dataset.id);
             });
         });
@@ -1168,22 +1168,8 @@
             <code class="article-id-code">${escapeHtml(id)}</code>
             <button type="button" class="btn btn-link btn-sm p-0 ml-1 copy-article-id-btn" data-article-id="${escapeHtml(id)}">复制</button>
             <a class="btn btn-link btn-sm p-0 ml-1" href="/media-jobs?article_id=${encodeURIComponent(id)}">出片任务</a>
-            <button type="button" class="btn btn-link btn-sm p-0 ml-1 premium-video-btn" data-article-id="${escapeHtml(id)}">做精品视频</button>
             <button type="button" class="btn btn-link btn-sm p-0 ml-1 media-agent-btn" data-article-id="${escapeHtml(id)}">用 Agent 做这条</button>
         </div>`;
-    }
-
-    function premiumActionLabel(activeJobId) {
-        return activeJobId ? '继续精品' : '做精品视频';
-    }
-
-    async function openPremiumVideo(articleId) {
-        const res = await api('/api/premium-videos', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ article_id: articleId }),
-        });
-        window.location.href = '/premium-video/' + encodeURIComponent(res.job_id);
     }
 
     function openInShell(path) {
@@ -1195,21 +1181,15 @@
     }
 
     async function openMediaAgent(articleId) {
-        const res = await api('/api/media-agent/works/open', {
+        const res = await api('/api/premium-videos', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ article_id: articleId }),
         });
-        openInShell('/media-agent?work=' + encodeURIComponent(res.id));
+        openInShell('/media-agent?work=' + encodeURIComponent(res.job_id));
     }
 
     function wirePremiumVideoButtons(root) {
-        (root || document).querySelectorAll('.premium-video-btn').forEach((btn) => {
-            btn.addEventListener('click', (event) => {
-                event.stopPropagation();
-                openPremiumVideo(btn.dataset.articleId).catch((err) => setStatus(err.message, 'error'));
-            });
-        });
         (root || document).querySelectorAll('.media-agent-btn').forEach((btn) => {
             if (btn.dataset.bound === '1') return;
             btn.dataset.bound = '1';
@@ -1220,21 +1200,9 @@
         });
     }
 
-    async function renderPremiumHistory(article) {
+    function renderPremiumHistory(article) {
         const bar = document.getElementById('premiumJobBar');
-        if (!bar || !article) return;
-        let activeId = '';
-        let jobs = [];
-        if (article.story_id) {
-            const data = await api('/api/premium-videos?story_id=' + encodeURIComponent(article.story_id)).catch(() => ({}));
-            activeId = data.active_job_id || '';
-            jobs = (data.jobs || []).slice(0, 8);
-        }
-        const links = jobs.map((job) => (
-            `<a class="btn btn-link btn-sm p-0 ml-2" href="/premium-video/${encodeURIComponent(job.id)}">${escapeHtml(job.status || '记录')}</a>`
-        )).join('');
-        bar.innerHTML = `<button type="button" class="btn btn-sm btn-outline-primary premium-video-btn" data-article-id="${escapeHtml(article.id)}">${premiumActionLabel(activeId)}</button>${links}`;
-        wirePremiumVideoButtons(bar);
+        if (bar) bar.innerHTML = '';
     }
 
     function wireArticleIdCopyButtons(root) {
