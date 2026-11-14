@@ -308,15 +308,14 @@ def post_render(work_id: str, db: Session = Depends(get_db)):
 
 @router.post("/paste")
 def post_paste(body: PasteBody, db: Session = Depends(get_db)):
-    work = None
-    if body.work_id:
-        work = _work_or_404(db, body.work_id)
-    result = paste_url(db, body.url, work=work, fetch=fetch_page)
+    result = paste_url(db, body.url, fetch=fetch_page)
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
-    payload = serialize_work(db, get_work(db, result["work_id"]))
-    payload["created_article"] = result["created_article"]
-    return payload
+    return {
+        "job_id": result["job_id"],
+        "article_id": result["article_id"],
+        "created_article": result["created_article"],
+    }
 
 
 @router.get("/articles")

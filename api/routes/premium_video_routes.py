@@ -45,6 +45,10 @@ class PlanBody(BaseModel):
     lines: list[dict]
 
 
+class ModeBody(BaseModel):
+    mode: str
+
+
 def get_db():
     from src.db.engine import get_session_factory
 
@@ -87,6 +91,8 @@ def _load(raw: str | None) -> dict:
 
 
 def agree_enabled(db, job: PremiumVideoJob) -> bool:
+    if (job.mode or "execute") == "plan":
+        return False
     plan = _load(job.plan_json)
     materials = _load(job.materials_json)
     passed = {row.id for row in db.query(PresenterProfile).filter_by(test_status="passed").all()}
@@ -155,6 +161,20 @@ def put_plan(job_id: str, payload: PlanBody, db=Depends(get_db)):
     return {"plan_json": job.plan_json, "agree_enabled": agree_enabled(db, job)}
 
 
+@router.post("/{job_id}/mode")
+def post_mode(job_id: str, payload: ModeBody, db=Depends(get_db)):
+    from services.premium_video.jobs import touch
+
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if payload.mode not in {"plan", "execute"}:
+        raise HTTPException(status_code=400, detail="模式只能是计划或执行")
+    job.mode = payload.mode
+    touch(job)
+    return {"mode": job.mode, "agree_enabled": agree_enabled(db, job)}
+
+
 @router.get("/{job_id}")
 def get_job(job_id: str, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
@@ -198,34 +218,16 @@ def post_agree(job_id: str, db=Depends(get_db)):
     previous = job.stage
     with busy(job.id):
         agree(db, job)
-        _after_agree(db, job, previous)
-    return {"stage": job.stage, "status": job.status, "error": job.error, "agree_enabled": agree_enabled(db, job)}
+        from services.premium_video.advance import advance_after_agree
 
-
-def _load_optional(name: str):
-    try:
-        from importlib import import_module
-
-        return import_module(f"services.premium_video.{name}")
-    except ImportError:
-        return None
-
-
-def _after_agree(db, job: PremiumVideoJob, previous: str) -> None:
-    if job.error:
-        return
-    if previous == "plan" and job.stage == "narration":
-        module = _load_optional("narration")
-        if module is not None and hasattr(module, "apply_narration"):
-            module.apply_narration(db, job)
-    if previous == "narration" and job.stage == "avatar":
-        module = _load_optional("avatar")
-        if module is not None and hasattr(module, "apply_avatar"):
-            module.apply_avatar(db, job)
-    if previous != "render" and job.stage == "render":
-        module = _load_optional("qa")
-        if module is not None and hasattr(module, "apply_render"):
-            module.apply_render(db, job)
+        notice = advance_after_agree(db, job, previous)
+    return {
+        "stage": job.stage,
+        "status": job.status,
+        "error": job.error,
+        "notice": notice,
+        "agree_enabled": agree_enabled(db, job),
+    }
 
 
 @router.post("/{job_id}/abandon")

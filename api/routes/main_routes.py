@@ -1,6 +1,6 @@
 """主要页面路由"""
 from fastapi import APIRouter, UploadFile, File, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pathlib import Path
 from datetime import datetime
 from loguru import logger
@@ -131,11 +131,10 @@ async def knowledge_graph_page():
     return _read_static_html("knowledge_graph.html")
 
 
-@router.get("/premium-video/{job_id}", response_class=HTMLResponse)
+@router.get("/premium-video/{job_id}")
 async def premium_video_page(job_id: str):
-    """精品视频：分阶段对话。job_id 由页面脚本从地址读取。"""
-    del job_id
-    return _read_static_html("premium_video.html")
+    """旧精品地址打开自媒体 Agent 里的同一条成片。"""
+    return RedirectResponse(url=f"/media-agent?work={job_id}", status_code=302)
 
 
 @router.get("/media-jobs", response_class=HTMLResponse)
@@ -146,7 +145,7 @@ async def media_jobs_page():
 
 @router.get("/media-agent", response_class=HTMLResponse)
 async def media_agent_page():
-    """自媒体 Agent：把一篇资讯做成口播成片。"""
+    """自媒体 Agent：把一篇资讯做成成片。"""
     return _read_static_html("media_agent.html")
 
 
