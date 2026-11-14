@@ -12,10 +12,12 @@
   const LABELS = {
     "/": "工作台",
     "/ingestion-library": "资讯库",
+    "/crawl-jobs": "抓取任务",
     "/knowledge-graph": "知识图谱",
     "/media-jobs": "出片任务",
     "/image-asset-library": "配图素材库",
     "/hot-radar": "热榜雷达",
+    "/media-agent": "自媒体 Agent",
     "/pattern-lab": "打法学习",
     "/viral-ref": "爆款拆解",
     "/video-maker": "视频制作",
@@ -46,12 +48,22 @@
     return path || "/";
   }
 
+  function premiumJobId(pathname) {
+    const path = normalizePath(pathname);
+    const prefix = "/premium-video/";
+    if (path.indexOf(prefix) !== 0) return "";
+    const id = path.slice(prefix.length);
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return "";
+    return id;
+  }
+
   function isShellPath(pathname) {
-    return Object.prototype.hasOwnProperty.call(LABELS, normalizePath(pathname));
+    return Object.prototype.hasOwnProperty.call(LABELS, normalizePath(pathname)) || premiumJobId(pathname) !== "";
   }
 
   function labelFor(pathname) {
     const path = normalizePath(pathname);
+    if (premiumJobId(path)) return "自媒体 Agent";
     return LABELS[path] || path;
   }
 
@@ -110,6 +122,12 @@
   function openHref(session, href, now) {
     const current = session && Array.isArray(session.tabs) ? session : emptySession();
     const parsed = parseHref(href);
+    const legacyId = premiumJobId(parsed.path);
+    if (legacyId) {
+      parsed.path = "/media-agent";
+      parsed.search = "?work=" + encodeURIComponent(legacyId);
+      parsed.hash = "";
+    }
     if (!isShellPath(parsed.path)) {
       return { session: current, action: "ignore", target: null };
     }
@@ -169,13 +187,15 @@
       const data = JSON.parse(jsonText);
       const tabs = [];
       (Array.isArray(data && data.tabs) ? data.tabs : []).forEach(function (row) {
-        const path = normalizePath(row && row.path);
+        let path = normalizePath(row && row.path);
+        if (premiumJobId(path)) path = "/media-agent";
         if (!isShellPath(path)) return;
         if (tabs.some(function (tab) { return tab.path === path; })) return;
         tabs.push(tabRecord(path, row.hash || "", row.activatedAt));
       });
       if (!tabs.length) return emptySession();
       let active = normalizePath(data.active);
+      if (premiumJobId(active)) active = "/media-agent";
       if (!tabs.some(function (tab) { return tab.path === active; })) {
         active = tabs[tabs.length - 1].path;
       }

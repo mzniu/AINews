@@ -12,9 +12,27 @@ assert(s.normalizePath("/media-jobs/") === "/media-jobs", "strip slash");
 assert(s.normalizePath("/index.html") === "/", "index alias");
 assert(s.isShellPath("/media-jobs") === true, "media jobs allowed");
 assert(s.isShellPath("/knowledge-graph") === true, "knowledge graph is a shell path");
+assert(s.isShellPath("/media-agent") === true, "media agent is a shell path");
+assert(s.labelFor("/media-agent") === "自媒体 Agent", "media agent label");
 assert(s.labelFor("/knowledge-graph") === "知识图谱", "knowledge graph label");
 assert(s.isShellPath("/onboarding.html") === false, "onboarding excluded");
 assert(s.isShellPath("/api/health") === false, "api excluded");
+assert(s.isShellPath("/premium-video/f9e8abedca1644be8cf1847037ccd219") === true, "old premium url stays in the shell");
+assert(s.labelFor("/premium-video/f9e8abedca1644be8cf1847037ccd219") === "自媒体 Agent", "old premium url uses the agent label");
+assert(s.isShellPath("/premium-video") === false, "premium index is not a tab");
+assert(s.isShellPath("/premium-video/../settings") === false, "premium path cannot escape");
+const library = s.openHref(s.emptySession(), "/ingestion-library", 1).session;
+const premium = s.openHref(library, "/premium-video/f9e8abedca1644be8cf1847037ccd219", 2);
+assert(premium.action === "load", "old premium url opens the agent");
+assert(premium.target.path === "/media-agent", "tab path is the agent");
+assert(premium.target.search === "?work=f9e8abedca1644be8cf1847037ccd219", "work id is kept");
+assert(premium.target.label === "自媒体 Agent", "tab label");
+const legacyRestored = s.restoreSession(JSON.stringify({
+  active: "/premium-video/f9e8abedca1644be8cf1847037ccd219",
+  tabs: [{ path: "/premium-video/f9e8abedca1644be8cf1847037ccd219", hash: "", activatedAt: 1 }],
+}));
+assert(legacyRestored.tabs.length === 1 && legacyRestored.tabs[0].path === "/media-agent", "stored premium tab becomes the agent");
+assert(legacyRestored.active === "/media-agent", "active path rewritten");
 
 const merged = s.openHref(s.emptySession(), "/settings#render-templates", 10);
 assert(merged.action === "load", "first settings load");
