@@ -8,7 +8,9 @@ def memory_session():
 
     from src.db.engine import Base
     import src.db.models.ingestion  # noqa: F401
+    import src.db.models.knowledge_graph  # noqa: F401
     import src.db.models.media_agent  # noqa: F401
+    import src.db.models.premium_video  # noqa: F401
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)

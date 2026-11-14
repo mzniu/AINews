@@ -1,10 +1,10 @@
-"""Paste a URL into the library and bind it to a media-agent work."""
+"""Paste a URL into the library and open its premium job."""
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
 from services.ingestion.url_utils import canonicalize_url
-from services.media_agent.works import bind_article, open_for_article
+from services.premium_video.jobs import open_or_create
 from src.db.models.ingestion import ArticleImage, IngestedArticle, IngestionSource
 
 PASTE_SOURCE_ID = "media_agent_paste"
@@ -26,7 +26,7 @@ def _ensure_source(session: Session) -> IngestionSource:
     return source
 
 
-def paste_url(session: Session, url: str, *, work, fetch) -> dict:
+def paste_url(session: Session, url: str, *, fetch) -> dict:
     canonical = canonicalize_url(url)
     existing = (
         session.query(IngestedArticle)
@@ -64,13 +64,10 @@ def paste_url(session: Session, url: str, *, work, fetch) -> dict:
             )
         session.flush()
         created_article = True
-    if work is None:
-        bound, _created = open_for_article(session, existing.id)
-    else:
-        bound = bind_article(session, work, existing.id)
+    job = open_or_create(session, existing.id)
     return {
         "article_id": existing.id,
-        "work_id": bound.id,
+        "job_id": job.id,
         "created_article": created_article,
         "error": "",
     }
