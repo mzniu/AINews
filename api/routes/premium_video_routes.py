@@ -40,6 +40,11 @@ class UserText(BaseModel):
     text: str
 
 
+class PlanBody(BaseModel):
+    profile_id: str = ""
+    lines: list[dict]
+
+
 def get_db():
     from src.db.engine import get_session_factory
 
@@ -135,6 +140,19 @@ def get_works(db=Depends(get_db)):
     from services.premium_video.jobs import list_agent_works
 
     return {"works": list_agent_works(db)}
+
+
+@router.put("/{job_id}/plan")
+def put_plan(job_id: str, payload: PlanBody, db=Depends(get_db)):
+    from services.premium_video.jobs import save_plan
+
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    errors = save_plan(db, job, payload.lines, payload.profile_id)
+    if errors:
+        raise HTTPException(status_code=400, detail="；".join(errors))
+    return {"plan_json": job.plan_json, "agree_enabled": agree_enabled(db, job)}
 
 
 @router.get("/{job_id}")

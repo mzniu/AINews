@@ -177,6 +177,28 @@ def open_or_create(session: Session, entry_article_id: str) -> PremiumVideoJob:
     return job
 
 
+def save_plan(session: Session, job: PremiumVideoJob, lines: list, profile_id: str) -> list[str]:
+    from services.premium_video.profiles import split_passed_profiles
+
+    materials = _load_json(job.materials_json)
+    plan = {"profile_id": profile_id or None, "lines": lines}
+    avatar_ids, voice_ids = split_passed_profiles(session)
+    errors = validate_plan(
+        plan,
+        loaded_article_text=_loaded_text(materials),
+        image_ids={row["id"] for row in materials.get("images") or [] if isinstance(row, dict) and row.get("id")},
+        passed_profile_ids=avatar_ids,
+        voice_only_profile_ids=voice_ids,
+    )
+    if errors:
+        return errors
+    job.plan_json = json.dumps(plan, ensure_ascii=False)
+    job.profile_id = profile_id or None
+    job.error = ""
+    touch(job)
+    return []
+
+
 def list_finished(session: Session, story_id: str, limit: int = 8) -> list[PremiumVideoJob]:
     return (
         session.query(PremiumVideoJob)

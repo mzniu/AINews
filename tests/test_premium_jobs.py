@@ -193,3 +193,40 @@ def test_agent_work_list_uses_entry_title_and_status_label(session):
     assert rows[0]["mode"] == "execute"
     assert article.generated_video_path == ""
     assert article.media_pipeline_status == "idle"
+
+
+def test_save_plan_rejects_a_number_missing_from_the_article(session):
+    from services.premium_video.jobs import open_or_create, save_plan
+
+    source = IngestionSource(id="plan-src", slug="plan-src", display_name="src", adapter_class="test")
+    session.add(source)
+    session.flush()
+    article = IngestedArticle(
+        source_id="plan-src",
+        canonical_url="https://plan.example/a",
+        title="计划稿",
+        content_text="订单储备约500亿美元",
+    )
+    session.add(article)
+    session.flush()
+    job = open_or_create(session, article.id)
+    original = job.plan_json
+    errors = save_plan(session, job, [{
+        "id": "l1",
+        "text": "订单储备约900亿美元",
+        "on_camera": False,
+        "source_article_id": article.id,
+        "visual": {"type": "card", "text": "订单约900亿美元", "value": "900亿"},
+    }], "")
+    assert errors
+    assert job.plan_json == original
+
+    saved = save_plan(session, job, [{
+        "id": "l1",
+        "text": "订单储备约500亿美元",
+        "on_camera": False,
+        "source_article_id": article.id,
+        "visual": {"type": "card", "text": "订单约500亿美元", "value": "500亿"},
+    }], "")
+    assert saved == []
+    assert "500亿" in job.plan_json
