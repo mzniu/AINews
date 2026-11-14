@@ -328,6 +328,9 @@ def init_db(database_url: str | None = None) -> None:
 
     ensure_image_search_columns(_engine)
     ensure_kg_embedding_table(_engine)
+    from src.db.premium_job_schema import ensure_premium_job_columns
+
+    ensure_premium_job_columns(_engine)
 
 
 @contextmanager

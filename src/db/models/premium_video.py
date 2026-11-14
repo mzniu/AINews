@@ -53,6 +53,8 @@ class PremiumVideoJob(Base):
     qa_json: Mapped[str] = mapped_column(Text, default="{}")
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    mode: Mapped[str] = mapped_column(String(16), default="execute")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class PremiumVideoMessage(Base):
