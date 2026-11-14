@@ -68,6 +68,7 @@ def _job_payload(job: PremiumVideoJob) -> dict:
         "video_path": job.video_path,
         "qa_json": job.qa_json,
         "error": job.error,
+        "mode": job.mode or "execute",
         "created_at": job.created_at.isoformat() if job.created_at else "",
     }
 
@@ -127,6 +128,13 @@ def list_jobs(story_id: str = "", db=Depends(get_db)):
         "jobs": [_job_payload(row) for row in rows],
         "active_job_id": active.id if active is not None else "",
     }
+
+
+@router.get("/works")
+def get_works(db=Depends(get_db)):
+    from services.premium_video.jobs import list_agent_works
+
+    return {"works": list_agent_works(db)}
 
 
 @router.get("/{job_id}")

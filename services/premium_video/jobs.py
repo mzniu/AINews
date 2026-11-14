@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 from sqlalchemy.orm import Session
 
@@ -9,6 +10,43 @@ from services.premium_video.materials import build_story_pack
 from services.premium_video.plan import validate_plan
 from src.db.models.ingestion import IngestedArticle
 from src.db.models.premium_video import PresenterProfile, PremiumVideoJob
+
+
+STATUS_LABEL = {
+    "active": "制作中",
+    "ready": "已完成",
+    "qa_failed": "质检未过",
+    "abandoned": "已放弃",
+}
+STAGE_LABEL = {
+    "plan": "计划",
+    "narration": "配音",
+    "avatar": "数字人",
+    "render": "成片",
+}
+
+
+def touch(job: PremiumVideoJob) -> None:
+    job.updated_at = datetime.utcnow()
+
+
+def list_agent_works(session: Session) -> list[dict]:
+    rows = session.query(PremiumVideoJob).all()
+    rows.sort(key=lambda job: job.updated_at or job.created_at or datetime.min, reverse=True)
+    works = []
+    for job in rows:
+        article = session.get(IngestedArticle, job.entry_article_id)
+        works.append({
+            "id": job.id,
+            "title": article.title if article is not None and article.title else "未选素材",
+            "status": job.status,
+            "status_label": STATUS_LABEL.get(job.status, job.status),
+            "stage": job.stage,
+            "stage_label": STAGE_LABEL.get(job.stage, job.stage),
+            "mode": job.mode or "execute",
+            "entry_article_id": job.entry_article_id,
+        })
+    return works
 
 
 def narration_total_sec(durations: list[float]) -> float:
@@ -131,7 +169,9 @@ def open_or_create(session: Session, entry_article_id: str) -> PremiumVideoJob:
         status="active",
         plan_json="{}",
         materials_json=json.dumps(pack, ensure_ascii=False),
+        mode="execute",
     )
+    touch(job)
     session.add(job)
     session.flush()
     return job

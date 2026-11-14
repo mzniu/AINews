@@ -15,6 +15,7 @@ from services.premium_video.jobs import (
 from src.db.engine import Base
 from src.db.models.ingestion import IngestedArticle, IngestionSource, Story, StoryArticle
 from src.db.models.premium_video import PremiumVideoJob
+import src.db.models.knowledge_graph  # noqa: F401
 import src.db.models.premium_video  # noqa: F401
 
 
@@ -164,3 +165,31 @@ def test_ready_job_does_not_block_a_new_one(session):
     nxt = open_or_create(session, article.id)
     assert nxt.id != job.id
     assert [row.id for row in list_finished(session, story.id)] == [job.id]
+
+
+def test_agent_work_list_uses_entry_title_and_status_label(session):
+    from services.premium_video.jobs import list_agent_works, open_or_create
+
+    source = IngestionSource(id="list-src", slug="list-src", display_name="src", adapter_class="test")
+    session.add(source)
+    session.flush()
+    article = IngestedArticle(
+        source_id="list-src",
+        canonical_url="https://list.example/a",
+        title="入口稿标题",
+        content_text="正文没有数字",
+        generated_video_path="",
+        media_pipeline_status="idle",
+    )
+    session.add(article)
+    session.flush()
+    job = open_or_create(session, article.id)
+    session.commit()
+    rows = list_agent_works(session)
+    assert rows[0]["id"] == job.id
+    assert rows[0]["title"] == "入口稿标题"
+    assert rows[0]["status_label"] == "制作中"
+    assert rows[0]["stage_label"] == "计划"
+    assert rows[0]["mode"] == "execute"
+    assert article.generated_video_path == ""
+    assert article.media_pipeline_status == "idle"
