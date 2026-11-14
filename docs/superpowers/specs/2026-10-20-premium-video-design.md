@@ -1,7 +1,7 @@
 # 精品视频：对话式 30–60 秒成片
 
 > 日期：2026-10-20
-> 状态：有条件通过。审阅已写入正文（[首席架构师](7a4f5081-1f6d-4366-97dd-467c89b78aee)）
+> 状态：引擎规则仍有效。入口、页面和导航已由 [2026-11-14 自媒体 Agent](2026-11-13-media-agent-design.md) 替换：成片只从「自媒体 Agent」进入，不再使用独立的精品视频页面。
 > 范围：手动从一篇入库稿打开一条精品任务。素材来自该稿所在同题的全部正文和图片，再用知识图谱只读地补相关主题。人在一条对话里按阶段同意之后，才配音、做数字人、用 Remotion 出片。
 > 与短讯成片的关系：不改 `media_pipeline`，不进自动发布，不覆盖已有短讯视频。
 
@@ -32,15 +32,17 @@
 - 不在 `score_service.py`、`media_pipeline.py`、`story_cluster.py`、`copy_agent/drafts.py` 里引用 `services.knowledge_graph`。
 - 不用 Seedance、可灵、万相生成整段成片。证据图继续用原图。
 - 不做视觉模型质检，不做时间线编辑器。
-- 不在左侧导航新增入口。任务从资讯库进入，地址是 `/premium-video/{job_id}`。壳层 `ALLOW` 增加前缀 `/premium-video/`，链接仍在壳内打开。
+- 不再单列精品视频页面。任务从自媒体 Agent 进入，地址是 `/media-agent?work={job_id}`。
 
 ---
 
 ## 入口与任务
 
-资讯库每一篇稿有「做精品视频」。服务端用这篇稿的 `story_id` 定位同题。
+自 2026-11-14 起，人从「自媒体 Agent」进入。下面关于「做精品视频」按钮和 `/premium-video/{job_id}` 页面的句子，只描述任务如何创建和如何判定未结束；页面落点以自媒体 Agent 规格为准。
 
-- 未结束只看 `status=active`。`ready`、`qa_failed`、`abandoned` 都是已结束。有未结束任务时再点「做精品视频」打开那一条，不新建。只有已结束任务时新建一条，旧任务仍可打开。
+资讯库每一篇稿有「用 Agent 做这条」。服务端用这篇稿的 `story_id` 定位同题。
+
+- 未结束只看 `status=active`。`ready`、`qa_failed`、`abandoned` 都是已结束。有未结束任务时再点「用 Agent 做这条」打开那一条，不新建。只有已结束任务时新建一条，旧任务仍可打开。
 - `stage` 只表示停在计划、配音、数字人还是渲染。成片给出后阶段仍是 `render`，是否结束看 `status`。
 - 稿上没有 `story_id`：这一条任务只包含这一篇稿，不临时写一条同题。未结束的判定改用 `article_id`。
 
@@ -65,13 +67,13 @@
 
 短讯字段不动：`generated_video_path`、`media_pipeline_status` 不因精品任务改变。
 
-每条精品任务是一条独立作业，不是独立项目。正文和图片仍在资讯库，主播方案仍在数字人页，任务只存编号。不把素材拷进任务目录。不新增左侧导航，不并入短讯的出片任务表。
+每条精品任务是一条独立作业，不是独立项目。正文和图片仍在资讯库，主播方案仍在数字人页，任务只存编号。不把素材拷进任务目录。不并入短讯的出片任务表。左侧导航只保留「自媒体 Agent」，不再单列精品视频。
 
 稿件行上的入口：
 
-- 该同题有 `status=active` 的任务：按钮是「继续精品」，打开那一条。
-- 没有未结束任务：按钮是「做精品视频」，新建一条。
-- 同一行列出该同题已结束的任务，最多 8 条，按创建时间新的在前。每条显示状态和时间，点开 `/premium-video/{job_id}`。
+- 该同题有 `status=active` 的任务：按钮是「用 Agent 做这条」，打开那一条。
+- 没有未结束任务：同一个按钮新建一条。
+- 已结束的任务从自媒体 Agent 的作品列表打开，稿件行不再排历史链接。
 
 ---
 
@@ -290,7 +292,7 @@ DSH 的阶段说明要求：默认只让钩子和收束出镜，中间用证据�
 | 精品任务 | `services/premium_video/` | 素材包、阶段、对话、校验、配音编排、口型编排、渲染参数 |
 | 图谱查询 | `services/knowledge_graph/` 新函数 | 只读：种子、一跳、相关同题。精品是唯一调用方 |
 | DSH | 复用 `services/copy_agent/audit.py` 的白名单和路径审计 | 每轮人说话若需要改计划，跑一轮 harness |
-| 页面 | `static/premium_video.html` 与对应脚本 | 阶段条、线程、卡片、同意 |
+| 页面 | `static/media_agent.html` 与对应脚本 | 阶段条、线程、卡片、同意。`/premium-video/{job_id}` 只负责打开对应作品 |
 | Remotion | `remotion/src/compositions/NarratedCut.tsx`，并在 `Root.tsx` 注册 | 新渲染函数读任务参数出片，不调用 `render_with_remotion` |
 
 精品服务可以引用 `services.knowledge_graph` 的查询函数。上面非目标列出的四个文件仍然不可以。

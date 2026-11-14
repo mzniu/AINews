@@ -2,6 +2,7 @@
     const packageHost = document.getElementById('package');
     const listHost = document.getElementById('work-list');
     const threadHost = document.getElementById('thread');
+    const WORK_KEY = 'ainews-media-agent-work';
     let current = null;
 
     function escapeText(value) {
@@ -19,60 +20,78 @@
         return data;
     }
 
-    function hanUnits(text) {
-        let total = 0;
-        for (const ch of String(text || '')) {
-            const code = ch.codePointAt(0);
-            if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)) total += 0.5;
-            else total += 1;
-        }
-        return total;
+    function remember(id) {
+        if (id) sessionStorage.setItem(WORK_KEY, id);
     }
 
-    function lengthHint(field, value) {
-        const limits = {main_line1: 20, main_line2: 12, sub_title: 15, sub_title2: 15};
-        if (field === 'short_title' && [...String(value || '')].length > 16) return '短标题建议不超过 16 字';
-        if (limits[field] && hanUnits(value) > limits[field]) return '超出建议长度，仍会保存';
+    function bootWorkId() {
+        const fromUrl = new URLSearchParams(location.search).get('work');
+        if (fromUrl) {
+            remember(fromUrl);
+            return fromUrl;
+        }
+        return sessionStorage.getItem(WORK_KEY) || '';
+    }
+
+    function statusClass(status) {
+        if (status === 'ready') return 'is-ready';
+        if (status === 'qa_failed' || status === 'abandoned') return 'is-failed';
+        if (status === 'active') return 'is-rendering';
         return '';
     }
 
+    function planLines() {
+        try {
+            const plan = JSON.parse((current && current.job && current.job.plan_json) || '{}');
+            return Array.isArray(plan.lines) ? plan.lines : [];
+        } catch (error) {
+            return [];
+        }
+    }
+
     async function loadList() {
-        const data = await api('/api/media-agent/works');
-        listHost.innerHTML = '<button type="button" id="new-work">新建</button>' + (data.works || []).map((work) => (
-            `<button type="button" class="work-link" data-id="${escapeText(work.id)}">${escapeText(work.title)} · ${escapeText(work.status_label)}</button>`
-        )).join('');
-        listHost.querySelector('#new-work').addEventListener('click', async () => {
-            current = await api('/api/media-agent/works', {method: 'POST'});
-            paint();
-            loadList();
-        });
+        const data = await api('/api/premium-videos/works');
+        const works = data.works || [];
+        const activeId = current && current.id;
+        listHost.innerHTML = (works.length ? '' : '<p class="ma-note">还没有作品。</p>')
+            + works.map((work) => {
+                const stage = work.status === 'active' ? ' · ' + (work.stage_label || '') : '';
+                return `<button type="button" class="work-link${work.id === activeId ? ' is-active' : ''}" data-id="${escapeText(work.id)}" ${work.id === activeId ? 'aria-current="true"' : ''}>
+                    <span>${escapeText(work.title)}</span>
+                    <small class="ma-status ${statusClass(work.status)}">${escapeText(work.status_label || '')}${escapeText(stage)}</small>
+                </button>`;
+            }).join('');
         listHost.querySelectorAll('.work-link').forEach((button) => {
             button.addEventListener('click', () => openWork(button.dataset.id));
         });
     }
 
     async function openWork(id) {
-        current = await api('/api/media-agent/works/' + encodeURIComponent(id));
+        remember(id);
+        const data = await api('/api/premium-videos/' + encodeURIComponent(id));
+        current = {
+            id: data.job.id,
+            job: data.job,
+            agree_enabled: data.agree_enabled,
+            profiles: data.profiles || [],
+            messages: data.messages || [],
+        };
+        const mode = document.getElementById('mode');
+        if (mode && data.job.mode) mode.value = data.job.mode;
         paint();
+        loadList();
     }
 
     function starters() {
-        packageHost.innerHTML = [
-            '<p>把一篇资讯做成口播成片</p>',
-            '<button type="button" id="start-library">从资讯库选一篇</button>',
-            '<button type="button" id="start-hot">从热榜选一条</button>',
-            '<button type="button" id="start-paste">粘贴链接</button>',
-            '<div id="starter-results"></div>',
-        ].join('');
+        packageHost.innerHTML = `<p>把一篇资讯做成成片</p>
+            <button type="button" id="start-library">从资讯库选一篇</button>
+            <button type="button" id="start-hot">从热榜选一条</button>
+            <button type="button" id="start-paste">粘贴链接</button>
+            <div id="starter-results"></div>`;
+        threadHost.innerHTML = '<div class="ma-empty"><strong>对话会写在这里</strong><p>先在右边选定一篇资讯。计划模式只改计划，执行模式才会配音和出片。</p></div>';
         document.getElementById('start-library').addEventListener('click', showArticles);
         document.getElementById('start-hot').addEventListener('click', showHot);
-        document.getElementById('start-paste').addEventListener('click', pasteLink);
-    }
-
-    async function ensureWork() {
-        if (current) return current;
-        current = await api('/api/media-agent/works', {method: 'POST'});
-        return current;
+        document.getElementById('start-paste').addEventListener('click', () => document.getElementById('draft').focus());
     }
 
     async function showArticles() {
@@ -80,171 +99,171 @@
         const host = document.getElementById('starter-results');
         host.innerHTML = (data.articles || []).map((article) => (
             `<button type="button" class="pick" data-id="${escapeText(article.id)}">${escapeText(article.title)}</button>`
-        )).join('') || '<p>资讯库里还没有稿</p>';
+        )).join('') || '<p class="ma-note">没有可选的资讯。</p>';
         host.querySelectorAll('.pick').forEach((button) => {
-            button.addEventListener('click', () => bindArticle(button.dataset.id));
+            button.addEventListener('click', () => chooseArticle(button.dataset.id));
         });
     }
 
     async function showHot() {
         const data = await api('/api/media-agent/hot');
         const host = document.getElementById('starter-results');
-        host.innerHTML = (data.items || []).map((item) => `<p>${escapeText(item.title)}</p>`).join('') || '<p>热榜是空的</p>';
+        host.innerHTML = (data.items || []).map((item) => (
+            `<button type="button" class="pick" data-title="${escapeText(item.title)}">${escapeText(item.title)}</button>`
+        )).join('') || '<p class="ma-note">热榜是空的。</p>';
+        host.querySelectorAll('.pick').forEach((button) => {
+            button.addEventListener('click', async () => {
+                const found = await api('/api/media-agent/articles?q=' + encodeURIComponent(button.dataset.title));
+                const articles = found.articles || [];
+                if (articles.length === 1) chooseArticle(articles[0].id);
+                else host.innerHTML = articles.map((article) => (
+                    `<button type="button" class="pick" data-id="${escapeText(article.id)}">${escapeText(article.title)}</button>`
+                )).join('') || '<p class="ma-note">没有对应资讯。</p>';
+                host.querySelectorAll('.pick').forEach((next) => {
+                    next.addEventListener('click', () => chooseArticle(next.dataset.id));
+                });
+            });
+        });
     }
 
-    async function pasteLink() {
-        const input = document.getElementById('draft');
-        input.focus();
-        input.placeholder = '粘贴链接后发送';
-    }
-
-    async function bindArticle(articleId) {
-        const work = await ensureWork();
-        current = await api('/api/media-agent/works/' + encodeURIComponent(work.id) + '/bind', {
+    async function chooseArticle(articleId) {
+        const created = await api('/api/premium-videos', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({article_id: articleId}),
         });
-        paint();
-        loadList();
+        await openWork(created.job_id);
     }
 
     function paint() {
         if (!current) {
             starters();
-            threadHost.innerHTML = '';
             return;
         }
-        document.getElementById('mode').value = current.mode || 'execute';
+        const job = current.job;
         threadHost.innerHTML = (current.messages || []).map((message) => (
-            `<article class="ma-msg"><strong>${escapeText(message.role)}</strong><p>${escapeText(message.body)}</p></article>`
-        )).join('');
-        const draft = current.draft || {};
-        const fields = [
-            ['main_line1', '主标题第一行'],
-            ['main_line2', '主标题第二行'],
-            ['short_title', '短标题'],
-            ['sub_title', '副标题'],
-            ['sub_title2', '副标题第二行'],
-            ['summary', '口播'],
-            ['tags', '标签'],
-            ['first_comment', '首评'],
-        ];
-        const edited = new Set(current.edited_fields || []);
-        const action = current.render_action || {};
-        const publish = action.publish_href
-            ? `<a href="${escapeText(action.publish_href)}">去发布队列</a>`
-            : '';
-        packageHost.innerHTML = `
-            <h2>${escapeText(current.title || '未选素材')}</h2>
-            <p>${escapeText(current.status_label || '')}</p>
-            ${fields.map(([key, label]) => `
-                <label>${escapeText(label)}${edited.has(key) ? ' 已改' : ''}
-                    <textarea data-field="${key}">${escapeText(draft[key] || '')}</textarea>
-                    <span class="ma-hint" data-hint="${key}"></span>
-                    <span class="ma-error" data-error="${key}"></span>
-                </label>
-            `).join('')}
-            <p id="render-summary">${escapeText(action.summary || '')}</p>
-            <button type="button" id="render-button" ${action.enabled ? '' : 'disabled'}>${escapeText(action.label || '同意并出片')}</button>
-            <p id="render-reason">${escapeText(action.reason || '')}</p>
-            ${publish}
-            <p><button type="button" id="premium">用这篇做精品视频</button></p>
-            <p><button type="button" id="draft-copy" ${current.can_draft ? '' : 'disabled'}>按这篇写文案</button></p>
-        `;
-        packageHost.querySelectorAll('textarea').forEach((input) => {
-            input.addEventListener('blur', () => saveField(input));
+            `<article class="ma-msg is-${escapeText(message.role)}"><strong>${message.role === 'user' ? '你' : 'Agent'}</strong><p>${escapeText(message.body)}</p></article>`
+        )).join('') || '<div class="ma-empty"><p>说一句，导演会改计划。</p></div>';
+        const lines = planLines();
+        const profiles = current.profiles || [];
+        packageHost.innerHTML = `<div class="ma-package-head"><h2>${escapeText(job.entry_article_id ? '当前作品' : '未选素材')}</h2><span class="ma-status ${statusClass(job.status)}">${escapeText(job.stage || '')}</span></div>
+            <label class="ma-field">主播方案
+                <select id="profile">${profiles.map((profile) => `<option value="${escapeText(profile.id)}" ${profile.id === job.profile_id ? 'selected' : ''}>${escapeText(profile.name)}</option>`).join('')}<option value="">不选</option></select>
+            </label>
+            ${lines.map((line, index) => `<label class="ma-field">第 ${index + 1} 句
+                <textarea id="line-${index}" data-index="${index}">${escapeText(line.text || '')}</textarea>
+                <span class="ma-error" id="line-error-${index}" role="alert"></span>
+            </label>`).join('')}
+            <p class="ma-note" id="render-reason"></p>
+            ${job.video_url ? `<video controls src="${escapeText(job.video_url)}"></video>` : ''}
+            <div class="ma-actions">
+                <button type="button" class="ma-btn ma-btn-primary" id="agree" ${current.agree_enabled ? '' : 'disabled'}>同意</button>
+                <button type="button" class="ma-btn" id="abandon">放弃</button>
+            </div>`;
+        const profile = document.getElementById('profile');
+        if (profile) {
+            profile.addEventListener('change', async () => {
+                await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/profile', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({profile_id: profile.value}),
+                });
+                await openWork(current.id);
+            });
+        }
+        packageHost.querySelectorAll('textarea').forEach((field) => {
+            field.addEventListener('change', () => saveLines(field));
         });
-        const renderButton = document.getElementById('render-button');
-        renderButton.addEventListener('click', async () => {
-            current = await api('/api/media-agent/works/' + encodeURIComponent(current.id) + '/render', {method: 'POST'});
-            paint();
-        });
-        document.getElementById('premium').addEventListener('click', openPremium);
-        document.getElementById('draft-copy').addEventListener('click', () => send('按这篇写文案'));
+        document.getElementById('agree').addEventListener('click', agree);
+        document.getElementById('abandon').addEventListener('click', abandon);
     }
 
-    async function saveField(input) {
-        const field = input.dataset.field;
-        const hint = packageHost.querySelector(`[data-hint="${field}"]`);
-        const error = packageHost.querySelector(`[data-error="${field}"]`);
-        if (hint) hint.textContent = lengthHint(field, input.value);
-        if (!current.article_id) return;
+    async function saveLines(field) {
+        const lines = planLines().map((line, index) => {
+            const editor = document.getElementById('line-' + index);
+            return Object.assign({}, line, {text: editor ? editor.value : line.text});
+        });
+        const profile = document.getElementById('profile');
         try {
-            await api('/api/ingestion/articles/' + encodeURIComponent(current.article_id) + '/video-draft', {
-                method: 'PATCH',
+            await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/plan', {
+                method: 'PUT',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({[field]: input.value}),
+                body: JSON.stringify({profile_id: profile ? profile.value : '', lines: lines}),
             });
-            current = await api('/api/media-agent/works/' + encodeURIComponent(current.id) + '/edited-fields', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({field: field}),
-            });
-            if (error) error.textContent = '';
-        } catch (err) {
-            if (error) error.textContent = err.detail || err.message;
+            await openWork(current.id);
+        } catch (error) {
+            const slot = document.getElementById('line-error-' + field.dataset.index);
+            if (slot) slot.textContent = error.detail || error.message;
         }
     }
 
-    async function openPremium() {
-        if (!current || !current.article_id) return;
-        const res = await api('/api/premium-videos', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({article_id: current.article_id}),
-        });
-        window.location.href = '/premium-video/' + encodeURIComponent(res.job_id);
+    async function agree() {
+        const button = document.getElementById('agree');
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = '正在提交…';
+        try {
+            await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/agree', {method: 'POST'});
+            await openWork(current.id);
+        } catch (error) {
+            button.removeAttribute('aria-busy');
+            button.textContent = '同意';
+            const reason = document.getElementById('render-reason');
+            if (reason) reason.textContent = error.detail || error.message;
+        }
+    }
+
+    async function abandon() {
+        await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/abandon', {method: 'POST'});
+        await openWork(current.id);
     }
 
     async function send(text) {
-        if (/^https?:\/\//i.test(text)) {
-            const work = await ensureWork();
-            try {
-                current = await api('/api/media-agent/paste', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({url: text, work_id: work.id}),
-                });
-            } catch (error) {
-                threadHost.insertAdjacentHTML('beforeend', `<p>${escapeText(error.detail || error.message)}</p>`);
-                return;
-            }
-            paint();
-            loadList();
+        const cleaned = String(text || '').trim();
+        if (!cleaned) return;
+        if (/^https?:\/\//i.test(cleaned)) {
+            const data = await api('/api/media-agent/paste', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({url: cleaned}),
+            });
+            await openWork(data.job_id);
             return;
         }
-        const work = await ensureWork();
-        const mode = document.getElementById('mode').value;
-        await api('/api/media-agent/works/' + encodeURIComponent(work.id) + '/mode', {
+        if (!current) return;
+        const mode = document.querySelector('#composer select').value;
+        await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/mode', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({mode: mode}),
         });
-        current = await api('/api/media-agent/works/' + encodeURIComponent(work.id) + '/messages', {
+        const data = await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/messages', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({text: text}),
+            body: JSON.stringify({text: cleaned}),
         });
-        paint();
+        current.messages = (current.messages || []).concat([{role: 'user', body: cleaned}, data.message]);
+        await openWork(current.id);
     }
+
+    document.getElementById('mode').addEventListener('change', () => {
+        const button = document.getElementById('agree');
+        if (!button) return;
+        const planning = document.getElementById('mode').value === 'plan';
+        button.disabled = planning || !(current && current.agree_enabled);
+    });
 
     document.getElementById('composer').addEventListener('submit', (event) => {
         event.preventDefault();
         const input = document.getElementById('draft');
-        const text = input.value.trim();
-        if (!text) return;
+        const text = input.value;
         input.value = '';
-        send(text);
-    });
-    document.getElementById('stop').addEventListener('click', async () => {
-        if (!current) return;
-        current = await api('/api/media-agent/works/' + encodeURIComponent(current.id) + '/stop', {method: 'POST'});
+        send(text).catch((error) => {
+            threadHost.insertAdjacentHTML('beforeend', `<p class="ma-error" role="alert">${escapeText(error.detail || error.message)}</p>`);
+        });
     });
 
-    const params = new URLSearchParams(location.search);
-    loadList().then(() => {
-        if (params.get('work')) return openWork(params.get('work'));
-        starters();
-    });
+    const boot = bootWorkId();
+    if (boot) openWork(boot).catch(() => starters());
+    else starters();
+    loadList().catch(() => {});
 })();

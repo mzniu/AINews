@@ -8,31 +8,74 @@
     <link rel="stylesheet" href="/static/css/app_shell.css">
     <script src="/static/js/shared/theme.js"></script>
     <script src="/static/js/shared/app_nav.js" defer></script>
-    <script src="/static/js/media_agent.js" defer></script>
+    <script src="/static/js/media_agent.js?v=20261114a" defer></script>
     <style>
-        body { margin: 0; min-height: 100vh; font-family: var(--font-ui); color: var(--color-text); background: var(--color-bg); }
-        .ma-shell { margin-left: var(--nav-width, 240px); min-height: 100vh; display: flex; flex-direction: column; }
-        .ma-lead { margin: 0; padding: 16px 20px 0; }
-        .ma-lead h1 { margin: 0 0 4px; font-size: 20px; }
-        .ma-lead p { margin: 0; color: var(--color-text-soft); }
+        body { margin: 0; height: 100vh; font-family: var(--font-ui); color: var(--color-text); background: var(--color-bg-solid, #f0f3fa); }
+        button, input, textarea, select { font: inherit; color: inherit; }
+        button { cursor: pointer; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        :focus-visible { outline: 2px solid var(--color-brand-vibrant); outline-offset: 2px; }
+        .ma-shell { height: 100vh; display: flex; flex-direction: column; min-width: 0; }
+        .ma-lead { margin: 0; padding: 16px 20px 12px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-raised); }
+        .ma-lead h1 { margin: 0 0 4px; font-family: var(--font-display); font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+        .ma-lead p { margin: 0; color: var(--color-text-soft); font-size: 14px; }
         .ma-layout { flex: 1; display: flex; min-height: 0; }
-        .ma-list, .ma-thread, .ma-package { min-width: 0; padding: 16px; }
-        .ma-list { width: 220px; border-right: 1px solid var(--color-border); }
-        .ma-thread { flex: 1; display: flex; flex-direction: column; }
-        .ma-package { width: 360px; border-left: 1px solid var(--color-border); overflow: auto; }
-        #thread { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
-        .ma-msg { padding: 10px 12px; border: 1px solid var(--color-border); border-radius: 12px; }
-        .ma-composer, .ma-field { display: flex; gap: 8px; margin-top: 8px; }
-        input, textarea, select, button { font: inherit; }
-        textarea { width: 100%; min-height: 72px; }
-        button { min-height: 36px; }
-        .ma-hint { color: var(--color-text-soft); font-size: 12px; }
-        .ma-card { border: 1px solid var(--color-border); border-radius: 12px; padding: 8px; margin: 8px 0; cursor: pointer; }
-        .ma-card.selected { border-color: var(--color-brand-vibrant); }
-        @media (max-width: 800px) {
-            .ma-shell { margin-left: 0; }
-            .ma-layout { flex-direction: column; }
+        .ma-list, .ma-package { min-width: 0; background: var(--color-surface-raised); }
+        .ma-list { width: 232px; border-right: 1px solid var(--color-border); display: flex; flex-direction: column; padding: 12px; gap: 8px; overflow: auto; }
+        .ma-thread { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 16px 16px; }
+        .ma-package { width: 380px; border-left: 1px solid var(--color-border); overflow: auto; padding: 16px; }
+        #thread { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; }
+        .ma-kicker { margin: 4px 4px 0; font-size: 12px; color: var(--color-text-muted); }
+        .ma-btn, .work-link, .pick, #new-work, #start-library, #start-hot, #start-paste {
+            min-height: 36px; border-radius: var(--radius-control); border: 1px solid var(--color-border-strong);
+            background: var(--btn-surface-bg); color: var(--btn-surface-text); padding: 8px 12px; text-align: left;
+        }
+        .ma-btn:hover:not(:disabled), .work-link:hover, .pick:hover, #new-work:hover, #start-library:hover, #start-hot:hover, #start-paste:hover {
+            border-color: var(--color-brand-vibrant);
+        }
+        .ma-btn-primary, #render-button:not(:disabled) {
+            background: var(--btn-primary-bg); color: var(--btn-primary-text); border-color: transparent; font-weight: 650;
+        }
+        #new-work, #render-button, #composer button[type="submit"] { width: 100%; text-align: center; }
+        #composer button[type="submit"] { width: auto; background: var(--btn-primary-bg); color: var(--btn-primary-text); border-color: transparent; }
+        .work-link { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+        .work-link.is-active { border-color: var(--color-brand-vibrant); background: var(--color-brand-tint, var(--color-info-bg)); }
+        .work-link small, .ma-status { font-size: 12px; color: var(--color-text-soft); white-space: nowrap; }
+        .ma-status { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: var(--radius-pill); background: var(--color-surface-inset); }
+        .ma-status.is-ready, .ma-status.is-rendered { color: var(--color-success); background: var(--color-success-bg); }
+        .ma-status.is-rendering { color: var(--color-warning); background: var(--color-warning-bg); }
+        .ma-status.is-failed { color: var(--color-error); background: var(--color-error-bg); }
+        .ma-empty, .ma-msg { border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface-raised); padding: 12px 14px; }
+        .ma-empty p, .ma-msg p { margin: 4px 0 0; }
+        .ma-msg strong { font-size: 12px; color: var(--color-text-muted); }
+        .ma-msg.is-user { margin-left: 18%; background: var(--color-info-bg); }
+        .ma-msg.is-agent { margin-right: 8%; }
+        .ma-composer { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border); }
+        .ma-composer select, .ma-composer input { min-height: 36px; border-radius: var(--radius-control); border: 1px solid var(--color-border-strong); background: var(--shell-input-bg); padding: 0 10px; }
+        .ma-composer input { flex: 1; min-width: 0; }
+        .ma-package h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.35; }
+        .ma-package-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
+        .ma-status { flex-shrink: 0; white-space: nowrap; }
+        .ma-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; font-size: 13px; }
+        .ma-field textarea { width: 100%; min-height: 64px; resize: vertical; border-radius: 12px; border: 1px solid var(--color-border-strong); background: var(--shell-input-bg); padding: 8px 10px; }
+        .ma-field textarea[aria-invalid="true"] { border-color: var(--color-error); }
+        .ma-hint { color: var(--color-text-muted); font-size: 12px; min-height: 0; }
+        .ma-error { color: var(--color-error); font-size: 12px; }
+        .ma-error:empty { display: none; }
+        .ma-callout { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--color-surface-inset); font-size: 13px; }
+        .ma-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+        .ma-actions .ma-btn { width: auto; }
+        .pick, #start-library, #start-hot, #start-paste { display: block; width: 100%; margin-top: 8px; }
+        .ma-note { margin: 8px 0 0; color: var(--color-text-soft); font-size: 13px; }
+        a { color: var(--shell-link); }
+        @media (prefers-reduced-motion: reduce) {
+            .ma-btn, .work-link, .pick { transition: none; }
+        }
+        @media (max-width: 960px) {
+            .ma-layout { flex-direction: column; overflow: auto; }
             .ma-list, .ma-package { width: auto; border: none; }
+            .ma-shell { height: auto; min-height: 100vh; }
+            .ma-msg.is-user { margin-left: 0; }
         }
     </style>
 </head>
@@ -40,13 +83,14 @@
     <main class="ma-shell">
         <header class="ma-lead">
             <h1>自媒体 Agent</h1>
-            <p>把一篇资讯做成口播成片</p>
+            <p>把一篇资讯做成成片</p>
         </header>
         <div class="ma-layout">
-            <aside class="ma-list" id="work-list"></aside>
-            <section class="ma-thread">
+            <aside class="ma-list" id="work-list" aria-label="作品"></aside>
+            <section class="ma-thread" aria-label="对话">
                 <div id="thread"></div>
                 <form class="ma-composer" id="composer">
+                    <label class="ma-kicker" for="mode">模式</label>
                     <select id="mode">
                         <option value="execute">执行</option>
                         <option value="plan">计划</option>
@@ -56,8 +100,8 @@
                     <button type="button" id="stop">停止</button>
                 </form>
             </section>
-            <aside class="ma-package" id="package">
-                <p>把一篇资讯做成口播成片</p>
+            <aside class="ma-package" id="package" aria-label="成片内容">
+                <p>把一篇资讯做成成片</p>
                 <button type="button" id="start-library">从资讯库选一篇</button>
                 <button type="button" id="start-hot">从热榜选一条</button>
                 <button type="button" id="start-paste">粘贴链接</button>

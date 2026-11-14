@@ -1,5 +1,7 @@
 # 自媒体 Agent Implementation Plan
 
+> 停用：2026-11-14 规格已改为 DSH 导演成片。继续执行的计划是 `docs/superpowers/plans/2026-11-14-media-agent-dsh.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 在「制作」导航新增自媒体 Agent，让用户把一篇资讯手改成视频稿并点选出片，按一次就走现有出片流水线。
