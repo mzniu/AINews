@@ -24,6 +24,12 @@ if (-not $AppVersion) {
 Write-Host "==> AINews fast release build $AppVersion"
 
 & (Join-Path $PSScriptRoot "stage-ffmpeg.ps1") -BundleRoot $BundleRoot
+& (Join-Path $PSScriptRoot "stage-premium-dsh-bundle.ps1") -BundleRoot $BundleRoot
+& (Join-Path $PSScriptRoot "stage-huashu-art-motion.ps1") -BundleRoot $BundleRoot
+$HuashuRender = Join-Path $BundleRoot "third_party\huashu-art-motion\scripts\engine\render.py"
+if (-not (Test-Path $HuashuRender)) {
+    throw "Huashu motion engine missing after stage (insert_motion needs it): $HuashuRender"
+}
 
 $PgCtl = Join-Path $BundleRoot "pgsql\bin\pg_ctl.exe"
 if ($IncludeEmbeddedPostgres) {
@@ -39,8 +45,17 @@ if ($IncludeEmbeddedPostgres) {
     Write-Host "==> No bundled PostgreSQL (pass -IncludeEmbeddedPostgres to stage pgsql)"
 }
 
-python (Join-Path $PSScriptRoot "generate-icons.py")
-
+$IconPython = $PythonExe
+if (-not (Test-Path $IconPython)) {
+    foreach ($ver in @("311", "312", "313")) {
+        $candidate = Join-Path $env:LOCALAPPDATA "Programs\Python\Python$ver\python.exe"
+        if (Test-Path $candidate) { $IconPython = $candidate; break }
+    }
+}
+if (-not (Test-Path $IconPython)) {
+    $IconPython = (Get-Command python -ErrorAction Stop).Source
+}
+& $IconPython (Join-Path $PSScriptRoot "generate-icons.py")
 if ($LASTEXITCODE -ne 0) { throw "icon generation failed" }
 
 if (-not (Test-Path $PythonExe)) {
@@ -105,6 +120,7 @@ $PythonRoot = Split-Path (Split-Path $PythonExe -Parent) -Parent
 Copy-Item (Join-Path $PSScriptRoot "repair-installed-pyvenv.ps1") (Join-Path $BundleRoot "repair-installed-pyvenv.ps1") -Force
 Copy-Item (Join-Path $PSScriptRoot "stop-ainews.ps1") (Join-Path $BundleRoot "stop-ainews.ps1") -Force
 Copy-Item (Join-Path $PSScriptRoot "wait-install-unlock.ps1") (Join-Path $BundleRoot "wait-install-unlock.ps1") -Force
+Copy-Item (Join-Path $PSScriptRoot "install-playwright-chromium-cn.py") (Join-Path $BundleRoot "install-playwright-chromium-cn.py") -Force
 
 Write-Host "==> Pruning bundled python __pycache__ / .pyc (smaller NSIS script)..."
 Get-ChildItem -Path $PythonRoot -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
@@ -117,9 +133,14 @@ Get-ChildItem -Path $PythonRoot -Recurse -File -Filter "*.pyc" -ErrorAction Sile
 & (Join-Path $PSScriptRoot "invoke-app-nuitka-build.ps1") `
     -AppDir $AppDst -RepoRoot $RepoRoot
 
-Write-Host "==> Verifying compiled backend loads only bundled runtime (no build-machine paths)..."
-python (Join-Path $PSScriptRoot "verify-backend-isolation.py") --app-dir $AppDst 2>&1 | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "verify-backend-isolation.py failed: backend loads files outside bundle-resources" }
+if (Test-Path (Join-Path $AppDst "web_server.bin")) {
+    Write-Host "==> Verifying compiled backend loads only bundled runtime (no build-machine paths)..."
+    & $PipExe install psutil -q 2>$null | Out-Null
+    & $PythonExe (Join-Path $PSScriptRoot "verify-backend-isolation.py") --app-dir $AppDst 2>&1 | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "verify-backend-isolation.py failed: backend loads files outside bundle-resources" }
+} else {
+    Write-Host "==> Skip isolation verify (interpreter backend; no web_server.bin)"
+}
 
 Write-Host "==> Building Tauri (release)..."
 
@@ -137,7 +158,8 @@ try {
 
     $signLoaded = & (Join-Path $PSScriptRoot "import-tauri-signing-env.ps1")
     if (-not $signLoaded) {
-        Write-Warning "No signing key at $env:USERPROFILE\.tauri\ainews.key — bundle may fail after NSIS if pubkey is set in tauri.conf.json. Prefer: build-release-update.ps1"
+        $signKey = Join-Path $PSScriptRoot "..\signing\ainews.key"
+        Write-Warning "No signing key at $signKey — bundle may fail after NSIS if pubkey is set in tauri.conf.json. Prefer: build-release-update.ps1"
     }
 
     $NsisTmp = Join-Path $PSScriptRoot "..\.nsis-tmp"
@@ -157,8 +179,22 @@ try {
         & (Join-Path $PSScriptRoot "upgrade-tauri-nsis.ps1")
     }
 
-    cargo tauri bundle --bundles nsis 2>&1 | Out-Host
-    $bundleExit = $LASTEXITCODE
+    $tauriCli = Get-Command cargo-tauri -ErrorAction SilentlyContinue
+    if ($tauriCli) {
+        cargo tauri bundle --bundles nsis 2>&1 | Out-Host
+        $bundleExit = $LASTEXITCODE
+    } else {
+        $tauriJs = @(
+            (Join-Path $PSScriptRoot "..\..\node_modules\@tauri-apps\cli\tauri.js"),
+            "D:\git\NiuClaude\node_modules\@tauri-apps\cli\tauri.js"
+        ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $tauriJs) {
+            throw "Tauri CLI not found. Install cargo-tauri, or place @tauri-apps/cli where this script can run it."
+        }
+        Write-Host "==> cargo-tauri is not installed; using $tauriJs"
+        & node $tauriJs bundle --bundles nsis 2>&1 | Out-Host
+        $bundleExit = $LASTEXITCODE
+    }
     $env:TEMP = $prevTemp
     $env:TMP = $prevTmp
     $ErrorActionPreference = $prevEap
