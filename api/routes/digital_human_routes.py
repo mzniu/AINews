@@ -142,6 +142,7 @@ def _profile_payload(profile) -> dict:
         "engine": profile.engine,
         "test_status": profile.test_status,
         "resolved_engine": profile.resolved_engine,
+        "likeness_authorized": bool(profile.likeness_authorized),
     }
 
 

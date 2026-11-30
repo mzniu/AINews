@@ -9,7 +9,7 @@
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
-    <link rel="stylesheet" href="/static/css/digital_human.css">
+    <link rel="stylesheet" href="/static/css/digital_human.css?v=20261116b">
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -119,11 +119,44 @@
                         <input type="checkbox" id="actionToggle">
                         <span>动作随机</span>
                     </label>
+                    <label class="toggle-row">
+                        <input type="checkbox" id="likenessAuthorizedToggle">
+                        <span>本人或已授权（视频号出镜必选）</span>
+                    </label>
                     <label class="number-row" for="batchSizeInput">
                         <span>批大小</span>
                         <input type="number" id="batchSizeInput" min="1" max="32" value="4">
                     </label>
                 </div>
+
+                <div class="form-row">
+                    <label for="voiceKind">出镜声音</label>
+                    <select id="voiceKind" class="form-control">
+                        <option value="preset">预置音色</option>
+                        <option value="clone">用已上传音频克隆</option>
+                    </select>
+                </div>
+                <div class="form-row" id="presetVoiceRow">
+                    <label for="presetVoice">音色</label>
+                    <select id="presetVoice" class="form-control">
+                        <option value="zh-CN-YunyangNeural">云扬</option>
+                        <option value="zh-CN-XiaoxiaoNeural">晓晓</option>
+                        <option value="zh-CN-YunxiNeural">云希</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label for="profileName">方案名称</label>
+                    <input id="profileName" class="form-control" type="text" placeholder="例如：新闻主播" autocomplete="off">
+                </div>
+                <label class="toggle-row" for="voiceOnlyToggle">
+                    <input type="checkbox" id="voiceOnlyToggle">
+                    <span>只配音，不出镜</span>
+                </label>
+                <p class="engine-hint">勾选后只试听声音，不需要形象和口型。精品视频不出镜时可以用这份方案。</p>
+                <button type="button" class="btn btn-outline btn-full" id="saveProfileBtn">保存并试听</button>
+                <button type="button" class="btn btn-outline btn-full" id="cancelProfileBtn" hidden>取消修改</button>
+                <div class="panel-title host-list-title">已配置的主播</div>
+                <div id="savedProfiles" class="profile-list"></div>
 
                 <button type="button" class="btn btn-primary btn-full" id="generateBtn">生成数字人视频</button>
                 <div class="progress-card hidden" id="progressCard">
@@ -151,7 +184,7 @@
         </section>
     </main>
 
-    <script src="/static/js/digital_human.js"></script>
+    <script src="/static/js/digital_human.js?v=20261116d"></script>
     <script src="/static/js/common/back-to-top.js"></script>
 </body>
 </html>

@@ -331,6 +331,9 @@ def init_db(database_url: str | None = None) -> None:
     from src.db.premium_job_schema import ensure_premium_job_columns
 
     ensure_premium_job_columns(_engine)
+    from src.db.channels_schema import ensure_channels_columns
+
+    ensure_channels_columns(_engine)
 
 
 @contextmanager

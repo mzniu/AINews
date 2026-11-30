@@ -34,6 +34,7 @@ class PresenterProfile(Base):
     sample_audio_path: Mapped[str] = mapped_column(String(1024), default="")
     sample_video_path: Mapped[str] = mapped_column(String(1024), default="")
     error: Mapped[str] = mapped_column(Text, default="")
+    likeness_authorized: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

@@ -209,6 +209,221 @@ audioInput.addEventListener('change', async () => {
     }
 });
 
+const voiceKind = document.getElementById('voiceKind');
+const presetVoice = document.getElementById('presetVoice');
+const presetVoiceRow = document.getElementById('presetVoiceRow');
+const profileName = document.getElementById('profileName');
+const saveProfileBtn = document.getElementById('saveProfileBtn');
+const cancelProfileBtn = document.getElementById('cancelProfileBtn');
+const savedProfiles = document.getElementById('savedProfiles');
+let editingId = '';
+let pendingHostDelete = '';
+let savedRows = [];
+let profileListToken = 0;
+
+const PROFILE_STATUS = {
+    untested: '未试听',
+    testing: '正在试听',
+    passed: '试听已通过',
+    failed: '试听未通过',
+};
+
+function syncVoiceKind() {
+    const clone = voiceKind.value === 'clone';
+    presetVoiceRow.hidden = clone;
+}
+
+voiceKind.addEventListener('change', syncVoiceKind);
+syncVoiceKind();
+
+function avatarKindOf(path) {
+    const ext = String(path || '').split('.').pop().toLowerCase().split('?')[0];
+    return ['jpg', 'jpeg', 'png', 'webp', 'bmp'].includes(ext) ? 'image' : 'video';
+}
+
+function escapeHtml(value) {
+    return String(value || '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[ch]));
+}
+
+function shortError(value) {
+    const cleaned = String(value || '').split('\n')[0].replace(/https?:\/\/\S+/g, '').trim();
+    return cleaned.length > 80 ? cleaned.slice(0, 80) + '…' : cleaned;
+}
+
+function ensureOption(select, value, label) {
+    if (!select || !value) return;
+    if (![...select.options].some((option) => option.value === value)) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        select.appendChild(option);
+    }
+    select.value = value;
+}
+
+function profileBody() {
+    const voiceOnly = document.getElementById('voiceOnlyToggle');
+    const onlyVoice = Boolean(voiceOnly && voiceOnly.checked);
+    const avatarPath = avatarSelect.value || (state.avatar && state.avatar.url);
+    return {
+        onlyVoice,
+        avatarPath,
+        body: {
+            name: profileName.value.trim() || (onlyVoice ? '配音方案' : '出镜方案'),
+            avatar_kind: onlyVoice ? 'none' : avatarKindOf(avatarPath),
+            avatar_path: onlyVoice ? '' : avatarPath,
+            voice_kind: voiceKind.value,
+            reference_audio_path: voiceKind.value === 'clone' ? (audioSelect.value || (state.audio && state.audio.url) || '') : '',
+            preset_voice_id: presetVoice.value,
+            engine: onlyVoice ? 'voice' : (engineSelect.value || 'auto'),
+            mode: modeSelect.value || 'ai',
+            use_super_resolution: document.getElementById('superResolutionToggle').checked,
+            use_action_generalization: document.getElementById('actionToggle').checked,
+            batch_size: Number(document.getElementById('batchSizeInput').value || 4),
+            likeness_authorized: document.getElementById('likenessAuthorizedToggle').checked,
+        },
+    };
+}
+
+function clearEditing() {
+    editingId = '';
+    saveProfileBtn.textContent = '保存并试听';
+    cancelProfileBtn.hidden = true;
+    profileName.value = '';
+    const voiceOnly = document.getElementById('voiceOnlyToggle');
+    if (voiceOnly) voiceOnly.checked = false;
+    const likenessAuthorized = document.getElementById('likenessAuthorizedToggle');
+    if (likenessAuthorized) likenessAuthorized.checked = false;
+}
+
+function fillProfile(row) {
+    editingId = row.id;
+    saveProfileBtn.textContent = '保存修改并试听';
+    cancelProfileBtn.hidden = false;
+    profileName.value = row.name || '';
+    const onlyVoice = row.avatar_kind === 'none' || row.engine === 'voice';
+    const voiceOnly = document.getElementById('voiceOnlyToggle');
+    if (voiceOnly) voiceOnly.checked = onlyVoice;
+    voiceKind.value = row.voice_kind || 'preset';
+    syncVoiceKind();
+    if (row.preset_voice_id) presetVoice.value = row.preset_voice_id;
+    const likenessAuthorized = document.getElementById('likenessAuthorizedToggle');
+    if (likenessAuthorized) likenessAuthorized.checked = Boolean(row.likeness_authorized);
+    modeSelect.value = row.mode || 'ai';
+    document.getElementById('superResolutionToggle').checked = Boolean(row.use_super_resolution);
+    document.getElementById('actionToggle').checked = Boolean(row.use_action_generalization);
+    document.getElementById('batchSizeInput').value = row.batch_size || 4;
+    updateEngineUI(onlyVoice ? 'auto' : (row.engine === 'voice' ? 'auto' : (row.engine || 'auto')));
+    if (row.avatar_path) ensureOption(avatarSelect, row.avatar_path, '当前形象');
+    if (row.reference_audio_path) ensureOption(audioSelect, row.reference_audio_path, '当前参考音');
+    saveProfileBtn.scrollIntoView({ block: 'nearest' });
+}
+
+async function refreshProfiles() {
+    const token = ++profileListToken;
+    const payload = await requestJson(`${API_BASE}/profiles`);
+    if (token !== profileListToken) return;
+    savedRows = payload.profiles || [];
+    if (!savedRows.length) {
+        savedProfiles.innerHTML = '<p>还没有主播。保存并试听通过后，自媒体 Agent 里可以选用。只配音的方案用于不出镜。</p>';
+        return;
+    }
+    savedProfiles.innerHTML = savedRows.map((row) => {
+        const status = PROFILE_STATUS[row.test_status] || row.test_status || '未试听';
+        const kind = row.avatar_kind === 'none' ? '只配音' : (row.avatar_kind === 'image' ? '出镜 · 图片' : '出镜 · 视频');
+        const voice = row.voice_kind === 'clone' ? '克隆声音' : '预置音色';
+        const sample = row.test_status === 'passed' && row.sample_video_path
+            ? `<a href="${escapeHtml(row.sample_video_path)}">看试听</a>`
+            : (row.test_status === 'passed' && row.sample_audio_path
+                ? `<a href="${escapeHtml(row.sample_audio_path)}">听试听</a>`
+                : '');
+        const reason = row.test_status === 'failed' && row.error
+            ? `<span class="host-error">${escapeHtml(shortError(row.error))}</span>`
+            : '';
+        const confirming = pendingHostDelete === row.id;
+        return `<article class="host-card">
+            <strong>${escapeHtml(row.name || '未命名方案')}</strong>
+            <div class="host-actions">
+                <button type="button" class="btn btn-outline host-edit" data-id="${escapeHtml(row.id)}">修改</button>
+                <button type="button" class="btn host-delete${confirming ? ' is-confirm' : ''}" data-id="${escapeHtml(row.id)}">${confirming ? '确认删除' : '删除'}</button>
+            </div>
+            <small>${escapeHtml(kind)} · ${escapeHtml(voice)} · ${escapeHtml(status)}${sample ? ' · ' + sample : ''}</small>
+            ${reason}
+        </article>`;
+    }).join('');
+    savedProfiles.querySelectorAll('.host-edit').forEach((button) => {
+        button.addEventListener('click', () => {
+            pendingHostDelete = '';
+            const row = savedRows.find((item) => item.id === button.dataset.id);
+            if (row) fillProfile(row);
+            refreshProfiles().catch(() => {});
+        });
+    });
+    savedProfiles.querySelectorAll('.host-delete').forEach((button) => {
+        button.addEventListener('click', () => {
+            removeProfile(button.dataset.id).catch((error) => setStatus(error.message, 'error'));
+        });
+    });
+}
+
+async function removeProfile(id) {
+    if (pendingHostDelete !== id) {
+        pendingHostDelete = id;
+        await refreshProfiles();
+        return;
+    }
+    pendingHostDelete = '';
+    await requestJson(`${API_BASE}/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (editingId === id) clearEditing();
+    setStatus('已删除这份主播方案', 'ok');
+    await refreshProfiles();
+}
+
+cancelProfileBtn.addEventListener('click', clearEditing);
+
+saveProfileBtn.addEventListener('click', async () => {
+    const voiceOnly = document.getElementById('voiceOnlyToggle');
+    const onlyVoice = Boolean(voiceOnly && voiceOnly.checked);
+    const avatarPath = avatarSelect.value || (state.avatar && state.avatar.url);
+    if (!onlyVoice && !avatarPath) {
+        setStatus('请先上传或选择形象', 'error');
+        return;
+    }
+    if (voiceKind.value === 'clone' && !(audioSelect.value || (state.audio && state.audio.url))) {
+        setStatus('克隆声音需要先上传一段参考音频', 'error');
+        return;
+    }
+    const draft = profileBody();
+    saveProfileBtn.disabled = true;
+    setStatus(editingId ? '正在保存修改并试听' : '正在保存并试听');
+    try {
+        const saved = await requestJson(editingId ? `${API_BASE}/profiles/${editingId}` : `${API_BASE}/profiles`, {
+            method: editingId ? 'PATCH' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(draft.body),
+        });
+        const tested = await requestJson(`${API_BASE}/profiles/${saved.profile.id}/test`, { method: 'POST' });
+        const profile = tested.profile || {};
+        if (profile.test_status === 'passed') {
+            setStatus(onlyVoice
+                ? '配音试听已通过。自媒体 Agent 不出镜时可以选择这份方案'
+                : '试听已通过，回到自媒体 Agent 可以选择这份方案', 'ok');
+            if (profile.sample_video_path) showResult(profile.sample_video_path);
+            clearEditing();
+        } else {
+            setStatus(shortError(profile.error) || '试听未通过', 'error');
+        }
+        await refreshProfiles();
+    } catch (error) {
+        setStatus(error.message, 'error');
+        refreshProfiles().catch(() => {});
+    } finally {
+        saveProfileBtn.disabled = false;
+    }
+});
+
 generateBtn.addEventListener('click', async () => {
     const avatarPath = avatarSelect.value || (state.avatar && state.avatar.url);
     const audioPath = audioSelect.value || (state.audio && state.audio.url);
@@ -329,15 +544,34 @@ async function refreshEngineStatus() {
             badge.textContent = '⚠ 仅 Wav2Lip 可用';
             badge.style.color = '#f59e0b';
         } else {
-            badge.textContent = '✗ AI 引擎不可用';
+            badge.textContent = '✗ AI 引擎不可用 · 去模型配置下载';
             badge.style.color = '#ef4444';
+            badge.style.cursor = 'pointer';
+            badge.onclick = () => {
+                const href = '/settings';
+                if (window.parent && window.parent !== window) {
+                    window.parent.postMessage({ type: 'ainews-open', href }, window.location.origin);
+                    return;
+                }
+                window.location.href = href;
+            };
+            return;
         }
+        badge.style.cursor = '';
+        badge.onclick = null;
     } catch {
         // ignore
     }
 }
 
-refreshAvatars().catch((error) => setStatus(error.message, 'error'));
-refreshAudio().catch(() => {});
+Promise.all([
+    refreshProfiles(),
+    refreshAvatars().catch((error) => setStatus(error.message, 'error')),
+    refreshAudio().catch(() => {}),
+]).then(() => {
+    const requested = new URLSearchParams(location.search).get('profile');
+    const row = requested && savedRows.find((item) => item.id === requested);
+    if (row) fillProfile(row);
+}).catch((error) => setStatus(error.message, 'error'));
 updateEngineUI('auto');
 refreshEngineStatus();
