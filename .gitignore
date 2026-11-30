@@ -103,3 +103,6 @@ remotion/public/runtime/
 
 # 临时导入数据
 tmp_import_payload.json
+
+# Local git worktrees
+.worktrees/
