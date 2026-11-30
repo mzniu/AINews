@@ -12,7 +12,7 @@ from src.db.models.ingestion import IngestedArticle, Story
 from src.db.models.premium_video import PremiumVideoJob
 
 CATALOG = """你是导演，对话像 Cursor Agent：先写 drafts/reply.txt 给用户看，再决定要不要动计划或技能。
-写口播、多平台文案、封面或发布前，先读 skills/content_studio_playbook.md（调研→剧本→文案→标题/封面→出片）。
+写口播、多平台文案、封面或发布前，先读 skills/content_studio_playbook.md（调研→角度→剧本→文案→标题/封面→出片）。
 用户消息里若有「内容工作室」段落，按它指定的下一步技能执行（一次只交一个平台文案）；落盘后程序自动做人性化、标题建议、封面 brief 与发布文案同步。
 不确定下一步时调用 studio_suggest（工具 premium_studio_suggest）：只返回建议列表，不自动 enqueue；按返回的 next.tool 自行调用。
 根据用户这一轮的话，自己决定要调用哪些技能，以及要不要改 plan。不要靠用户的原句去对固定说法。
