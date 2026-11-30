@@ -142,6 +142,16 @@ def _profile_payload(profile) -> dict:
         "engine": profile.engine,
         "test_status": profile.test_status,
         "resolved_engine": profile.resolved_engine,
+        "sample_audio_path": profile.sample_audio_path,
+        "sample_video_path": profile.sample_video_path,
+        "avatar_path": profile.avatar_path,
+        "reference_audio_path": profile.reference_audio_path,
+        "preset_voice_id": profile.preset_voice_id,
+        "mode": profile.mode,
+        "use_super_resolution": bool(profile.use_super_resolution),
+        "use_action_generalization": bool(profile.use_action_generalization),
+        "batch_size": profile.batch_size,
+        "error": profile.error,
         "likeness_authorized": bool(profile.likeness_authorized),
     }
 
@@ -179,22 +189,46 @@ def list_presenter_profiles(selectable: int = 0, db=Depends(get_profile_db)):
     if selectable:
         rows = list_selectable_profiles(db)
     else:
-        rows = db.query(PresenterProfile).all()
+        rows = db.query(PresenterProfile).order_by(PresenterProfile.created_at.desc()).all()
     return {"success": True, "profiles": [_profile_payload(row) for row in rows]}
+
+
+@router.patch("/profiles/{profile_id}")
+def update_presenter_profile(profile_id: str, payload: dict, db=Depends(get_profile_db)):
+    from services.premium_video.profiles import update_profile
+
+    try:
+        profile = update_profile(db, profile_id, payload)
+    except ValueError as exc:
+        missing = str(exc) == "方案不存在"
+        raise HTTPException(status_code=404 if missing else 400, detail=str(exc)) from exc
+    return {"success": True, "profile": _profile_payload(profile)}
+
+
+@router.delete("/profiles/{profile_id}")
+def delete_presenter_profile(profile_id: str, db=Depends(get_profile_db)):
+    from services.premium_video.profiles import delete_profile
+
+    try:
+        delete_profile(db, profile_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"success": True}
 
 
 @router.post("/profiles/{profile_id}/test")
 def test_presenter_profile(profile_id: str, db=Depends(get_profile_db)):
-    from services.premium_video.profiles import run_profile_test
-
-    def synthesize(profile, text):
-        return ""
-
-    def lipsync(profile, audio):
-        raise RuntimeError("试听引擎未在此请求中注入")
+    from services.premium_video.profiles import production_audition, run_profile_test
 
     try:
+        synthesize, lipsync = production_audition()
         profile = run_profile_test(db, profile_id, synthesize=synthesize, lipsync=lipsync)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    return {"success": profile.test_status == "passed", "profile": _profile_payload(profile)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"试听没有开始：{exc}")
+    return {
+        "success": True,
+        "passed": profile.test_status == "passed",
+        "profile": _profile_payload(profile),
+    }
