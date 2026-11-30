@@ -269,6 +269,10 @@ def _studio_summary_text(
             lines.append("用户要音频：narrate 后 premium_export_podcast。")
         if nxt.get("tool"):
             lines.append(f"建议工具：{nxt['tool']}（{nxt.get('reason') or ''}）。")
+        from services.premium_video.channels_plan import channels_plan_warnings
+
+        for warning in channels_plan_warnings(plan):
+            lines.append(f"视频号提醒：{warning}")
         return " ".join(lines)
 
     missing = _copy_part_missing(plan)

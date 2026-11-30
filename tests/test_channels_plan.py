@@ -55,3 +55,16 @@ def test_complete_plan_has_no_warnings():
         forward_reason="转给那个天天对账的同事",
     )
     assert channels_plan_warnings(plan) == []
+
+
+def test_viral_saved_summary_includes_channels_warnings():
+    from services.premium_video.content_studio_brief import _studio_summary_text
+
+    plan = {
+        "viral_copy": {"dir": "x"},
+        "meta": {"platform": "wechat_channels"},
+        "lines": [{"text": "口播"}],
+    }
+    summary = _studio_summary_text(plan)
+    assert "视频号提醒" in summary
+    assert "share_line" in summary
