@@ -76,6 +76,12 @@ def create_publish_task(session: Session, job: PremiumVideoJob, params: dict | N
         if blocked:
             return _fail(blocked)
 
+    channels_first_comment = ""
+    if chosen.platform == "wechat_channels":
+        from services.premium_video.channels_kit import build_channels_kit
+
+        channels_first_comment = (build_channels_kit(plan).get("first_comment") or "").strip()
+
     try:
         scheduled = _parse_schedule(params.get("scheduled_at"))
     except ValueError as exc:
@@ -111,6 +117,12 @@ def create_publish_task(session: Session, job: PremiumVideoJob, params: dict | N
         session.add(existing)
         session.flush()
         verb = "已更新待发布任务"
+
+    if channels_first_comment and not (existing.first_comment_text or "").strip():
+        existing.first_comment_text = channels_first_comment
+        session.add(existing)
+        session.flush()
+
     return {
         "ok": True,
         "note": f"{verb} {existing.id}。{_account_label(chosen)}。{_when(scheduled)}",

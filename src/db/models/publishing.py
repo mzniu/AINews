@@ -35,6 +35,7 @@ class PublisherAccount(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
+    series_json: Mapped[str] = mapped_column(Text, default="{}")
 
 
 class PublishJob(Base):
