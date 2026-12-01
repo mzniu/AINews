@@ -117,3 +117,40 @@ def channels_plan_warnings(plan: dict) -> list[str]:
         ):
             warnings.append("cover_text 与标题或视频号标题候选相同。")
     return warnings
+
+
+def share_line_warning(plan: dict) -> str:
+    if not channels_target(plan):
+        return ""
+    share = str(_meta(plan).get("share_line") or "").strip()
+    if not share:
+        return ""
+    lines = [row for row in plan.get("lines") or [] if isinstance(row, dict)]
+    if not lines:
+        return ""
+    idx = None
+    for i, row in enumerate(lines):
+        if share in str(row.get("text") or ""):
+            idx = i
+            break
+    if idx is None:
+        return ""
+    weights: list[float] = []
+    for row in lines:
+        duration = row.get("duration")
+        if duration is not None:
+            try:
+                weights.append(float(duration))
+            except (TypeError, ValueError):
+                weights.append(1.0)
+        else:
+            weights.append(1.0)
+    total = sum(weights)
+    if total <= 0:
+        return ""
+    start = sum(weights[:idx])
+    mid = start + weights[idx] / 2
+    ratio = mid / total
+    if 0.6 <= ratio <= 0.8:
+        return ""
+    return "share_line 不在全片 60% 到 80% 之间。"
