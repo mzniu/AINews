@@ -6,6 +6,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from services.premium_video.channels_compliance import AI_DISCLOSURE
+from services.premium_video.channels_plan import channels_target
+
 
 def _load(raw: str | None) -> dict:
     try:
@@ -68,6 +71,7 @@ def build_narrated_cut_props(job) -> dict:
         "clips": clips,
         "duck": {"db": -20, "fade": 0.2},
         "clean_notes": clean_notes,
+        "aiDisclosure": AI_DISCLOSURE if channels_target(plan) else "",
     }
 
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import {AbsoluteFill, Audio, Img, OffthreadVideo, useCurrentFrame, useVideoConfig} from 'remotion';
+import {fonts} from '../lib/fonts';
 
 type Visual = {
   type?: string;
@@ -25,6 +26,7 @@ export type NarratedCutProps = {
   height?: number;
   fps?: number;
   duration?: number;
+  aiDisclosure?: string;
 };
 
 const captionPages = (text: string): string[] => {
@@ -43,7 +45,7 @@ const captionFor = (clip: Clip): string => {
   return clip.text || '';
 };
 
-export const NarratedCut: React.FC<NarratedCutProps> = ({clips = []}) => {
+export const NarratedCut: React.FC<NarratedCutProps> = ({clips = [], aiDisclosure = ''}) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const time = frame / Math.max(fps, 1);
@@ -71,6 +73,19 @@ export const NarratedCut: React.FC<NarratedCutProps> = ({clips = []}) => {
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       {picture}
       {clip.audio_path ? <Audio src={clip.audio_path} /> : null}
+      {aiDisclosure ? (
+        <div style={{
+          position: 'absolute',
+          left: 28,
+          bottom: 28,
+          color: 'rgba(255,255,255,0.85)',
+          fontSize: 22,
+          fontFamily: fonts.notoSansSc,
+        }}
+        >
+          {aiDisclosure}
+        </div>
+      ) : null}
       <AbsoluteFill style={{justifyContent: 'flex-end', alignItems: 'center', paddingBottom: 180}}>
         <div style={{color: '#fff', fontSize: 56, background: 'rgba(0,0,0,0.5)', padding: '10px 18px'}}>
           {pages[pageIndex]}
