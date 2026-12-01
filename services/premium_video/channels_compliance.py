@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 AI_DISCLOSURE = "本视频含 AI 生成内容"
-_BANNED = (
+BANNED_PHRASES = (
     "月入",
     "躺赚",
     "保证赚",
@@ -56,7 +56,7 @@ def channels_block_reason(
         for row in plan.get("lines") or []
         if isinstance(row, dict)
     )
-    for word in _BANNED:
+    for word in BANNED_PHRASES:
         if word in blob:
             return f"视频号文案里有「{word}」，先改掉再发。"
     if AI_DISCLOSURE not in description:
