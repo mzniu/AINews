@@ -36,3 +36,34 @@ def test_cover_matching_the_title_warns():
         "lines": [{"text": "对账会先被拿走。"}],
     }
     assert any("cover_text" in item for item in channels_plan_warnings(plan))
+
+
+def test_short_title_without_cover_text_warns():
+    plan = {
+        "title": "对账",
+        "meta": {
+            "platform": "wechat_channels",
+            "angle": {"quadrant": "life_impact", "audience": "会计", "impact": "对账", "source_quote": "原文"},
+            "template": "list3",
+            "share_line": "对账会先被拿走",
+            "forward_reason": "转给同事",
+        },
+        "lines": [{"text": "对账会先被拿走。"}],
+    }
+    assert any("cover_text" in item for item in channels_plan_warnings(plan))
+
+
+def test_meta_cover_text_over_six_chars_warns():
+    plan = {
+        "meta": {"platform": "wechat_channels", "cover_text": "一二三四五六七"},
+        "title": "别的标题",
+        "lines": [],
+    }
+    warnings = channels_plan_warnings(plan)
+    assert any("cover_text" in item and "6" in item for item in warnings)
+
+
+def test_non_channels_cover_text_stays_empty():
+    plan = {"title": "对账岗位在收缩", "meta": {"platform": "douyin", "cover_text": "不该出现"}, "lines": []}
+    cover = build_cover_brief(plan, job_id="job-douyin")["channels_cover"]
+    assert cover["cover_text"] == ""

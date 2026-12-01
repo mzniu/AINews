@@ -95,11 +95,15 @@ def channels_plan_warnings(plan: dict) -> list[str]:
         for word in SLANG:
             if word in text:
                 warnings.append(f"口播里有网络梗「{word}」。")
-    cover_text = str(meta.get("cover_text") or "").strip()
-    if len(cover_text) > 6:
-        warnings.append("cover_text 超过 6 字。")
-    if cover_text:
-        plan_title = str(plan.get("title") or "").strip()
-        if cover_text == plan_title or cover_text in _channels_title_full_texts(plan):
+    meta_cover = str(meta.get("cover_text") or "").strip()
+    plan_title = str(plan.get("title") or "").strip()
+    if meta_cover:
+        if len(meta_cover) > 6:
+            warnings.append("cover_text 超过 6 字。")
+        if meta_cover == plan_title or meta_cover in _channels_title_full_texts(plan):
+            warnings.append("cover_text 与标题或视频号标题候选相同。")
+    elif plan_title:
+        effective_cover = plan_title[:6]
+        if effective_cover == plan_title:
             warnings.append("cover_text 与标题或视频号标题候选相同。")
     return warnings
