@@ -27,6 +27,27 @@ def _sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENTENCE.findall(text or "") if part.strip()]
 
 
+def _channels_title_full_texts(plan: dict) -> set[str]:
+    from services.premium_video.title_suggestions import build_title_suggestions
+
+    suggestions = build_title_suggestions(plan)
+    texts: set[str] = set()
+    for row in suggestions.get("candidates") or []:
+        if isinstance(row, dict):
+            text = str(row.get("text") or "").strip()
+            if text:
+                texts.add(text)
+    for block in suggestions.get("by_platform") or []:
+        if str(block.get("platform_id") or "") != "wechat_channels":
+            continue
+        for cand in block.get("candidates") or []:
+            if isinstance(cand, dict):
+                text = str(cand.get("text") or "").strip()
+                if text:
+                    texts.add(text)
+    return texts
+
+
 def channels_plan_warnings(plan: dict) -> list[str]:
     if not channels_target(plan):
         return []
@@ -74,4 +95,11 @@ def channels_plan_warnings(plan: dict) -> list[str]:
         for word in SLANG:
             if word in text:
                 warnings.append(f"口播里有网络梗「{word}」。")
+    cover_text = str(meta.get("cover_text") or "").strip()
+    if len(cover_text) > 6:
+        warnings.append("cover_text 超过 6 字。")
+    if cover_text:
+        plan_title = str(plan.get("title") or "").strip()
+        if cover_text == plan_title or cover_text in _channels_title_full_texts(plan):
+            warnings.append("cover_text 与标题或视频号标题候选相同。")
     return warnings
