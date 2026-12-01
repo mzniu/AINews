@@ -25,6 +25,13 @@ def create_publish_task(session: Session, job: PremiumVideoJob, params: dict | N
     ``Z`` or an offset is converted to UTC. The queue stores naive UTC.
     """
     params = params or {}
+    try:
+        plan = json.loads(job.plan_json or "{}")
+    except json.JSONDecodeError:
+        return _fail("发布计划的 JSON 无法读取")
+    if not isinstance(plan, dict):
+        return _fail("发布计划不是对象")
+
     from services.premium_video.qa import publish_cut
 
     video = publish_cut(job)
@@ -58,7 +65,6 @@ def create_publish_task(session: Session, job: PremiumVideoJob, params: dict | N
         with_ai_disclosure,
     )
 
-    plan = json.loads(job.plan_json or "{}")
     if chosen.platform == "wechat_channels":
         description = with_ai_disclosure(description or "")
         authorized = False

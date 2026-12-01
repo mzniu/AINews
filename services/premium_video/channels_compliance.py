@@ -28,7 +28,9 @@ def uses_on_camera(plan: dict) -> bool:
 def with_ai_disclosure(description: str, *, limit: int = 1000) -> str:
     text = str(description or "").strip()
     if AI_DISCLOSURE in text:
-        return text[:limit]
+        if len(text) <= limit:
+            return text
+        text = text.replace(AI_DISCLOSURE, "").strip()
     suffix = f" {AI_DISCLOSURE}" if text else AI_DISCLOSURE
     room = limit - len(suffix)
     if room < 0:

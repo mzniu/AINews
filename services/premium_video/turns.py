@@ -480,6 +480,12 @@ def handle_text(session: Session, job: PremiumVideoJob, text: str, *, runner, an
                 _save_materials(job, pack)
                 detail = f"已分析 {image_summary['analyzed']} 张配图，复用 {image_summary['reused']} 张。" if image_summary else "已完成"
                 notes.append(detail)
+            elif skill == "create_publish":
+                from services.premium_video.publish_task import create_publish_task
+
+                result = create_publish_task(session, job, action)
+                detail = result["note"]
+                notes.append(detail)
             elif skill in _PRODUCTION and skill != "describe_images" and produce is not None:
                 produced = produce(session, job, [action])
                 detail = produced[-1] if produced else "已完成"

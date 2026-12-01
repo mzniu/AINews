@@ -61,6 +61,10 @@ def test_disclosure_is_appended_and_kept_inside_the_limit():
     packed = with_ai_disclosure("字" * 1000, limit=1000)
     assert len(packed) <= 1000
     assert packed.endswith(AI_DISCLOSURE)
+    over_limit = with_ai_disclosure("字" * 990 + f"。{AI_DISCLOSURE}", limit=1000)
+    assert len(over_limit) <= 1000
+    assert over_limit.endswith(AI_DISCLOSURE)
+    assert over_limit.count(AI_DISCLOSURE) == 1
 
 
 def test_on_camera_reads_plan_lines():
