@@ -60,7 +60,12 @@ def synthesize_lines(lines, profile, *, preset_tts, clone_tts, transcribe) -> li
     return rows
 
 
-def production_backends() -> dict:
+def edge_rate_for_plan(plan: dict) -> str:
+    from services.premium_video.channels_plan import channels_target
+    return "-15%" if channels_target(plan) else "+0%"
+
+
+def production_backends(rate: str = "+0%") -> dict:
     def preset_tts(text: str, voice: str) -> dict:
         import asyncio
         import tempfile
@@ -71,7 +76,7 @@ def production_backends() -> dict:
         words: list[dict] = []
 
         async def _run() -> None:
-            communicate = edge_tts.Communicate(text, voice)
+            communicate = edge_tts.Communicate(text, voice, rate=rate, boundary="WordBoundary")
             audio = bytearray()
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
@@ -118,7 +123,9 @@ def apply_narration(session: Session, job: PremiumVideoJob) -> None:
                 "reference_audio_path": row.reference_audio_path,
                 "preset_voice_id": row.preset_voice_id,
             }
-    rows = synthesize_lines(plan.get("lines") or [], profile, **production_backends())
+    rows = synthesize_lines(
+        plan.get("lines") or [], profile, **production_backends(rate=edge_rate_for_plan(plan))
+    )
     job.timeline_json = json.dumps({"lines": rows}, ensure_ascii=False)
     errors = [row["error"] for row in rows if row.get("error")]
     if errors:
