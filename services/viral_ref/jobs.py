@@ -21,6 +21,7 @@ from services.viral_ref.paths import (
     viral_ref_root,
 )
 from services.viral_ref.settings import load_viral_ref_settings
+from services.viral_ref.share_card import attach_share_card
 from src.utils.paths import path_relative_to_data, to_data_url_path
 
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{32}$")
@@ -247,6 +248,7 @@ def analyze_job(job_id: str) -> dict[str, Any]:
         _write_json(meta_path, meta)
         raise
 
+    blueprint = attach_share_card(blueprint)
     _write_json(job_blueprint_path(job_id), blueprint)
     meta["status"] = "analyzed"
     meta["analyzed_at"] = _utc_now()

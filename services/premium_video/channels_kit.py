@@ -73,3 +73,12 @@ def set_account_series(session, account_id: str, series: dict) -> dict:
     }
     account.series_json = json.dumps(kept, ensure_ascii=False)
     return kept
+
+
+_NEXT_HOOK_PREFIX = "下一条可以用这条评论开场："
+
+
+def next_hook_from_comments(texts: list[str]) -> str:
+    if not texts:
+        return ""
+    return _NEXT_HOOK_PREFIX + str(texts[0])[:40]
