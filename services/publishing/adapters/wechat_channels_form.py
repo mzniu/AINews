@@ -654,6 +654,18 @@ def declare_wechat_original(page: Page, *, timeout_ms: int) -> bool:
         return False
 
 
+def declare_wechat_ai_generated(page: Page, *, timeout_ms: int) -> bool:
+    """Click an AI-generated declaration when the composer shows one."""
+    for label in ("内容由AI生成", "内容由 AI 生成"):
+        try:
+            locator = page.get_by_text(label, exact=False).first
+            locator.click(timeout=min(timeout_ms, 3_000))
+            return True
+        except Exception:
+            continue
+    return False
+
+
 WECHAT_PUBLISH_BUTTON_SELECTORS = (
     'wujie-app >> button:has-text("发表")',
     'wujie-app >> button:has-text("发布")',

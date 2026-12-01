@@ -11,6 +11,7 @@ from services.publishing.adapters.creator_center import CreatorCenterAdapter
 from services.publishing.adapters.wechat_channels_form import (
     click_wechat_publish,
     compose_post_desc_text,
+    declare_wechat_ai_generated,
     declare_wechat_original,
     ensure_wechat_description,
     fill_wechat_cover,
@@ -166,6 +167,9 @@ class WechatChannelsAdapter(CreatorCenterAdapter):
                     timeout_ms=min(self.upload_timeout_sec * 1000, 60_000),
                 ):
                     logger.warning("视频号声明原创未自动勾选，请在发布页手动声明")
+                pause_publish_step(page, "AI 生成声明")
+                if not declare_wechat_ai_generated(page, timeout_ms=min(self.upload_timeout_sec * 1000, 8_000)):
+                    logger.warning("视频号页面上没有点到 AI 生成声明，描述里已保留文字声明")
                 if desc_text:
                     pause_publish_step(page, "确认描述")
                     if not ensure_wechat_description(
