@@ -63,6 +63,16 @@ def test_meta_cover_text_over_six_chars_warns():
     assert any("cover_text" in item and "6" in item for item in warnings)
 
 
+def test_wechat_draft_title_fallback_warns_like_candidate():
+    plan = {
+        "title": "对账岗位在收缩里还有别的字",
+        "meta": {"platform": "wechat_channels"},
+        "viral_copy_draft": {"wechat": {"title": "对账"}},
+        "lines": [],
+    }
+    assert any("cover_text" in item for item in channels_plan_warnings(plan))
+
+
 def test_non_channels_cover_text_stays_empty():
     plan = {"title": "对账岗位在收缩", "meta": {"platform": "douyin", "cover_text": "不该出现"}, "lines": []}
     cover = build_cover_brief(plan, job_id="job-douyin")["channels_cover"]

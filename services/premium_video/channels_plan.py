@@ -14,6 +14,10 @@ SLANG = ("yyds", "绝了", "破防", "卷")
 _SENTENCE = re.compile(r"[^。！？!?]+[。！？!?]?")
 
 
+def _text(value) -> str:
+    return str(value or "").strip()
+
+
 def _meta(plan: dict) -> dict:
     meta = plan.get("meta") if isinstance(plan.get("meta"), dict) else {}
     return meta
@@ -102,8 +106,14 @@ def channels_plan_warnings(plan: dict) -> list[str]:
             warnings.append("cover_text 超过 6 字。")
         if meta_cover == plan_title or meta_cover in _channels_title_full_texts(plan):
             warnings.append("cover_text 与标题或视频号标题候选相同。")
-    elif plan_title:
-        effective_cover = plan_title[:6]
-        if effective_cover == plan_title:
+    else:
+        from services.premium_video.cover_brief import build_cover_brief
+
+        effective_cover = _text(
+            (build_cover_brief(plan, job_id="warn").get("channels_cover") or {}).get("cover_text")
+        )
+        if effective_cover and (
+            effective_cover == plan_title or effective_cover in _channels_title_full_texts(plan)
+        ):
             warnings.append("cover_text 与标题或视频号标题候选相同。")
     return warnings
