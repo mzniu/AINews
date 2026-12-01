@@ -40,3 +40,18 @@ def group_forward_rates(rows: list[dict]) -> list[dict]:
             }
         )
     return groups
+
+
+def prior_for(groups: list[dict], *, quadrant: str, template: str) -> float:
+    eligible = [g for g in groups if g.get("count", 0) >= 5]
+    target = next(
+        (g for g in groups if g.get("quadrant") == quadrant and g.get("template") == template),
+        None,
+    )
+    if target is None or target.get("count", 0) < 5:
+        return 0.0
+    if not eligible:
+        return 0.0
+    global_mean = sum(g["mean_rate"] for g in eligible) / len(eligible)
+    delta = float(target["mean_rate"]) - global_mean
+    return max(-0.05, min(0.05, delta))

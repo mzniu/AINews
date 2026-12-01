@@ -293,6 +293,7 @@ def choose_playbook_from_ranking(
     candidates: list[dict],
     *,
     current_version_id: str | None,
+    priors: dict[str, float] | None = None,
 ) -> tuple[str | None, bool, str | None]:
     by_key = {c["cluster_key"]: c for c in candidates}
     chosen_key = str(parsed.get("chosen_cluster_key") or "").strip()
@@ -312,6 +313,12 @@ def choose_playbook_from_ranking(
         except (TypeError, ValueError):
             scores.append((key, 0.0))
     scores.sort(key=lambda item: item[1], reverse=True)
+
+    if priors and str(parsed.get("confidence") or "").strip().lower() != "high":
+        scores = [
+            (key, value + float(priors.get(key) or 0)) for key, value in scores
+        ]
+        scores.sort(key=lambda item: item[1], reverse=True)
 
     confidence = str(parsed.get("confidence") or "").strip().lower()
     use_recommended = False
