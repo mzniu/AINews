@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from services.publishing.metrics.adapters.base import PostMetricsItem
@@ -58,7 +58,9 @@ def _snapshot(
     row.fetched_at = fetched_at
 
 
-def test_mature_metrics_require_fetched_after_horizon_and_use_first_qualifying_snapshot():
+def test_mature_metrics_require_fetched_after_horizon_and_use_first_qualifying_snapshot(
+    monkeypatch,
+):
     session = _session()
     published = datetime(2026, 9, 10, 0, 0, 0)
     session.add(
@@ -108,7 +110,7 @@ def test_mature_metrics_require_fetched_after_horizon_and_use_first_qualifying_s
         job_id="job-mature",
         account_id="acc-wc",
         platform="wechat_channels",
-        snapshot_date=(published + timedelta(days=1)).date(),
+        snapshot_date=(published + timedelta(days=2)).date(),
         view_count=1400,
         completion_rate=0.40,
         fetched_at=published + timedelta(hours=25),
@@ -119,7 +121,7 @@ def test_mature_metrics_require_fetched_after_horizon_and_use_first_qualifying_s
         job_id="job-mature",
         account_id="acc-wc",
         platform="wechat_channels",
-        snapshot_date=(published + timedelta(days=2)).date(),
+        snapshot_date=(published + timedelta(days=1)).date(),
         view_count=9000,
         completion_rate=0.50,
         fetched_at=published + timedelta(hours=50),
@@ -138,17 +140,38 @@ def test_mature_metrics_require_fetched_after_horizon_and_use_first_qualifying_s
     )
     session.commit()
 
-    metrics = get_mature_platform_metrics(
-        session,
-        platforms=["wechat_channels"],
-        horizons=(24,),
-        published_after=published - timedelta(days=1),
-        published_before=published + timedelta(days=1),
-    )
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(session.bind, "before_cursor_execute", capture)
+    try:
+        metrics = get_mature_platform_metrics(
+            session,
+            platforms=["wechat_channels"],
+            horizons=(24, 72),
+            published_after=published - timedelta(days=1),
+            published_before=published + timedelta(days=1),
+        )
+    finally:
+        event.remove(session.bind, "before_cursor_execute", capture)
     row = metrics["wechat_channels"]["24h"]
     assert row["sample_size"] == 1
     assert row["median_views"] == 1400
     assert row["completion_rate"] == pytest.approx(0.40)
+    assert metrics["wechat_channels"]["72h"]["sample_size"] == 0
+    assert len(statements) == 1
+
+    for mode in ("off", "shadow", "on"):
+        monkeypatch.setenv("AINEWS_METRICS_QUERY_MODE", mode)
+        assert get_mature_platform_metrics(
+            session,
+            platforms=["wechat_channels"],
+            horizons=(24, 72),
+            published_after=published - timedelta(days=1),
+            published_before=published + timedelta(days=1),
+        ) == metrics
 
 
 def test_pending_queue_stats_report_oldest_age_days():

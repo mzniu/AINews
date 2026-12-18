@@ -111,6 +111,114 @@ def test_batch_match_persists_url_match(db_session, hot_radar_cfg):
     assert row.snapshot_id == snapshot.id
 
 
+def test_batch_match_reuses_items_per_snapshot_without_changing_matches(
+    db_session, hot_radar_cfg, monkeypatch
+):
+    from sqlalchemy import event
+
+    from services.ingestion import hot_radar_batch
+    from services.ingestion.hot_radar_settings import load_hot_radar_config
+
+    first_snapshot = seed_hot_radar_snapshot(
+        db_session,
+        board="testhashid01",
+        items=[
+            {
+                "rank": index,
+                "title": f"OpenAI 发布新模型 {index}",
+                "url": f"https://example.test/hot/{index}",
+            }
+            for index in range(1, 4)
+        ],
+    )
+    second_snapshot = seed_hot_radar_snapshot(
+        db_session,
+        board="testhashid01",
+        items=[
+            {
+                "rank": index,
+                "title": f"OpenAI 发布新模型 {index}",
+                "url": f"https://example.test/updated/{index}",
+            }
+            for index in range(1, 4)
+        ],
+    )
+    created_at = datetime.utcnow()
+    articles = [
+        IngestedArticle(
+            source_id="ithome_it",
+            canonical_url=f"https://example.test/article/{index}",
+            title=f"OpenAI 发布新模型 {(index % 3) + 1}",
+            published_at=created_at - timedelta(minutes=10),
+            created_at=created_at - timedelta(minutes=index),
+        )
+        for index in range(6)
+    ]
+    db_session.add_all(articles)
+    db_session.commit()
+    config = load_hot_radar_config()
+
+    outcomes = {}
+    query_counts = {}
+    statements = []
+    latest_call = {"count": 0}
+
+    def switch_snapshot(_db, *, source, board):
+        latest_call["count"] += 1
+        return first_snapshot if latest_call["count"] <= len(articles) // 2 else second_snapshot
+
+    monkeypatch.setattr(hot_radar_batch, "get_latest_snapshot", switch_snapshot)
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        if statement.lstrip().upper().startswith("SELECT") and "hot_radar_items" in statement.lower():
+            statements.append(statement)
+
+    event.listen(db_session.bind, "before_cursor_execute", capture)
+    try:
+        for mode in ("off", "on"):
+            monkeypatch.setenv("AINEWS_HOT_RADAR_ITEM_CACHE", mode)
+            latest_call["count"] = 0
+            db_session.query(HotRadarArticleMatch).delete(synchronize_session=False)
+            db_session.commit()
+            statements.clear()
+            result = batch_match_hot_radar(db_session, config=config)
+            query_counts[mode] = len(statements)
+            rows = (
+                db_session.query(HotRadarArticleMatch)
+                .filter(HotRadarArticleMatch.article_id.in_([article.id for article in articles]))
+                .all()
+            )
+            outcomes[mode] = sorted(
+                (
+                    row.article_id,
+                    row.snapshot_id,
+                    row.hot_item_id,
+                    row.board_hashid,
+                    row.rank,
+                    row.effective_rank,
+                    row.confidence,
+                    row.match_method,
+                )
+                for row in rows
+            )
+            assert result["matched_articles"] == len(articles)
+            assert set(result["article_ids"]) == {article.id for article in articles}
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", capture)
+
+    assert outcomes["on"] == outcomes["off"]
+    assert query_counts == {"off": len(articles), "on": 2}
+    outcomes_by_article = {row[0]: row for row in outcomes["on"]}
+    assert all(
+        outcomes_by_article[article.id][1] == first_snapshot.id
+        for article in articles[: len(articles) // 2]
+    )
+    assert all(
+        outcomes_by_article[article.id][1] == second_snapshot.id
+        for article in articles[len(articles) // 2 :]
+    )
+
+
 def test_compute_time_factor_decays_outside_window():
     cfg = {"time_window_hours": 24, "time_decay_per_day": 0.2, "time_factor_floor": 0.6}
     now = datetime.utcnow()

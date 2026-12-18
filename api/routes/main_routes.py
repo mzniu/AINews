@@ -2,6 +2,7 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pathlib import Path
+from typing import BinaryIO
 from datetime import datetime
 from loguru import logger
 import asyncio
@@ -518,65 +519,62 @@ async def upload_local_image(image: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
 
 
+_LOCAL_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".avi", ".mkv"}
+_LOCAL_VIDEO_MAX_BYTES = 200 * 1024 * 1024
+
+def _local_video_stream_upload_enabled() -> bool:
+    value = os.getenv("AINEWS_LOCAL_VIDEO_STREAM_UPLOAD", "1").strip().lower()
+    return value not in {"0", "false", "off", "no"}
+
+def _persist_local_upload_video(*, content: bytes, original_name: str, ext: str) -> dict[str, object]:
+    import uuid
+    from src.utils.paths import path_relative_to_data, to_data_url_path
+    suffix = (ext or "").lower() if (ext or "").lower() in _LOCAL_VIDEO_EXTS else ".mp4"
+    upload_dir = Config.DATA_DIR / "local_uploads" / datetime.now().strftime("%Y%m%d")
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    file_path = upload_dir / f"{uuid.uuid4()}{suffix}"
+    file_path.write_bytes(content)
+    video_url_path = to_data_url_path(path_relative_to_data(file_path.resolve()))
+    return {"success": True, "message": "视频上传成功", "video_path": video_url_path, "image_path": video_url_path, "filename": original_name, "size": len(content)}
+
+def _persist_local_upload_stream(*, source: BinaryIO, original_name: str, ext: str) -> dict[str, object]:
+    import os as _os
+    import uuid
+    from src.utils.paths import path_relative_to_data, to_data_url_path
+    suffix = (ext or "").lower() if (ext or "").lower() in _LOCAL_VIDEO_EXTS else ".mp4"
+    upload_dir = Config.DATA_DIR / "local_uploads" / datetime.now().strftime("%Y%m%d")
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    token = str(uuid.uuid4()); file_path = upload_dir / f"{token}{suffix}"; temp_path = upload_dir / f".{token}.part"; size = 0
+    try:
+        with temp_path.open("xb") as destination:
+            while True:
+                chunk = source.read(1024 * 1024)
+                if not chunk: break
+                size += len(chunk)
+                if size > _LOCAL_VIDEO_MAX_BYTES: raise HTTPException(status_code=400, detail="文件大小超过200MB限制")
+                destination.write(chunk)
+        _os.replace(temp_path, file_path)
+        video_url_path = to_data_url_path(path_relative_to_data(file_path.resolve()))
+        return {"success": True, "message": "视频上传成功", "video_path": video_url_path, "image_path": video_url_path, "filename": original_name, "size": size}
+    finally:
+        try: temp_path.unlink(missing_ok=True)
+        except OSError as exc: logger.warning("本地视频临时文件清理失败: {}", exc)
+
 @router.post("/upload-local-video")
 async def upload_local_video(video: UploadFile = File(...)):
     """上传单个本地视频文件（与主页本地上传共用目录）"""
     try:
-        allowed_types = {
-            "video/mp4",
-            "video/webm",
-            "video/quicktime",
-            "video/x-msvideo",
-            "video/x-matroska",
-        }
-        video_exts = {".mp4", ".webm", ".mov", ".avi", ".mkv"}
-        ct = (video.content_type or "").split(";")[0].strip().lower()
-        ext_ok = Path(video.filename or "").suffix.lower() in video_exts
-        if ct not in allowed_types and not (ct in ("", "application/octet-stream") and ext_ok):
-            raise HTTPException(
-                status_code=400,
-                detail="不支持的视频格式，请使用 MP4、WebM、MOV、AVI 或 MKV",
-            )
-
-        content = await video.read()
-        max_bytes = 200 * 1024 * 1024
-        if len(content) > max_bytes:
-            raise HTTPException(status_code=400, detail="文件大小超过200MB限制")
-
-        await video.seek(0)
-
-        upload_dir = Path("data/local_uploads") / datetime.now().strftime("%Y%m%d")
-        upload_dir.mkdir(parents=True, exist_ok=True)
-
-        import uuid
-
+        allowed_types = {"video/mp4", "video/webm", "video/quicktime", "video/x-msvideo", "video/x-matroska"}
         ext = Path(video.filename or "").suffix.lower()
-        if ext not in {".mp4", ".webm", ".mov", ".avi", ".mkv"}:
-            ext = ".mp4"
-        unique_filename = f"{uuid.uuid4()}{ext}"
-        file_path = upload_dir / unique_filename
-
-        def _write_video():
-            with open(file_path, "wb") as buffer:
-                buffer.write(content)
-        await asyncio.to_thread(_write_video)
-
-        relative_path = str(file_path.relative_to(Path("."))).replace("\\", "/")
-        video_url_path = f"/{relative_path}"
-
-        logger.info(f"本地视频上传成功: {video.filename} -> {video_url_path}")
-
-        return {
-            "success": True,
-            "message": "视频上传成功",
-            "video_path": video_url_path,
-            "image_path": video_url_path,
-            "filename": video.filename,
-            "size": len(content),
-        }
-
-    except HTTPException:
-        raise
+        ct = (video.content_type or "").split(";")[0].strip().lower()
+        if ct not in allowed_types and not (ct in ("", "application/octet-stream") and ext in _LOCAL_VIDEO_EXTS):
+            raise HTTPException(status_code=400, detail="不支持的视频格式，请使用 MP4、WebM、MOV、AVI 或 MKV")
+        if _local_video_stream_upload_enabled():
+            return await asyncio.to_thread(_persist_local_upload_stream, source=video.file, original_name=video.filename or "video.mp4", ext=ext)
+        content = await video.read()
+        if len(content) > _LOCAL_VIDEO_MAX_BYTES: raise HTTPException(status_code=400, detail="文件大小超过200MB限制")
+        return _persist_local_upload_video(content=content, original_name=video.filename or "video.mp4", ext=ext)
+    except HTTPException: raise
     except Exception as e:
         logger.error(f"本地视频上传失败: {e}")
-        raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}") from e

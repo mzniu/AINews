@@ -2,13 +2,50 @@
 from __future__ import annotations
 
 import math
+import os
 import re
+import threading
+from collections import OrderedDict
 from typing import Any
 
 from src.db.models.ingestion import IngestedArticle
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9]+|[\u4e00-\u9fff]")
-_CACHE: dict[str, list[float]] = {}
+_DEFAULT_CACHE_CAPACITY = 1024
+_CACHE: OrderedDict[tuple[str, int], list[float]] = OrderedDict()
+_CACHE_LOCK = threading.RLock()
+_CACHE_STATS = {"hits": 0, "misses": 0, "evictions": 0}
+
+
+def _cache_capacity() -> int:
+    try:
+        return max(0, int(os.getenv("AINEWS_STORY_EMBEDDING_CACHE_SIZE", str(_DEFAULT_CACHE_CAPACITY))))
+    except (TypeError, ValueError):
+        return _DEFAULT_CACHE_CAPACITY
+
+
+def _trim_cache(capacity: int) -> None:
+    while len(_CACHE) > capacity:
+        _CACHE.popitem(last=False)
+        _CACHE_STATS["evictions"] += 1
+
+
+def embedding_cache_info() -> dict[str, int]:
+    """Return bounded-cache counters for local diagnostics and tests."""
+    with _CACHE_LOCK:
+        _trim_cache(_cache_capacity())
+        return {
+            **_CACHE_STATS,
+            "current_size": len(_CACHE),
+            "capacity": _cache_capacity(),
+        }
+
+
+def clear_embedding_cache() -> None:
+    with _CACHE_LOCK:
+        _CACHE.clear()
+        for key in _CACHE_STATS:
+            _CACHE_STATS[key] = 0
 
 
 def build_article_cluster_text(article: IngestedArticle, *, max_chars: int = 800) -> str:
@@ -31,16 +68,33 @@ def _tokenize(text: str) -> list[str]:
 
 
 def hashing_embedding(text: str, *, dimensions: int = 256) -> list[float]:
-    cached = _CACHE.get(text)
-    if cached is not None:
-        return cached
+    cache_key = (text, dimensions)
+    with _CACHE_LOCK:
+        capacity = _cache_capacity()
+        _trim_cache(capacity)
+        cached = _CACHE.get(cache_key)
+        if cached is not None:
+            _CACHE.move_to_end(cache_key)
+            _CACHE_STATS["hits"] += 1
+            return cached
+        _CACHE_STATS["misses"] += 1
+
     vec = [0.0] * dimensions
     for token in _tokenize(text):
         bucket = hash(token) % dimensions
         vec[bucket] += 1.0
     norm = math.sqrt(sum(value * value for value in vec)) or 1.0
     result = [value / norm for value in vec]
-    _CACHE[text] = result
+    with _CACHE_LOCK:
+        capacity = _cache_capacity()
+        _trim_cache(capacity)
+        if capacity:
+            cached = _CACHE.get(cache_key)
+            if cached is not None:
+                _CACHE.move_to_end(cache_key)
+                return cached
+            _CACHE[cache_key] = result
+            _trim_cache(capacity)
     return result
 
 

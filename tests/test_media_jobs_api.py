@@ -8,10 +8,11 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from services.ingestion.media_job_service import enqueue_media_job
 from services.ingestion.registry import sync_sources_to_db
-from src.db.engine import get_session_factory, init_db
+from src.db.engine import get_engine, get_session_factory, init_db
 from src.db.models.ingestion import IngestedArticle
 
 
@@ -101,6 +102,25 @@ def test_list_media_jobs(media_jobs_client):
     assert body["success"] is True
     assert body["total"] >= 1
     assert any(item["article_id"] == "art1" for item in body["items"])
+
+
+def test_media_job_list_uses_one_grouped_status_count(media_jobs_client):
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    engine = get_engine()
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        response = media_jobs_client.get("/api/ingestion/media-jobs")
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+    assert response.status_code == 200
+    assert response.json()["pending_count"] == 0
+    assert response.json()["running_count"] == 0
+    assert len(statements) == 4
 
 
 def test_list_media_jobs_pending_running_counts(media_jobs_client):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 
-from typing import Any
+from typing import Any, Mapping
 
 
 
@@ -75,10 +75,36 @@ def list_platforms() -> list[dict[str, Any]]:
     return list(data.get("platforms") or [])
 
 
+def platform_configs_by_id(
+    config_data: dict[str, Any] | None = None,
+    platform_ids: set[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Index one loaded configuration while preserving first-match behavior."""
+    data = config_data if config_data is not None else load_publishing_yaml()
+    result: dict[str, dict[str, Any]] = {}
+    for item in data.get("platforms") or []:
+        platform_id = item.get("id")
+        if platform_ids is None or platform_id in platform_ids:
+            if platform_id not in result:
+                result[platform_id] = item
+        if platform_ids is not None and platform_ids.issubset(result):
+            break
+    return result
 
 
 
-def get_platform_config(platform_id: str) -> dict[str, Any]:
+
+
+def get_platform_config(
+    platform_id: str,
+    *,
+    platform_configs: Mapping[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+
+    if platform_configs is not None:
+        if platform_id in platform_configs:
+            return platform_configs[platform_id]
+        raise PlatformNotFoundError(f"未知平台: {platform_id}")
 
     for item in list_platforms():
 
@@ -114,9 +140,17 @@ def _import_adapter_class(adapter_key: str):
 
 
 
-def build_adapter(cfg: dict[str, Any]) -> PlatformAdapter:
+def build_adapter(
+    cfg: dict[str, Any],
+    *,
+    defaults: Mapping[str, Any] | None = None,
+) -> PlatformAdapter:
 
-    defaults = load_publishing_yaml().get("defaults") or {}
+    active_defaults = (
+        load_publishing_yaml().get("defaults") or {}
+        if defaults is None
+        else defaults
+    )
 
     adapter_key = cfg.get("adapter", cfg["id"])
 
@@ -132,7 +166,7 @@ def build_adapter(cfg: dict[str, Any]) -> PlatformAdapter:
 
         creator_url=cfg.get("creator_url", ""),
 
-        upload_timeout_sec=int(defaults.get("upload_timeout_sec", 600)),
+        upload_timeout_sec=int(active_defaults.get("upload_timeout_sec", 600)),
 
         qr_profile=cfg.get("qr_profile") or {},
 
@@ -144,13 +178,18 @@ def build_adapter(cfg: dict[str, Any]) -> PlatformAdapter:
 
 
 
-def get_adapter(platform_id: str) -> PlatformAdapter:
+def get_adapter(
+    platform_id: str,
+    *,
+    platform_configs: Mapping[str, dict[str, Any]] | None = None,
+    defaults: Mapping[str, Any] | None = None,
+) -> PlatformAdapter:
 
-    cfg = get_platform_config(platform_id)
+    cfg = get_platform_config(platform_id, platform_configs=platform_configs)
 
     if not cfg.get("enabled", False):
 
         raise PlatformDisabledError(f"平台未启用: {platform_id}")
 
-    return build_adapter(cfg)
+    return build_adapter(cfg, defaults=defaults)
 

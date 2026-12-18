@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from services.ingestion.story_cluster import assign_article_to_story
@@ -15,6 +15,8 @@ from services.ingestion.story_cluster_scoring import evaluate_pair_match
 from services.ingestion.story_cluster_story_match import (
     build_story_representative,
     evaluate_article_vs_story,
+    load_story_data,
+    load_story_members,
 )
 from src.db.engine import Base
 from src.db.models.ingestion import IngestedArticle, IngestionSource, Story, StoryArticle
@@ -174,3 +176,124 @@ def test_story_level_match_links_via_related_member(session):
     story_id = assign_article_to_story(session, newcomer, config=cfg)
     session.commit()
     assert story_id == story.id
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "on"])
+def test_batched_story_members_match_legacy_order_and_limit(session, monkeypatch, mode):
+    primary = _article(session, title="Primary", suffix="batch-primary")
+    high = _article(session, title="High score", suffix="batch-high")
+    second = _article(session, title="Second", suffix="batch-second")
+    omitted = _article(session, title="Omitted", suffix="batch-omitted")
+    fallback_primary = _article(session, title="Fallback primary", suffix="batch-fallback")
+    fallback_related = _article(session, title="Fallback related", suffix="batch-fallback-related")
+
+    story_with_primary = Story(
+        canonical_title="Primary story",
+        primary_article_id=primary.id,
+        topic_keywords_json="[]",
+    )
+    story_without_primary = Story(
+        canonical_title="Story without primary",
+        topic_keywords_json="[]",
+    )
+    session.add_all([story_with_primary, story_without_primary])
+    session.flush()
+    session.add_all(
+        [
+            StoryArticle(story_id=story_with_primary.id, article_id=second.id, similarity_score=0.8),
+            StoryArticle(story_id=story_with_primary.id, article_id=high.id, similarity_score=0.95),
+            # The legacy loader caps IDs before fetching rows. This missing
+            # first link therefore consumes a slot and must not be backfilled.
+            StoryArticle(story_id=story_with_primary.id, article_id="missing-article", similarity_score=1.0),
+            StoryArticle(story_id=story_with_primary.id, article_id=omitted.id, similarity_score=0.7),
+            StoryArticle(story_id=story_without_primary.id, article_id=fallback_primary.id, similarity_score=0.8),
+            StoryArticle(story_id=story_without_primary.id, article_id=fallback_related.id, similarity_score=0.8),
+        ]
+    )
+    session.commit()
+
+    story_ids = [story_with_primary.id, story_without_primary.id]
+    expected = {
+        story_id: [article.id for article in load_story_members(session, story_id, max_members=2)]
+        for story_id in story_ids
+    }
+
+    session.expunge_all()
+    statements = []
+    monkeypatch.setenv("AINEWS_STORY_MATCH_BATCH_READS", mode)
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement.lstrip().upper())
+
+    event.listen(session.bind, "before_cursor_execute", capture)
+    try:
+        stories, members_by_story = load_story_data(session, story_ids, max_members=2)
+    finally:
+        event.remove(session.bind, "before_cursor_execute", capture)
+
+    actual = {
+        story_id: [article.id for article in members_by_story[story_id]]
+        for story_id in story_ids
+    }
+    assert actual == expected
+    assert actual[story_with_primary.id] == [primary.id]
+    assert len(actual[story_without_primary.id]) == 2
+    assert set(stories) == set(story_ids)
+    select_count = sum(statement.startswith("SELECT") for statement in statements)
+    if mode == "on":
+        assert select_count == 3
+    else:
+        assert select_count > 3
+
+
+def test_batched_story_members_empty_input_does_not_query(session):
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(session.bind, "before_cursor_execute", capture)
+    try:
+        stories, members_by_story = load_story_data(session, [])
+    finally:
+        event.remove(session.bind, "before_cursor_execute", capture)
+
+    assert stories == {}
+    assert members_by_story == {}
+    assert statements == []
+
+
+def test_story_member_shadow_candidate_failure_returns_legacy(session, monkeypatch):
+    from sqlalchemy import text
+
+    from services.ingestion import story_cluster_story_match
+
+    article = _article(session, title="Legacy result", suffix="shadow-candidate-failure")
+    story = Story(
+        canonical_title="Shadow story",
+        primary_article_id=article.id,
+        topic_keywords_json="[]",
+    )
+    session.add(story)
+    session.flush()
+    session.add(
+        StoryArticle(
+            story_id=story.id,
+            article_id=article.id,
+            similarity_score=1.0,
+        )
+    )
+    session.commit()
+    monkeypatch.setenv("AINEWS_STORY_MATCH_BATCH_READS", "shadow")
+
+    def fail_inside_candidate(candidate_session, *_args, **_kwargs):
+        candidate_session.execute(text("SELECT * FROM missing_shadow_candidate_table"))
+
+    monkeypatch.setattr(story_cluster_story_match, "load_story_data_batch", fail_inside_candidate)
+
+    stories, members = load_story_data(session, [story.id])
+
+    assert set(stories) == {story.id}
+    assert [row.id for row in members[story.id]] == [article.id]
+    assert session.is_active
+    assert session.query(StoryArticle).filter_by(story_id=story.id).count() == 1

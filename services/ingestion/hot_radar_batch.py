@@ -1,6 +1,7 @@
 """Batch hot radar matching, persistence, inheritance, and re-score hooks."""
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -124,6 +125,7 @@ def find_best_match_for_article(
     article: IngestedArticle,
     *,
     config: dict[str, Any] | None = None,
+    _item_cache: dict[str, list[HotRadarItem]] | None = None,
 ) -> MatchCandidate | None:
     cfg = config or load_hot_radar_config()
     candidates: list[MatchCandidate] = []
@@ -132,7 +134,12 @@ def find_best_match_for_article(
         snapshot = get_latest_snapshot(db, source=source, board=board_key)
         if snapshot is None or snapshot.item_count <= 0 or snapshot.error_message:
             continue
-        items = db.query(HotRadarItem).filter_by(snapshot_id=snapshot.id).all()
+        if _item_cache is not None and snapshot.id in _item_cache:
+            items = _item_cache[snapshot.id]
+        else:
+            items = db.query(HotRadarItem).filter_by(snapshot_id=snapshot.id).all()
+            if _item_cache is not None:
+                _item_cache[snapshot.id] = items
         for item in items:
             candidate = evaluate_pair(
                 article,
@@ -156,6 +163,11 @@ def _recent_articles(db: Session, *, days: int) -> list[IngestedArticle]:
     )
 
 
+def _batch_item_cache_enabled() -> bool:
+    value = os.getenv("AINEWS_HOT_RADAR_ITEM_CACHE", "1").strip().lower()
+    return value not in {"0", "false", "off", "no"}
+
+
 def batch_match_hot_radar(db: Session, *, config: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg = config or load_hot_radar_config()
     batch_cfg = cfg.get("batch") or {}
@@ -163,9 +175,17 @@ def batch_match_hot_radar(db: Session, *, config: dict[str, Any] | None = None) 
     articles = _recent_articles(db, days=days)
     matched = 0
     article_ids: list[str] = []
+    item_cache: dict[str, list[HotRadarItem]] | None = (
+        {} if _batch_item_cache_enabled() else None
+    )
 
     for article in articles:
-        best = find_best_match_for_article(db, article, config=cfg)
+        best = find_best_match_for_article(
+            db,
+            article,
+            config=cfg,
+            _item_cache=item_cache,
+        )
         if best is None:
             db.query(HotRadarArticleMatch).filter_by(article_id=article.id).delete()
             continue

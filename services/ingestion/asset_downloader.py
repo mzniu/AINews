@@ -121,17 +121,17 @@ def _fetch_image_bytes(
         stream=True,
     )
     response.raise_for_status()
-    content = b""
+    content = bytearray()
     for chunk in response.iter_content(chunk_size=8192):
         if not chunk:
             continue
-        content += chunk
+        content.extend(chunk)
         if len(content) > max_bytes:
             return None, None, "image_too_large"
     if not content:
         return None, None, "empty_response"
     content_type = response.headers.get("content-type")
-    return content, content_type, ""
+    return bytes(content), content_type, ""
 
 
 def download_image(

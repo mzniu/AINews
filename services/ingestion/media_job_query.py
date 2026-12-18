@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, load_only
 
 from services.ingestion.media_paths import restore_generated_media_paths
 from src.db.models.ingestion import IngestedArticle, MediaGenerationJob
@@ -80,14 +82,21 @@ def list_media_jobs(
     article_ids = {row.article_id for row in rows}
     articles = {}
     if article_ids:
-        for art in session.query(IngestedArticle).filter(IngestedArticle.id.in_(article_ids)):
+        for art in (
+            session.query(IngestedArticle)
+            .options(load_only(IngestedArticle.id, IngestedArticle.title, raiseload=True))
+            .filter(IngestedArticle.id.in_(article_ids))
+        ):
             articles[art.id] = art
-    pending_count = (
-        session.query(MediaGenerationJob).filter(MediaGenerationJob.status == "pending").count()
+    status_rows = (
+        session.query(MediaGenerationJob.status, func.count(MediaGenerationJob.id))
+        .filter(MediaGenerationJob.status.in_(("pending", "running")))
+        .group_by(MediaGenerationJob.status)
+        .all()
     )
-    running_count = (
-        session.query(MediaGenerationJob).filter(MediaGenerationJob.status == "running").count()
-    )
+    status_counts = dict(status_rows)
+    pending_count = int(status_counts.get("pending", 0))
+    running_count = int(status_counts.get("running", 0))
     return {
         "total": total,
         "active_count": pending_count + running_count,
@@ -158,25 +167,32 @@ def tail_logs_for_media_job(
         )[:3]
 
     needles = [job_id, article_id]
-    matched: list[str] = []
+    matched: deque[str] = deque(maxlen=line_cap)
+    total_matches = 0
     for path in paths:
+        file_matches: deque[str] = deque(maxlen=line_cap)
+        file_match_count = 0
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                for raw_line in handle:
+                    for line in raw_line.splitlines():
+                        if any(n in line for n in needles if n):
+                            file_match_count += 1
+                            file_matches.append(line)
         except OSError:
             continue
-        for line in text.splitlines():
-            if any(n in line for n in needles if n):
-                matched.append(line)
-        if len(matched) >= line_cap:
+
+        matched.extend(file_matches)
+        total_matches += file_match_count
+        if total_matches >= line_cap:
             break
 
-    truncated = len(matched) > line_cap
-    if truncated:
-        matched = matched[-line_cap:]
+    matched_lines = list(matched)
+    truncated = total_matches > line_cap
     return {
-        "text": "\n".join(matched),
+        "text": "\n".join(matched_lines),
         "truncated": truncated,
         "path": str(paths[0]) if paths else None,
-        "matched_lines": len(matched),
+        "matched_lines": len(matched_lines),
         "log_files_scanned": [p.name for p in paths],
     }

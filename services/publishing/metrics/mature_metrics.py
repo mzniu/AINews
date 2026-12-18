@@ -7,9 +7,12 @@ from typing import Iterable, Sequence
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from loguru import logger
 
+from services.publishing.metrics.snapshot_store import metrics_query_mode
 from src.db.models.publishing import PublishJob
 from src.db.models.publishing_metrics import PublishPostMetricSnapshot
+from src.utils.shadow_reads import shadow_read_scope
 
 DEFAULT_HORIZONS = (24, 72)
 COUNT_METRICS = ("like", "comment", "share", "favorite", "follow")
@@ -68,7 +71,7 @@ def _metric_summary(rows: Sequence[PublishPostMetricSnapshot]) -> dict:
     }
 
 
-def _first_mature_snapshots(
+def _first_mature_snapshots_legacy(
     session: Session,
     *,
     platform: str,
@@ -94,9 +97,6 @@ def _first_mature_snapshots(
         jobs = jobs.filter(PublishJob.published_at < published_before)
 
     job_ids = [job.id for job in jobs.distinct().all()]
-    if not job_ids:
-        return []
-
     selected: list[PublishPostMetricSnapshot] = []
     for job_id in job_ids:
         job = session.get(PublishJob, job_id)
@@ -120,7 +120,106 @@ def _first_mature_snapshots(
     return selected
 
 
-def get_mature_platform_metrics(
+def _get_mature_platform_metrics_legacy(
+    session: Session,
+    *,
+    platforms: Iterable[str] | None,
+    horizons: Sequence[int],
+    published_after: datetime | None,
+    published_before: datetime | None,
+) -> dict[str, dict[str, dict]]:
+    selected_platforms = list(platforms or [])
+    if not selected_platforms:
+        selected_platforms = [
+            str(value)
+            for (value,) in session.query(PublishPostMetricSnapshot.platform)
+            .distinct()
+            .order_by(PublishPostMetricSnapshot.platform.asc())
+            .all()
+            if value
+        ]
+    result: dict[str, dict[str, dict]] = {}
+    for platform in selected_platforms:
+        result[platform] = {}
+        for horizon in horizons:
+            rows = _first_mature_snapshots_legacy(
+                session,
+                platform=platform,
+                horizon_hours=int(horizon),
+                published_after=published_after,
+                published_before=published_before,
+            )
+            result[platform][f"{int(horizon)}h"] = _metric_summary(rows)
+    return result
+
+
+def _first_mature_snapshots_by_platform(
+    session: Session,
+    *,
+    platforms: Sequence[str],
+    horizons: Sequence[int],
+    published_after: datetime | None,
+    published_before: datetime | None,
+) -> dict[tuple[str, int], list[PublishPostMetricSnapshot]]:
+    results = {
+        (platform, int(horizon)): []
+        for platform in platforms
+        for horizon in horizons
+    }
+    if not results:
+        return results
+
+    eligible_jobs = (
+        session.query(
+            PublishPostMetricSnapshot.job_id.label("job_id"),
+            PublishPostMetricSnapshot.platform.label("platform"),
+        )
+        .filter(PublishPostMetricSnapshot.platform.in_(platforms))
+        .distinct()
+        .subquery()
+    )
+    query = (
+        session.query(
+            PublishJob.id,
+            PublishJob.published_at,
+            eligible_jobs.c.platform,
+            PublishPostMetricSnapshot,
+        )
+        .join(eligible_jobs, eligible_jobs.c.job_id == PublishJob.id)
+        .join(PublishPostMetricSnapshot, PublishPostMetricSnapshot.job_id == PublishJob.id)
+        .filter(
+            PublishJob.status == "published",
+            PublishJob.published_at.isnot(None),
+        )
+    )
+    if published_after is not None:
+        query = query.filter(PublishJob.published_at >= published_after)
+    if published_before is not None:
+        query = query.filter(PublishJob.published_at < published_before)
+
+    selected: set[tuple[str, int, str]] = set()
+    rows = query.order_by(
+        PublishJob.id.asc(),
+        eligible_jobs.c.platform.asc(),
+        PublishPostMetricSnapshot.fetched_at.asc(),
+        PublishPostMetricSnapshot.id.asc(),
+    ).yield_per(500)
+    for job_id, published_at, platform, snapshot in rows:
+        if snapshot.fetched_at is None:
+            continue
+        for horizon in horizons:
+            horizon_hours = int(horizon)
+            key = (platform, horizon_hours, job_id)
+            if key in selected:
+                continue
+            maturity_at = published_at + timedelta(hours=horizon_hours)
+            if snapshot.fetched_at >= maturity_at:
+                selected.add(key)
+                results[(platform, horizon_hours)].append(snapshot)
+    return results
+
+
+def _get_mature_platform_metrics_batched(
     session: Session,
     *,
     platforms: Iterable[str] | None = None,
@@ -139,19 +238,57 @@ def get_mature_platform_metrics(
             .all()
             if value
         ]
-    result: dict[str, dict[str, dict]] = {}
+    selected_platforms = list(dict.fromkeys(selected_platforms))
+    metrics_by_platform = _first_mature_snapshots_by_platform(
+        session,
+        platforms=selected_platforms,
+        horizons=[int(horizon) for horizon in horizons],
+        published_after=published_after,
+        published_before=published_before,
+    )
+    result: dict[str, dict[str, dict]] = {platform: {} for platform in selected_platforms}
     for platform in selected_platforms:
-        result[platform] = {}
         for horizon in horizons:
-            rows = _first_mature_snapshots(
-                session,
-                platform=platform,
-                horizon_hours=int(horizon),
-                published_after=published_after,
-                published_before=published_before,
+            result[platform][f"{int(horizon)}h"] = _metric_summary(
+                metrics_by_platform.get((platform, int(horizon)), [])
             )
-            result[platform][f"{int(horizon)}h"] = _metric_summary(rows)
     return result
+
+
+def get_mature_platform_metrics(
+    session: Session,
+    *,
+    platforms: Iterable[str] | None = None,
+    horizons: Sequence[int] = DEFAULT_HORIZONS,
+    published_after: datetime | None = None,
+    published_before: datetime | None = None,
+) -> dict[str, dict[str, dict]]:
+    """Return mature metric summaries through the configured read path."""
+    mode = metrics_query_mode()
+    legacy_args = {
+        "platforms": list(platforms) if platforms is not None else None,
+        "horizons": horizons,
+        "published_after": published_after,
+        "published_before": published_before,
+    }
+    if mode == "off":
+        return _get_mature_platform_metrics_legacy(session, **legacy_args)
+
+    if mode == "shadow":
+        legacy = _get_mature_platform_metrics_legacy(session, **legacy_args)
+        try:
+            with shadow_read_scope(session) as can_compare:
+                if can_compare:
+                    batched = _get_mature_platform_metrics_batched(session, **legacy_args)
+                    if batched != legacy:
+                        logger.warning("mature metrics shadow response mismatch")
+        except Exception as exc:
+            logger.warning(
+                "mature metrics shadow candidate failed error_type={}",
+                type(exc).__name__,
+            )
+        return legacy
+    return _get_mature_platform_metrics_batched(session, **legacy_args)
 
 
 def get_pending_queue_stats(

@@ -30,6 +30,7 @@
             return;
         }
         if (!loc || !loc.pathname || loc.href === "about:blank") return;
+        notifyFrameActive(frame, frame.dataset.active === "1");
         const path = api.normalizePath(loc.pathname);
         if (!api.isShellPath(path)) {
             frame.dataset.stale = "1";
@@ -53,6 +54,14 @@
         showOnly(session.active);
     }
 
+    function notifyFrameActive(frame, active) {
+        if (!frame.contentWindow || !frame.getAttribute("src")) return;
+        frame.contentWindow.postMessage(
+            { type: "ainews-tab-visibility", active: Boolean(active) },
+            location.origin
+        );
+    }
+
     function ensureFrame(path) {
         let frame = frameEl(path);
         if (frame) return frame;
@@ -74,6 +83,7 @@
             frame.dataset.active = on ? "1" : "0";
             if (on) frame.removeAttribute("inert");
             else frame.setAttribute("inert", "");
+            notifyFrameActive(frame, on);
             if (on && frame.dataset.stale === "1") {
                 const tab = session.tabs.find(function (item) {
                     return item.path === path;

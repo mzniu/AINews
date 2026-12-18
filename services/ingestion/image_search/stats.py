@@ -1,44 +1,38 @@
 """Embedding coverage stats for health checks."""
 from __future__ import annotations
 
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from src.db.models.ingestion import ImageRelevanceEvaluation
 
 
 def image_embedding_stats(session: Session) -> dict[str, int]:
-    eligible = (
-        session.query(func.count(ImageRelevanceEvaluation.id))
-        .filter(ImageRelevanceEvaluation.relevance_grade.in_(("A", "B")))
-        .filter(ImageRelevanceEvaluation.local_path.isnot(None))
-        .filter(ImageRelevanceEvaluation.local_path != "")
-        .scalar()
-        or 0
+    eligible_path = (
+        ImageRelevanceEvaluation.local_path.isnot(None)
+        & (ImageRelevanceEvaluation.local_path != "")
     )
-    embedded = (
-        session.query(func.count(ImageRelevanceEvaluation.id))
-        .filter(ImageRelevanceEvaluation.relevance_grade.in_(("A", "B")))
-        .filter(ImageRelevanceEvaluation.embedded_at.isnot(None))
-        .scalar()
-        or 0
-    )
-    pending = (
-        session.query(func.count(ImageRelevanceEvaluation.id))
-        .filter(ImageRelevanceEvaluation.relevance_grade.in_(("A", "B")))
-        .filter(ImageRelevanceEvaluation.local_path.isnot(None))
-        .filter(ImageRelevanceEvaluation.local_path != "")
-        .filter(
-            or_(
-                ImageRelevanceEvaluation.embedded_at.is_(None),
-                ImageRelevanceEvaluation.search_text.is_(None),
+    eligible = ImageRelevanceEvaluation.relevance_grade.in_(("A", "B"))
+    row = session.query(
+        func.sum(case((eligible & eligible_path, 1), else_=0)),
+        func.sum(case((eligible & ImageRelevanceEvaluation.embedded_at.isnot(None), 1), else_=0)),
+        func.sum(
+            case(
+                (
+                    eligible
+                    & eligible_path
+                    & or_(
+                        ImageRelevanceEvaluation.embedded_at.is_(None),
+                        ImageRelevanceEvaluation.search_text.is_(None),
+                    ),
+                    1,
+                ),
+                else_=0,
             )
-        )
-        .scalar()
-        or 0
-    )
+        ),
+    ).one()
     return {
-        "eligible": int(eligible),
-        "embedded": int(embedded),
-        "pending": int(pending),
+        "eligible": int(row[0] or 0),
+        "embedded": int(row[1] or 0),
+        "pending": int(row[2] or 0),
     }

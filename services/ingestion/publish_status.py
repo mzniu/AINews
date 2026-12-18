@@ -14,14 +14,17 @@ def published_ingestion_ids(db: Session, article_ids: Iterable[str]) -> set[str]
     ids = [str(aid).strip() for aid in article_ids if str(aid or "").strip()]
     if not ids:
         return set()
-    rows = (
-        db.query(PublishJob.source_id)
-        .filter(
-            PublishJob.source_type == INGESTION_SOURCE_TYPE,
-            PublishJob.source_id.in_(ids),
-            PublishJob.status == "published",
+    published: set[str] = set()
+    for start in range(0, len(ids), 500):
+        rows = (
+            db.query(PublishJob.source_id)
+            .filter(
+                PublishJob.source_type == INGESTION_SOURCE_TYPE,
+                PublishJob.source_id.in_(ids[start : start + 500]),
+                PublishJob.status == "published",
+            )
+            .distinct()
+            .all()
         )
-        .distinct()
-        .all()
-    )
-    return {str(row.source_id) for row in rows if row.source_id}
+        published.update(str(row.source_id) for row in rows if row.source_id)
+    return published

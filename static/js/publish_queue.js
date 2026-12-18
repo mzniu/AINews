@@ -15,6 +15,11 @@
     let platformCatalog = [];
     let accountCatalog = [];
     let refreshTimer = null;
+    let shellTabActive = window.parent === window;
+    let initialized = false;
+    let initialLoadStarted = false;
+    let initialLoadPending = false;
+    let refreshAfterInitialLoad = false;
 
     function esc(text) {
         return String(text ?? '')
@@ -379,8 +384,7 @@
             const rows = groupQueueJobs(activeJobs);
             updateSummary(activeJobs);
             tbody.innerHTML = renderQueueRows(rows);
-            loadFailedJobs();
-            loadCommentRetries();
+            await Promise.all([loadFailedJobs(), loadCommentRetries()]);
         } catch (err) {
             tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">加载失败：${esc(err.message)}</td></tr>`;
         }
@@ -390,6 +394,43 @@
         if (window.publishPreviewOpen) return;
         loadQueue();
         checkHealth();
+    }
+
+    function setShellTabActive(active) {
+        const nextActive = Boolean(active);
+        if (shellTabActive === nextActive) return;
+        shellTabActive = nextActive;
+        if (!shellTabActive) {
+            if (refreshTimer) window.clearInterval(refreshTimer);
+            refreshTimer = null;
+            return;
+        }
+        if (!initialized) return;
+        if (!initialLoadStarted) {
+            startInitialLoad();
+            return;
+        }
+        if (initialLoadPending) {
+            refreshAfterInitialLoad = true;
+            return;
+        }
+        refreshQueueIfIdle();
+        if (!refreshTimer) refreshTimer = window.setInterval(refreshQueueIfIdle, 5000);
+    }
+
+    function startInitialLoad() {
+        if (!shellTabActive || initialLoadStarted) return;
+        initialLoadStarted = true;
+        initialLoadPending = true;
+        Promise.all([loadQueue(), checkHealth()]).then(() => {
+            initialLoadPending = false;
+            if (!shellTabActive) return;
+            if (refreshAfterInitialLoad) {
+                refreshAfterInitialLoad = false;
+                refreshQueueIfIdle();
+            }
+            if (!refreshTimer) refreshTimer = window.setInterval(refreshQueueIfIdle, 5000);
+        });
     }
 
     function openReschedule(jobId, title, scheduledAt, isArticleGroup) {
@@ -678,17 +719,22 @@
     }
 
     function init() {
+        initialized = true;
         bindEvents();
         bindPublishPreviewTitles(document.getElementById('queueTableBody'));
         bindPublishPreviewTitles(document.getElementById('commentRetryTableBody'));
         bindPublishPreviewTitles(document.getElementById('failedJobsTableBody'));
-        checkHealth();
-        loadQueue();
-        refreshTimer = window.setInterval(refreshQueueIfIdle, 5000);
+        startInitialLoad();
         window.addEventListener('beforeunload', () => {
             if (refreshTimer) window.clearInterval(refreshTimer);
         });
     }
+
+    window.addEventListener('message', (event) => {
+        if (event.origin !== window.location.origin || event.source !== window.parent) return;
+        if (event.data?.type !== 'ainews-tab-visibility') return;
+        setShellTabActive(event.data.active);
+    });
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);

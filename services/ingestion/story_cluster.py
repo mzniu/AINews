@@ -18,6 +18,9 @@ from src.db.models.ingestion import (
     StoryArticle,
     StoryAsset,
 )
+import os
+from loguru import logger
+from src.utils.shadow_reads import shadow_read_scope
 
 TITLE_NOISE = re.compile(
     r"(独家|刚刚|重磅|突发|首发|深度|原创|快讯|丨|｜|\||!|！|\?|？|…)"
@@ -218,18 +221,20 @@ def find_best_story_match(
         from services.ingestion.story_cluster_story_match import (
             collect_story_ids_from_articles,
             evaluate_article_vs_story,
-            load_story_members,
+            load_story_data,
         )
 
-        for story_id in collect_story_ids_from_articles(candidates):
-            story = session.get(Story, story_id)
+        story_ids = collect_story_ids_from_articles(candidates)
+        stories, members_by_story = load_story_data(
+            session,
+            story_ids,
+            max_members=int(story_cfg.get("max_members", 5)),
+        )
+        for story_id in story_ids:
+            story = stories.get(story_id)
             if story is None:
                 continue
-            members = load_story_members(
-                session,
-                story_id,
-                max_members=int(story_cfg.get("max_members", 5)),
-            )
+            members = members_by_story.get(story_id, [])
             if not members:
                 continue
             result = evaluate_article_vs_story(article, story, members, config=cfg)
@@ -368,26 +373,81 @@ def expand_story_assets(session: Session, story_id: str) -> int:
     if not member_ids:
         return 0
 
+    def load_batched_images() -> dict[str, list[tuple]]:
+        rows = []
+        for start in range(0, len(member_ids), 500):
+            chunk = member_ids[start : start + 500]
+            rows.extend(
+                session.query(
+                    ArticleImage.article_id,
+                    ArticleImage.original_url,
+                    ArticleImage.local_path,
+                    ArticleImage.download_status,
+                    ArticleImage.sort_order,
+                )
+                .filter(ArticleImage.article_id.in_(chunk))
+                .order_by(ArticleImage.article_id, ArticleImage.sort_order)
+                .all()
+            )
+        result: dict[str, list[tuple]] = {article_id: [] for article_id in member_ids}
+        for row in rows:
+            result[row.article_id].append(tuple(row))
+        return result
+
+    def load_legacy_images() -> dict[str, list[tuple]]:
+        result: dict[str, list[tuple]] = {}
+        for article_id in member_ids:
+            rows = (
+                session.query(
+                    ArticleImage.article_id,
+                    ArticleImage.original_url,
+                    ArticleImage.local_path,
+                    ArticleImage.download_status,
+                    ArticleImage.sort_order,
+                )
+                .filter_by(article_id=article_id)
+                .order_by(ArticleImage.sort_order)
+                .all()
+            )
+            result.setdefault(article_id, []).extend(tuple(row) for row in rows)
+        return result
+
+    mode = os.getenv("AINEWS_STORY_ASSET_BATCH_READS", "on").strip().lower()
+    if mode not in {"off", "shadow", "on"}:
+        mode = "on"
+    if mode == "off":
+        images_by_article = load_legacy_images()
+    elif mode == "shadow":
+        images_by_article = load_legacy_images()
+        try:
+            with shadow_read_scope(session) as can_compare:
+                if can_compare:
+                    batched_images = load_batched_images()
+                    if batched_images != images_by_article:
+                        logger.warning("story asset batch shadow mismatch story_id={}", story_id)
+        except Exception as exc:
+            logger.warning(
+                "story asset batch shadow candidate failed story_id={} error_type={}",
+                story_id,
+                type(exc).__name__,
+            )
+    else:
+        images_by_article = load_batched_images()
+
     seen_urls: Set[str] = set()
     added = 0
     sort_order = 0
     for article_id in member_ids:
-        images = (
-            session.query(ArticleImage)
-            .filter_by(article_id=article_id)
-            .order_by(ArticleImage.sort_order)
-            .all()
-        )
-        for image in images:
-            key = image.original_url.strip()
+        for _image_article_id, original_url, local_path, download_status, _sort_order in images_by_article[article_id]:
+            key = original_url.strip()
             if not key or key in seen_urls:
                 continue
             seen_urls.add(key)
             sort_order += 1
             payload = {
-                "original_url": image.original_url,
-                "local_path": image.local_path,
-                "download_status": image.download_status,
+                "original_url": original_url,
+                "local_path": local_path,
+                "download_status": download_status,
             }
             session.add(
                 StoryAsset(

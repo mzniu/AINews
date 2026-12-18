@@ -1,6 +1,11 @@
 import pytest
 
-from services.publishing.registry import PlatformNotFoundError, get_platform_config, list_platforms
+from services.publishing.registry import (
+    PlatformNotFoundError,
+    get_platform_config,
+    list_platforms,
+    platform_configs_by_id,
+)
 
 
 def test_list_platforms_includes_wechat():
@@ -25,3 +30,19 @@ def test_get_adapter_rejects_unknown_platform():
 
     with pytest.raises(PlatformNotFoundError):
         get_adapter("unknown_platform")
+
+
+def test_platform_config_index_preserves_first_matching_config():
+    configs = platform_configs_by_id(
+        {
+            "platforms": [
+                {"id": "douyin", "display_name": "First"},
+                {"id": "douyin", "display_name": "Second"},
+                {"id": "other", "display_name": "Other"},
+            ]
+        },
+        {"douyin"},
+    )
+    assert get_platform_config("douyin", platform_configs=configs)["display_name"] == "First"
+    with pytest.raises(PlatformNotFoundError):
+        get_platform_config("missing", platform_configs=configs)

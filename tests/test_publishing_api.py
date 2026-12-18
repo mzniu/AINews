@@ -52,6 +52,28 @@ def test_qr_start_accepts_enabled_douyin(client):
     assert resp.json().get("session_id")
 
 
+def test_qr_start_reuses_one_publishing_config_snapshot(client, monkeypatch):
+    from services.publishing import qr_login, registry
+
+    calls = []
+    original = registry.load_publishing_yaml
+
+    def counted_loader():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(registry, "load_publishing_yaml", counted_loader)
+    monkeypatch.setattr(qr_login, "load_publishing_yaml", counted_loader)
+    response = client.post(
+        "/api/publishing/accounts/qr-start",
+        json={"platform": "douyin", "purpose": "create"},
+    )
+
+    assert response.status_code == 200
+    assert response.json().get("session_id")
+    assert len(calls) == 1
+
+
 def test_list_jobs_total_and_multi_status_filter(client):
     from src.db.session import get_session_factory
     from src.db.models.publishing import PublishJob, PublisherAccount
@@ -89,6 +111,86 @@ def test_list_jobs_total_and_multi_status_filter(client):
 
     resp_pending = client.get("/api/publishing/jobs?status=pending&limit=10")
     assert resp_pending.json()["total"] == 2
+
+
+def test_list_jobs_reuses_one_publishing_config_snapshot(client, monkeypatch):
+    from services.publishing import registry
+    from src.db.engine import get_session_factory
+    from src.db.models.publishing import PublishJob, PublisherAccount
+
+    session = get_session_factory()()
+    session.add(
+        PublisherAccount(
+            id="config-acc",
+            platform="douyin",
+            platform_uid="config-dy",
+            session_path="data/publish/sessions/config-acc.enc",
+        )
+    )
+    session.flush()
+    session.add(
+        PublishJob(
+            id="config-job",
+            account_id="config-acc",
+            video_path="data/videos/config.mp4",
+            title="Config snapshot",
+            status="pending",
+        )
+    )
+    session.commit()
+    session.close()
+
+    calls = []
+    original = registry.load_publishing_yaml
+
+    def counted_loader():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(registry, "load_publishing_yaml", counted_loader)
+    response = client.get("/api/publishing/jobs")
+
+    assert response.status_code == 200
+    assert next(job for job in response.json()["jobs"] if job["id"] == "config-job")[
+        "platform_display_name"
+    ] == "抖音"
+    assert len(calls) == 1
+
+
+def test_accounts_reuse_one_publishing_config_snapshot(client, monkeypatch):
+    from services.publishing import registry
+    from src.db.engine import get_session_factory
+    from src.db.models.publishing import PublisherAccount
+
+    session = get_session_factory()()
+    for index, platform in enumerate(("douyin", "douyin", "wechat_channels")):
+        session.add(
+            PublisherAccount(
+                id=f"snapshot-account-{index}",
+                platform=platform,
+                platform_uid=f"snapshot-uid-{index}",
+                session_path=f"data/publish/sessions/snapshot-{index}.enc",
+            )
+        )
+    session.commit()
+    session.close()
+
+    calls = []
+    original = registry.load_publishing_yaml
+
+    def counted_loader():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(registry, "load_publishing_yaml", counted_loader)
+    response = client.get("/api/publishing/accounts")
+
+    assert response.status_code == 200
+    accounts = response.json()["accounts"]
+    assert len(accounts) == 3
+    assert all(account["can_publish"] is True for account in accounts)
+    assert sum(account["platform_display_name"] == "抖音" for account in accounts) == 2
+    assert len(calls) == 1
 
 
 def test_create_job_rejects_missing_video(client, tmp_path, monkeypatch):

@@ -21,6 +21,11 @@
     let selectedJobId = null;
     let filterArticleId = null;
     let refreshTimer = null;
+    let shellTabActive = window.parent === window;
+    let initialized = false;
+    let initialLoadPromise = null;
+    let initialLoadPending = false;
+    let refreshAfterInitialLoad = false;
     let jobsCache = [];
     let listOffset = 0;
     let listTotal = 0;
@@ -406,12 +411,56 @@
 
     function scheduleRefresh() {
         if (refreshTimer) clearInterval(refreshTimer);
-        if ($('autoRefreshCheck').checked) {
+        refreshTimer = null;
+        if (shellTabActive && $('autoRefreshCheck').checked) {
             refreshTimer = setInterval(() => {
                 loadList().catch(() => {});
                 loadWorkerHealth().catch(() => {});
             }, 4000);
         }
+    }
+
+    function setShellTabActive(active) {
+        const nextActive = Boolean(active);
+        if (shellTabActive === nextActive) return;
+        shellTabActive = nextActive;
+        if (!shellTabActive) {
+            if (refreshTimer) clearInterval(refreshTimer);
+            refreshTimer = null;
+            return;
+        }
+        if (!initialized) return;
+        if (!initialLoadPromise) {
+            startInitialLoad();
+            return;
+        }
+        if (initialLoadPending) {
+            refreshAfterInitialLoad = true;
+            return;
+        }
+        loadList().catch(() => {});
+        loadWorkerHealth().catch(() => {});
+        scheduleRefresh();
+    }
+
+    function startInitialLoad() {
+        if (initialLoadPromise || !shellTabActive) return;
+        initialLoadPending = true;
+        initialLoadPromise = Promise.all([loadWorkerHealth(), loadList()])
+            .then(() => {
+                initialLoadPending = false;
+                if (shellTabActive && refreshAfterInitialLoad) {
+                    refreshAfterInitialLoad = false;
+                    loadList().catch(() => {});
+                    loadWorkerHealth().catch(() => {});
+                }
+                scheduleRefresh();
+            })
+            .catch((err) => {
+                initialLoadPending = false;
+                initialLoadPromise = null;
+                alertError(err);
+            });
     }
 
     function initFromQuery() {
@@ -425,7 +474,14 @@
         }
     }
 
+    window.addEventListener('message', (event) => {
+        if (event.origin !== window.location.origin || event.source !== window.parent) return;
+        if (event.data?.type !== 'ainews-tab-visibility') return;
+        setShellTabActive(event.data.active);
+    });
+
     document.addEventListener('DOMContentLoaded', () => {
+        initialized = true;
         initFromQuery();
         $('refreshJobsBtn').addEventListener('click', () => loadList().catch(alertError));
         $('loadMoreJobsBtn').addEventListener('click', () => loadMore().catch(alertError));
@@ -433,10 +489,7 @@
         $('autoRefreshCheck').addEventListener('change', scheduleRefresh);
         $('refreshWorkerBtn')?.addEventListener('click', () => loadWorkerHealth().catch(alertError));
         $('restartWorkerBtn')?.addEventListener('click', () => restartWorker().catch(alertError));
-        loadWorkerHealth().catch(() => {});
-        loadList()
-            .then(scheduleRefresh)
-            .catch(alertError);
+        startInitialLoad();
     });
 
     function alertError(err) {

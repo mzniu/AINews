@@ -252,4 +252,122 @@ def test_routes_return_404_and_400(monkeypatch):
         kg_routes.knowledge_graph_merge("missing", kg_routes.MergeBody(into_id="also-missing"))
     assert bad.value.status_code in (404, 400)
 
+def test_knowledge_graph_batch_search_matches_legacy_and_reduces_queries(monkeypatch):
+    from services.knowledge_graph.query import search_nodes
+    from tests.kg_support import kg_session
 
+    session = kg_session()
+    _seed_kg_read_paths(session)
+    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "off")
+    legacy, legacy_count = _measure_kg_query_count(
+        session,
+        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
+    )
+    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "on")
+    batched, batch_count = _measure_kg_query_count(
+        session,
+        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
+    )
+    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "shadow")
+    shadow, _ = _measure_kg_query_count(
+        session,
+        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
+    )
+
+    assert batched == legacy == shadow
+    assert legacy_count >= 120
+    assert batch_count <= 8
+    session.close()
+
+def test_knowledge_graph_batch_neighbors_match_legacy(monkeypatch):
+    from services.knowledge_graph.query import neighbor_edges
+    from tests.kg_support import kg_session
+
+    session = kg_session()
+    node_id = _seed_kg_read_paths(session, node_count=40, edge_count=30)
+    responses = {}
+    counts = {}
+    for mode in ("off", "on", "shadow"):
+        monkeypatch.setenv("AINEWS_KG_BATCH_READS", mode)
+        neighbor, neighbor_count = _measure_kg_query_count(
+            session,
+            lambda: neighbor_edges(session, node_id, include_proposed=True),
+        )
+        responses[mode] = neighbor
+        counts[mode] = neighbor_count
+
+    assert responses["on"] == responses["off"] == responses["shadow"]
+    assert counts["on"] < counts["off"]
+    session.close()
+
+
+def _seed_kg_read_paths(session, *, node_count=120, edge_count=30):
+    from src.db.models.knowledge_graph import KgAlias, KgEdge, KgEdgeEvidence, KgNode
+    from tests.kg_support import make_article
+
+    nodes = [
+        KgNode(
+            id=f"read-node-{index:03}",
+            node_type="organization",
+            subtype="company",
+            canonical_name=(f"Needle company {index}" if index in (110, 118) else f"Company {index}"),
+            status="active",
+        )
+        for index in range(node_count)
+    ]
+    session.add_all(nodes)
+    session.flush()
+    session.add_all(
+        [
+            KgAlias(
+                id=f"read-alias-{index:03}",
+                node_id=nodes[index].id,
+                alias="needle alias" if index in (105, 115) else f"alias {index}",
+                source="extract",
+            )
+            for index in range(node_count)
+        ]
+    )
+    article = make_article(
+        session,
+        canonical_url="https://example.com/kg-read-path",
+        title="Evidence article",
+    )
+    for index in range(edge_count):
+        edge = KgEdge(
+            id=f"read-edge-{index:03}",
+            src_id=nodes[0].id,
+            dst_id=nodes[(index % (node_count - 1)) + 1].id,
+            relation=f"relation-{index}",
+            props_json="{}",
+            status=("rejected" if index % 7 == 0 else "proposed" if index % 3 == 0 else "accepted"),
+        )
+        session.add(edge)
+        if index % 2 == 0:
+            session.add(
+                KgEdgeEvidence(
+                    id=f"read-evidence-{index:03}",
+                    edge_id=edge.id,
+                    article_id=article.id,
+                    span=f"span {index}",
+                )
+            )
+    session.commit()
+    return nodes[0].id
+
+
+def _measure_kg_query_count(session, call):
+    from sqlalchemy import event
+
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(session.bind, "before_cursor_execute", capture)
+    try:
+        session.expunge_all()
+        response = call()
+    finally:
+        event.remove(session.bind, "before_cursor_execute", capture)
+    return response, sum(statement.lstrip().upper().startswith("SELECT") for statement in statements)

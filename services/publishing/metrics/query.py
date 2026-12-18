@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from services.publishing import registry
 from services.publishing.metrics.snapshot_store import get_latest_metrics_by_job_ids
 from services.publishing.registry import get_platform_config, PlatformNotFoundError
 from src.db.models.publishing import PublishJob, PublisherAccount
@@ -38,14 +39,22 @@ def list_published_posts(
     rows = query.offset(offset).limit(limit).all()
     job_ids = [job.id for job, _ in rows]
     latest = get_latest_metrics_by_job_ids(session, job_ids)
+    platform_configs = (
+        registry.platform_configs_by_id(
+            platform_ids={account.platform for _job, account in rows}
+        )
+        if rows
+        else {}
+    )
 
     items: list[dict] = []
     for job, account in rows:
         snap = latest.get(job.id)
         try:
-            platform_display_name = get_platform_config(account.platform).get(
-                "display_name", account.platform
-            )
+            platform_display_name = get_platform_config(
+                account.platform,
+                platform_configs=platform_configs,
+            ).get("display_name", account.platform)
         except PlatformNotFoundError:
             platform_display_name = account.platform
         items.append(_serialize_published_post(job, account, platform_display_name, snap))
@@ -178,6 +187,11 @@ def get_metrics_summary(
     rows = query.all()
     job_ids = [job.id for job, _ in rows]
     latest = get_latest_metrics_by_job_ids(session, job_ids)
+    platform_configs = (
+        registry.platform_configs_by_id(platform_ids={account.platform for _job, account in rows})
+        if rows
+        else {}
+    )
 
     totals = _empty_totals()
     totals["posts_total"] = len(rows)
@@ -188,7 +202,10 @@ def get_metrics_summary(
         plat = account.platform
         if plat not in platform_buckets:
             try:
-                display_name = get_platform_config(plat).get("display_name", plat)
+                display_name = get_platform_config(
+                    plat,
+                    platform_configs=platform_configs,
+                ).get("display_name", plat)
             except PlatformNotFoundError:
                 display_name = plat
             platform_buckets[plat] = {

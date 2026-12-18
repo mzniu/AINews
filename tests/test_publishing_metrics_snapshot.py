@@ -1,7 +1,7 @@
 """Tests for metrics snapshot persistence."""
 from datetime import date, datetime
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from services.publishing.metrics.adapters.base import PostMetricsItem
@@ -107,7 +107,7 @@ def test_upsert_metric_snapshot_persists_funnel_fields():
     assert row.profile_click_count == 3
 
 
-def test_get_latest_metrics_by_job_ids():
+def test_get_latest_metrics_by_job_ids(monkeypatch):
     session = _session()
     _seed_published_job(session)
     upsert_metric_snapshot(
@@ -126,7 +126,89 @@ def test_get_latest_metrics_by_job_ids():
         snapshot_date=date(2026, 8, 11),
         metrics=PostMetricsItem(platform_post_id="n1", view_count=20),
     )
+    session.query(PublishPostMetricSnapshot).filter_by(
+        job_id="job1", snapshot_date=date(2026, 8, 10)
+    ).one().fetched_at = datetime(2026, 8, 20, 12)
+    session.query(PublishPostMetricSnapshot).filter_by(
+        job_id="job1", snapshot_date=date(2026, 8, 11)
+    ).one().fetched_at = datetime(2026, 8, 11, 12)
     session.commit()
-    latest = get_latest_metrics_by_job_ids(session, ["job1"])
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(session.bind, "before_cursor_execute", capture)
+    try:
+        latest = get_latest_metrics_by_job_ids(session, ["job1"])
+    finally:
+        event.remove(session.bind, "before_cursor_execute", capture)
     assert latest["job1"].view_count == 20
     assert latest["job1"].snapshot_date == date(2026, 8, 11)
+    assert len(statements) == 1
+
+    expected_id = latest["job1"].id
+    for mode in ("off", "shadow", "on"):
+        monkeypatch.setenv("AINEWS_METRICS_QUERY_MODE", mode)
+        result = get_latest_metrics_by_job_ids(session, ["job1"])
+        assert result["job1"].id == expected_id
+
+
+def test_latest_metrics_batches_large_job_id_lists():
+    session = _session()
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(session.bind, "before_cursor_execute", capture)
+    try:
+        result = get_latest_metrics_by_job_ids(
+            session, [f"missing-{index}" for index in range(1001)]
+        )
+    finally:
+        event.remove(session.bind, "before_cursor_execute", capture)
+    assert result == {}
+    assert len(statements) == 3
+
+
+def test_latest_metrics_shadow_treats_two_missing_results_as_equal(monkeypatch):
+    from services.publishing.metrics import snapshot_store
+
+    class WarningCapture:
+        warnings = []
+
+        def warning(self, message, *args):
+            self.warnings.append((message, args))
+
+        def exception(self, *_args, **_kwargs):
+            raise AssertionError("unexpected shadow failure")
+
+    capture = WarningCapture()
+    monkeypatch.setattr(snapshot_store, "logger", capture)
+    monkeypatch.setenv("AINEWS_METRICS_QUERY_MODE", "shadow")
+
+    assert get_latest_metrics_by_job_ids(_session(), ["missing-job"]) == {}
+    assert capture.warnings == []
+
+
+def test_latest_metrics_shadow_candidate_failure_keeps_legacy_session_usable(monkeypatch):
+    from sqlalchemy import text
+
+    from services.publishing.metrics import snapshot_store
+
+    session = _session()
+    monkeypatch.setenv("AINEWS_METRICS_QUERY_MODE", "shadow")
+
+    def fail_inside_candidate(candidate_session, _job_ids):
+        candidate_session.execute(text("SELECT * FROM missing_shadow_candidate_table"))
+
+    monkeypatch.setattr(
+        snapshot_store,
+        "_get_latest_metrics_by_job_ids_batched",
+        fail_inside_candidate,
+    )
+
+    assert get_latest_metrics_by_job_ids(session, ["missing-job"]) == {}
+    assert session.is_active
+    assert session.query(PublishPostMetricSnapshot).count() == 0

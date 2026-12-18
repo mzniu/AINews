@@ -11,8 +11,9 @@ from src.db.models.publishing import PublishJob, QrLoginSession
 ACTIVE_QR_STATUSES = ("pending", "processing", "waiting_scan", "scanned")
 
 
-def load_stale_job_minutes() -> int:
-    defaults = load_publishing_yaml().get("defaults") or {}
+def load_stale_job_minutes(config_data: dict | None = None) -> int:
+    data = config_data if config_data is not None else load_publishing_yaml()
+    defaults = data.get("defaults") or {}
     configured = int(defaults.get("stale_job_minutes", 15))
     try:
         upload_sec = int(defaults.get("upload_timeout_sec", 600))
@@ -72,9 +73,14 @@ def recover_stale_publish_jobs(
     session: Session,
     *,
     stale_minutes: int | None = None,
+    config_data: dict | None = None,
 ) -> int:
     now = datetime.utcnow()
-    threshold = stale_minutes if stale_minutes is not None else load_stale_job_minutes()
+    threshold = (
+        stale_minutes
+        if stale_minutes is not None
+        else load_stale_job_minutes(config_data)
+    )
     cutoff = now - timedelta(minutes=threshold)
     updated = 0
     for job in session.query(PublishJob).filter_by(status="uploading").all():

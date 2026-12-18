@@ -75,6 +75,14 @@ from src.db.models.publishing import (
 )
 from src.utils.config import Config
 from src.utils.paths import resolve_data_path
+from services.publishing.registry import (
+    PlatformDisabledError,
+    PlatformNotFoundError,
+    get_platform_config,
+    list_platforms,
+    platform_configs_by_id,
+)
+from services.publishing import registry as publishing_registry
 
 router = APIRouter(prefix="/api/publishing", tags=["publishing"])
 
@@ -90,12 +98,20 @@ def get_db():
         session.close()
 
 
-def _job_to_response(job: PublishJob, account: PublisherAccount | None = None) -> PublishJobResponse:
+def _job_to_response(
+    job: PublishJob,
+    account: PublisherAccount | None = None,
+    *,
+    platform_configs: dict | None = None,
+) -> PublishJobResponse:
     platform = account.platform if account else None
     platform_display_name = None
     if platform:
         try:
-            platform_display_name = get_platform_config(platform).get("display_name", platform)
+            platform_display_name = get_platform_config(
+                platform,
+                platform_configs=platform_configs,
+            ).get("display_name", platform)
         except PlatformNotFoundError:
             platform_display_name = platform
     return PublishJobResponse(
@@ -136,13 +152,20 @@ async def get_platforms():
 @router.get("/accounts")
 async def get_accounts(db: Session = Depends(get_db)):
     rows = db.query(PublisherAccount).order_by(PublisherAccount.created_at.desc()).all()
+    publishing_config = publishing_registry.load_publishing_yaml()
+    platform_configs = publishing_registry.platform_configs_by_id(
+        publishing_config,
+        {row.platform for row in rows if row.platform},
+    )
     accounts = []
     for row in rows:
         try:
-            cfg = get_platform_config(row.platform)
+            cfg = get_platform_config(row.platform, platform_configs=platform_configs)
             platform_display_name = cfg.get("display_name", row.platform)
+            can_publish = bool((cfg.get("capabilities") or {}).get("video_publish"))
         except PlatformNotFoundError:
             platform_display_name = row.platform
+            can_publish = False
         accounts.append(
             {
                 "id": row.id,
@@ -151,7 +174,7 @@ async def get_accounts(db: Session = Depends(get_db)):
                 "nickname": row.nickname,
                 "avatar_url": row.avatar_url,
                 "status": row.status,
-                "can_publish": can_video_publish(row.platform),
+                "can_publish": can_publish,
                 "last_login_at": row.last_login_at,
                 "last_publish_at": row.last_publish_at,
             }
@@ -161,13 +184,15 @@ async def get_accounts(db: Session = Depends(get_db)):
 
 @router.post("/accounts/qr-start", response_model=QrStartResponse)
 async def qr_start(body: QrStartRequest, db: Session = Depends(get_db)):
+    config_data = publishing_registry.load_publishing_yaml()
+    platform_configs = platform_configs_by_id(config_data, {body.platform})
     try:
-        cfg = get_platform_config(body.platform)
+        cfg = get_platform_config(body.platform, platform_configs=platform_configs)
     except PlatformNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not cfg.get("enabled", False):
         raise HTTPException(status_code=400, detail=f"平台未启用: {body.platform}")
-    if not can_account_login(body.platform):
+    if not can_account_login(body.platform, platform_config=cfg):
         raise HTTPException(status_code=400, detail="该平台暂不支持账号登录")
     if body.purpose == "refresh" and not body.account_id:
         raise HTTPException(status_code=400, detail="refresh 需要 account_id")
@@ -176,6 +201,7 @@ async def qr_start(body: QrStartRequest, db: Session = Depends(get_db)):
         platform=body.platform,
         purpose=body.purpose,
         account_id=body.account_id,
+        config_data=config_data,
     )
     return QrStartResponse(session_id=row.id)
 
@@ -371,7 +397,8 @@ async def list_jobs(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    recover_stale_publish_jobs(db)
+    publishing_config = publishing_registry.load_publishing_yaml()
+    recover_stale_publish_jobs(db, config_data=publishing_config)
     query = db.query(PublishJob).order_by(PublishJob.created_at.desc())
     query = _apply_publish_job_status_filter(query, status)
     if comment_status:
@@ -387,9 +414,26 @@ async def list_jobs(
             .filter(PublisherAccount.id.in_(account_ids))
             .all()
         }
+    platform_ids = {
+        account.platform
+        for account in account_map.values()
+        if account.platform
+    }
+    platform_configs = (
+        publishing_registry.platform_configs_by_id(publishing_config, platform_ids)
+        if platform_ids
+        else None
+    )
     return {
         "success": True,
-        "jobs": [_job_to_response(row, account_map.get(row.account_id)) for row in rows],
+        "jobs": [
+            _job_to_response(
+                row,
+                account_map.get(row.account_id),
+                platform_configs=platform_configs,
+            )
+            for row in rows
+        ],
         "total": total,
     }
 

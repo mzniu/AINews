@@ -5,8 +5,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from services.publishing.metrics.adapters.base import PostMetricsItem
-from services.publishing.metrics.query import get_metrics_summary
+from services.publishing.metrics.query import get_metrics_summary, list_published_posts
 from services.publishing.metrics.snapshot_store import upsert_metric_snapshot
+from services.publishing import registry
 from src.db.engine import Base
 from src.db.models.publishing import PublishJob, PublisherAccount
 from src.db.models import publishing_metrics  # noqa: F401
@@ -118,3 +119,52 @@ def test_get_metrics_summary_filters_platform():
     session.commit()
     summary = get_metrics_summary(session, platform="kuaishou", days=30)
     assert summary["totals"]["posts_total"] == 0
+
+
+def test_published_post_queries_load_yaml_once_per_request(monkeypatch):
+    session = _session()
+    session.add(
+        PublisherAccount(
+            id="acc-config",
+            platform="douyin",
+            nickname="账号",
+            platform_uid="config-uid",
+            session_path="data/publish/sessions/config.enc",
+        )
+    )
+    session.flush()
+    session.add(
+        PublishJob(
+            id="job-config",
+            account_id="acc-config",
+            video_path="data/videos/config.mp4",
+            title="配置读取次数",
+            status="published",
+            published_at=datetime.utcnow(),
+        )
+    )
+    session.commit()
+    calls = []
+    display_name = ["抖音展示名"]
+
+    def load_config():
+        calls.append(1)
+        return {"platforms": [{"id": "douyin", "display_name": display_name[0]}]}
+
+    monkeypatch.setattr(registry, "load_publishing_yaml", load_config)
+    posts, total = list_published_posts(session, days=None)
+    assert total == 1
+    assert posts[0]["platform_display_name"] == "抖音展示名"
+    assert len(calls) == 1
+
+    display_name[0] = "热更新后的名称"
+    calls.clear()
+    updated_posts, _ = list_published_posts(session, days=None)
+    assert updated_posts[0]["platform_display_name"] == "热更新后的名称"
+    assert len(calls) == 1
+
+    calls.clear()
+    summary = get_metrics_summary(session, days=None)
+    assert summary["totals"]["posts_total"] == 1
+    assert summary["by_platform"][0]["platform_display_name"] == "热更新后的名称"
+    assert len(calls) == 1

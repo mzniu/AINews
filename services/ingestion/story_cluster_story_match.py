@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.orm import Session
+from loguru import logger
 
 from services.ingestion.story_cluster import load_keywords
 from services.ingestion.story_cluster_scoring import PairMatchResult, evaluate_pair_match
 from src.db.models.ingestion import IngestedArticle, Story, StoryArticle
+from src.utils.shadow_reads import shadow_read_scope
 
 
 @dataclass
@@ -106,6 +109,139 @@ def load_story_members(
         if row is not None:
             members.append(row)
     return members
+
+
+def load_story_data_batch(
+    session: Session,
+    story_ids: list[str],
+    *,
+    max_members: int = 5,
+) -> tuple[dict[str, Story], dict[str, list[IngestedArticle]]]:
+    """Load stories and their ordered, capped members with batched SQL."""
+    ordered_story_ids = list(dict.fromkeys(story_ids))
+    result = {story_id: [] for story_id in ordered_story_ids}
+    if not ordered_story_ids:
+        return {}, result
+
+    batch_size = 500
+    stories: dict[str, Story] = {}
+    links_by_story: dict[str, list[StoryArticle]] = {
+        story_id: [] for story_id in ordered_story_ids
+    }
+    for start in range(0, len(ordered_story_ids), batch_size):
+        chunk = ordered_story_ids[start : start + batch_size]
+        stories.update(
+            {
+                story.id: story
+                for story in session.query(Story).filter(Story.id.in_(chunk)).all()
+            }
+        )
+        links = (
+            session.query(StoryArticle)
+            .filter(StoryArticle.story_id.in_(chunk))
+            .order_by(StoryArticle.story_id, StoryArticle.similarity_score.desc())
+            .all()
+        )
+        for link in links:
+            links_by_story[link.story_id].append(link)
+
+    capped_ids: dict[str, list[str]] = {}
+    all_article_ids: list[str] = []
+    member_limit = max(1, max_members)
+    for story_id in ordered_story_ids:
+        story = stories.get(story_id)
+        ordered_ids: list[str] = []
+        if story and story.primary_article_id:
+            ordered_ids.append(story.primary_article_id)
+        for link in links_by_story[story_id]:
+            if link.article_id not in ordered_ids:
+                ordered_ids.append(link.article_id)
+        selected_ids = ordered_ids[:member_limit]
+        capped_ids[story_id] = selected_ids
+        all_article_ids.extend(selected_ids)
+
+    article_map: dict[str, IngestedArticle] = {}
+    distinct_article_ids = list(dict.fromkeys(all_article_ids))
+    for start in range(0, len(distinct_article_ids), batch_size):
+        chunk = distinct_article_ids[start : start + batch_size]
+        article_map.update(
+            {
+                article.id: article
+                for article in session.query(IngestedArticle)
+                .filter(IngestedArticle.id.in_(chunk))
+                .all()
+            }
+        )
+
+    for story_id, selected_ids in capped_ids.items():
+        result[story_id] = [
+            article_map[article_id]
+            for article_id in selected_ids
+            if article_id in article_map
+        ]
+    return stories, result
+
+
+def _load_story_data_legacy(
+    session: Session,
+    story_ids: list[str],
+    *,
+    max_members: int,
+) -> tuple[dict[str, Story], dict[str, list[IngestedArticle]]]:
+    stories: dict[str, Story] = {}
+    members: dict[str, list[IngestedArticle]] = {}
+    for story_id in dict.fromkeys(story_ids):
+        story = session.get(Story, story_id)
+        if story is None:
+            continue
+        stories[story_id] = story
+        members[story_id] = load_story_members(
+            session,
+            story_id,
+            max_members=max_members,
+        )
+    return stories, members
+
+
+def story_match_batch_mode() -> str:
+    mode = os.getenv("AINEWS_STORY_MATCH_BATCH_READS", "on").strip().lower()
+    return mode if mode in {"off", "shadow", "on"} else "on"
+
+
+def load_story_data(
+    session: Session,
+    story_ids: list[str],
+    *,
+    max_members: int = 5,
+) -> tuple[dict[str, Story], dict[str, list[IngestedArticle]]]:
+    """Load matching story data with an opt-in legacy rollback and shadow mode."""
+    mode = story_match_batch_mode()
+    if mode == "off":
+        return _load_story_data_legacy(session, story_ids, max_members=max_members)
+
+    if mode == "shadow":
+        legacy = _load_story_data_legacy(session, story_ids, max_members=max_members)
+        try:
+            with shadow_read_scope(session) as can_compare:
+                if can_compare:
+                    batched = load_story_data_batch(session, story_ids, max_members=max_members)
+                    mismatches = 0
+                    if set(batched[0]) != set(legacy[0]):
+                        mismatches += len(set(batched[0]) ^ set(legacy[0])) or 1
+                    for story_id in set(batched[1]) | set(legacy[1]):
+                        batched_ids = [row.id for row in batched[1].get(story_id, [])]
+                        legacy_ids = [row.id for row in legacy[1].get(story_id, [])]
+                        if batched_ids != legacy_ids:
+                            mismatches += 1
+                    if mismatches:
+                        logger.warning("story member batch shadow mismatches={}", mismatches)
+        except Exception as exc:
+            logger.warning(
+                "story member batch shadow candidate failed error_type={}",
+                type(exc).__name__,
+            )
+        return legacy
+    return load_story_data_batch(session, story_ids, max_members=max_members)
 
 
 def evaluate_article_vs_story(

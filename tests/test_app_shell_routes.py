@@ -51,6 +51,8 @@ def test_app_shell_script_keeps_frames_without_hidden_attribute():
         "contentWindow === event.source",
         "dataset.stale",
         "inert",
+        "notifyFrameActive",
+        "ainews-tab-visibility",
         "setActivePath",
         "caches.delete",
         "_refresh",

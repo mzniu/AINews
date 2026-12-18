@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 import src.db.engine as engine_mod
 from src.db.engine import get_session_factory, init_db
@@ -139,6 +140,43 @@ def test_image_assets_summary_scoped_to_active_industry(asset_client):
     assert summary["by_grade"]["D"] == 1
 
 
+def test_image_asset_summary_counts_null_and_question_mark_grades(asset_client):
+    session = get_session_factory()()
+    session.add_all(
+        [
+            ImageRelevanceEvaluation(
+                id="ev-null-grade",
+                article_id="art-chip",
+                source_type="article_image",
+                source_id="img-null-grade",
+                original_url="https://cdn.example/null-grade.jpg",
+                relevance_score=1,
+                relevance_grade=None,
+                scorer_version="1.0",
+            ),
+            ImageRelevanceEvaluation(
+                id="ev-question-grade",
+                article_id="art-chip",
+                source_type="article_image",
+                source_id="img-question-grade",
+                original_url="https://cdn.example/question-grade.jpg",
+                relevance_score=1,
+                relevance_grade="?",
+                scorer_version="1.0",
+            ),
+        ]
+    )
+    session.commit()
+    session.close()
+
+    response = asset_client.get("/api/ingestion/image-assets/summary")
+
+    assert response.status_code == 200
+    summary = response.json()["summary"]
+    assert summary["total_evaluated"] == 4
+    assert summary["by_grade"]["?"] == 1
+
+
 def test_list_image_assets_search_and_grade(asset_client):
     resp = asset_client.get("/api/ingestion/image-assets", params={"q": "GPU"})
     assert resp.status_code == 200
@@ -152,6 +190,26 @@ def test_list_image_assets_search_and_grade(asset_client):
     assert resp2.status_code == 200
     assert resp2.json()["total"] == 1
     assert resp2.json()["items"][0]["relevance_grade"] == "D"
+
+
+def test_default_image_asset_list_reuses_summary_for_total(asset_client):
+    engine = engine_mod.get_engine()
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        response = asset_client.get("/api/ingestion/image-assets")
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total"] == payload["summary"]["total_evaluated"] == 2
+    assert payload["summary"]["articles_with_evals"] == 1
+    assert len(statements) == 3
 
 
 def test_similarity_sort_rejects_pagination(asset_client):

@@ -5,11 +5,18 @@ import json
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from src.db.engine import Base
-from src.db.models.ingestion import ArticleImage, IngestedArticle, IngestionSource, Story, StoryAsset
+from src.db.models.ingestion import (
+    ArticleImage,
+    IngestedArticle,
+    IngestionSource,
+    Story,
+    StoryArticle,
+    StoryAsset,
+)
 from services.ingestion.story_cluster import (
     assign_article_to_story,
     expand_story_assets,
@@ -163,6 +170,121 @@ def test_expand_story_assets_dedupes_images(session):
     session.commit()
     assert count == 2
     assert session.query(StoryAsset).filter_by(story_id=story_id).count() == 2
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "on"])
+def test_expand_story_assets_loads_member_images_in_one_query(session, monkeypatch, mode):
+    monkeypatch.setenv("AINEWS_STORY_ASSET_BATCH_READS", mode)
+    articles = [
+        _article(session, title=f"Story member {index}", url_suffix=f"batch-{index}")
+        for index in range(10)
+    ]
+    story_id = merge_articles_into_story(session, [article.id for article in articles])
+    for index, article in enumerate(articles):
+        session.add_all(
+            [
+                ArticleImage(
+                    article_id=article.id,
+                    original_url=(
+                        " https://example.test/shared.jpg"
+                        if index == 1
+                        else "https://example.test/shared.jpg"
+                    ),
+                    local_path=f"data/shared-{index}.jpg",
+                    download_status="ok",
+                    sort_order=0,
+                ),
+                ArticleImage(
+                    article_id=article.id,
+                    original_url=f"https://example.test/member-{index}.jpg",
+                    local_path=f"data/member-{index}.jpg",
+                    download_status="failed" if index % 2 else "ok",
+                    sort_order=1,
+                ),
+                ArticleImage(
+                    article_id=article.id,
+                    original_url="",
+                    local_path=None,
+                    download_status="pending",
+                    sort_order=2,
+                ),
+            ]
+        )
+    session.add(
+        ArticleImage(
+            article_id=articles[0].id,
+            original_url="https://example.test/equal-sort-order.jpg",
+            local_path="data/equal-sort-order.jpg",
+            download_status="ok",
+            sort_order=1,
+        )
+    )
+    session.commit()
+
+    # Capture the legacy per-article query order before measuring the batched
+    # implementation. StoryArticle and equal sort_order rows keep their
+    # database-returned order, just as the previous implementation did.
+    member_ids = [
+        row.article_id
+        for row in session.query(StoryArticle).filter_by(story_id=story_id).all()
+    ]
+    legacy_expected = []
+    seen_urls = set()
+    for article_id in member_ids:
+        images = (
+            session.query(ArticleImage)
+            .filter_by(article_id=article_id)
+            .order_by(ArticleImage.sort_order)
+            .all()
+        )
+        for image in images:
+            key = image.original_url.strip()
+            if not key or key in seen_urls:
+                continue
+            seen_urls.add(key)
+            legacy_expected.append(
+                (
+                    article_id,
+                    image.original_url,
+                    image.local_path,
+                    image.download_status,
+                )
+            )
+
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        normalized = statement.lstrip().upper()
+        if normalized.startswith("SELECT") and "FROM ARTICLE_IMAGES" in normalized:
+            statements.append(statement)
+
+    event.listen(session.bind, "before_cursor_execute", capture)
+    try:
+        count = expand_story_assets(session, story_id)
+        session.commit()
+    finally:
+        event.remove(session.bind, "before_cursor_execute", capture)
+
+    assets = (
+        session.query(StoryAsset)
+        .filter_by(story_id=story_id, asset_type="image")
+        .order_by(StoryAsset.sort_order)
+        .all()
+    )
+    assert count == 12
+    expected_image_selects = {"off": len(member_ids), "shadow": len(member_ids) + 1, "on": 1}
+    assert len(statements) == expected_image_selects[mode]
+    assert [asset.sort_order for asset in assets] == list(range(1, 13))
+    actual = [
+        (
+            asset.source_article_id,
+            json.loads(asset.payload_json)["original_url"],
+            json.loads(asset.payload_json)["local_path"],
+            json.loads(asset.payload_json)["download_status"],
+        )
+        for asset in assets
+    ]
+    assert actual == legacy_expected
 
 
 def test_score_pair_prefers_matching_theme(session):

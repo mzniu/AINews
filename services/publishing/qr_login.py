@@ -7,8 +7,13 @@ from loguru import logger
 from sqlalchemy.orm import Session, sessionmaker
 
 from services.publishing.browser_lock import BrowserLockTimeout
-from services.publishing.adapters.base import QrLoginContext
-from services.publishing.registry import get_adapter, get_platform_config, load_publishing_yaml
+from services.publishing.adapters.base import PlatformAdapter, QrLoginContext
+from services.publishing.registry import (
+    get_adapter,
+    get_platform_config,
+    load_publishing_yaml,
+    platform_configs_by_id,
+)
 from src.db.models.publishing import PublisherAccount, QrLoginSession
 from src.utils.config import Config
 
@@ -26,9 +31,15 @@ def process_qr_session(session_factory: sessionmaker, session_id: str) -> None:
         account_id = row.account_id
 
     try:
-        cfg = get_platform_config(platform)
-        defaults = load_publishing_yaml().get("defaults") or {}
-        adapter = get_adapter(platform)
+        config_data = load_publishing_yaml()
+        platform_configs = platform_configs_by_id(config_data, {platform})
+        cfg = get_platform_config(platform, platform_configs=platform_configs)
+        defaults = config_data.get("defaults") or {}
+        adapter = get_adapter(
+            platform,
+            platform_configs=platform_configs,
+            defaults=defaults,
+        )
         qr_dir = Config.DATA_DIR / "publish" / "qr"
         ctx = QrLoginContext(
             session_id=session_id,
@@ -53,6 +64,7 @@ def process_qr_session(session_factory: sessionmaker, session_id: str) -> None:
                     account_info=result.account_info,
                     storage_state_json=result.storage_state_json,
                     qr_session_id=session_id,
+                    adapter=adapter,
                 )
                 row.status = "confirmed"
                 row.account_id = account.id
@@ -91,6 +103,7 @@ def _upsert_account(
     account_info,
     storage_state_json: bytes,
     qr_session_id: str | None = None,
+    adapter: PlatformAdapter | None = None,
 ) -> PublisherAccount:
     from services.publishing.browser_profile import (
         BROWSER_PROFILE_VERSION,
@@ -122,8 +135,8 @@ def _upsert_account(
         session.flush()
 
     session_path = Config.DATA_DIR / "publish" / "sessions" / f"{account.id}.enc"
-    adapter = get_adapter(platform)
-    adapter.persist_storage_state(session_path, storage_state_json)
+    active_adapter = adapter or get_adapter(platform)
+    active_adapter.persist_storage_state(session_path, storage_state_json)
     account.session_path = f"data/publish/sessions/{account.id}.enc"
     if qr_session_id and is_new:
         promote_pending_profile(pending_profile_key(qr_session_id), account.id)
@@ -144,8 +157,10 @@ def create_qr_session(
     platform: str,
     purpose: str = "create",
     account_id: str | None = None,
+    config_data: dict | None = None,
 ) -> QrLoginSession:
-    defaults = load_publishing_yaml().get("defaults") or {}
+    active_config = config_data if config_data is not None else load_publishing_yaml()
+    defaults = active_config.get("defaults") or {}
     qr_timeout = int(defaults.get("qr_timeout_sec", 120))
     row = QrLoginSession(
         platform=platform,

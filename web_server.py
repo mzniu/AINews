@@ -90,6 +90,7 @@ from api.routes.premium_video_routes import router as premium_video_router
 from api.routes.media_agent_routes import router as media_agent_router
 from src.utils.config import Config
 from src.utils.uvicorn_workers import effective_uvicorn_workers
+from src.utils.performance_metrics import PerformanceMetricsMiddleware
 
 # 创建FastAPI应用
 app = FastAPI(
@@ -108,6 +109,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(PerformanceMetricsMiddleware)
 
 # 挂载静态文件
 app.mount("/static", StaticFiles(directory=str(Config.ROOT_DIR / "static")), name="static")

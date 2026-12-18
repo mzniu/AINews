@@ -334,6 +334,16 @@ def init_db(database_url: str | None = None) -> None:
     from src.db.channels_schema import ensure_channels_columns
 
     ensure_channels_columns(_engine)
+    if is_sqlite_url(_engine.url):
+        from src.db.performance_indexes import ensure_sqlite_performance_indexes
+        from loguru import logger
+
+        try:
+            ensure_sqlite_performance_indexes(_engine)
+        except Exception as exc:
+            # Optional read-path indexes must not keep an otherwise usable
+            # SQLite database from starting. A later startup can retry them.
+            logger.exception("SQLite performance index migration failed: {}", exc)
 
 
 @contextmanager
