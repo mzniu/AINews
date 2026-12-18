@@ -111,17 +111,17 @@ def load_story_members(
     return members
 
 
-def load_story_data_batch(
+def _load_story_data_batch_details(
     session: Session,
     story_ids: list[str],
     *,
     max_members: int = 5,
-) -> tuple[dict[str, Story], dict[str, list[IngestedArticle]]]:
-    """Load stories and their ordered, capped members with batched SQL."""
+) -> tuple[dict[str, Story], dict[str, list[IngestedArticle]], set[str]]:
+    """Load batched members and identify stories whose score ties need legacy ordering."""
     ordered_story_ids = list(dict.fromkeys(story_ids))
     result = {story_id: [] for story_id in ordered_story_ids}
     if not ordered_story_ids:
-        return {}, result
+        return {}, result, set()
 
     batch_size = 500
     stories: dict[str, Story] = {}
@@ -148,12 +148,25 @@ def load_story_data_batch(
     capped_ids: dict[str, list[str]] = {}
     all_article_ids: list[str] = []
     member_limit = max(1, max_members)
+    tied_story_ids: set[str] = set()
     for story_id in ordered_story_ids:
         story = stories.get(story_id)
         ordered_ids: list[str] = []
         if story and story.primary_article_id:
             ordered_ids.append(story.primary_article_id)
-        for link in links_by_story[story_id]:
+        story_links = links_by_story[story_id]
+        # The legacy per-story query orders only by score. When equal scores
+        # appear near the member cap, SQL may return tied rows in a different
+        # order in the batched query. Re-run that story through the legacy
+        # query below so representative selection keeps its original ordering.
+        seen_scores = set()
+        for link in story_links[: member_limit + 2]:
+            score = link.similarity_score
+            if score in seen_scores:
+                tied_story_ids.add(story_id)
+                break
+            seen_scores.add(score)
+        for link in story_links:
             if link.article_id not in ordered_ids:
                 ordered_ids.append(link.article_id)
         selected_ids = ordered_ids[:member_limit]
@@ -179,7 +192,28 @@ def load_story_data_batch(
             for article_id in selected_ids
             if article_id in article_map
         ]
-    return stories, result
+    return stories, result, tied_story_ids
+
+
+def load_story_data_batch(
+    session: Session,
+    story_ids: list[str],
+    *,
+    max_members: int = 5,
+) -> tuple[dict[str, Story], dict[str, list[IngestedArticle]]]:
+    """Load stories and their ordered, capped members with batched SQL."""
+    stories, members_by_story, tied_story_ids = _load_story_data_batch_details(
+        session,
+        story_ids,
+        max_members=max_members,
+    )
+    for story_id in tied_story_ids:
+        members_by_story[story_id] = load_story_members(
+            session,
+            story_id,
+            max_members=max_members,
+        )
+    return stories, members_by_story
 
 
 def _load_story_data_legacy(

@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
+from services.ingestion import story_cluster_story_match
 from services.ingestion.story_cluster import assign_article_to_story
 from services.ingestion.story_cluster_config import load_story_cluster_config
 from services.ingestion.story_cluster_scoring import evaluate_pair_match
@@ -207,7 +208,7 @@ def test_batched_story_members_match_legacy_order_and_limit(session, monkeypatch
             StoryArticle(story_id=story_with_primary.id, article_id="missing-article", similarity_score=1.0),
             StoryArticle(story_id=story_with_primary.id, article_id=omitted.id, similarity_score=0.7),
             StoryArticle(story_id=story_without_primary.id, article_id=fallback_primary.id, similarity_score=0.8),
-            StoryArticle(story_id=story_without_primary.id, article_id=fallback_related.id, similarity_score=0.8),
+            StoryArticle(story_id=story_without_primary.id, article_id=fallback_related.id, similarity_score=0.7),
         ]
     )
     session.commit()
@@ -261,6 +262,60 @@ def test_batched_story_members_empty_input_does_not_query(session):
     assert stories == {}
     assert members_by_story == {}
     assert statements == []
+
+
+def test_batched_story_members_reuses_legacy_order_for_score_ties(session, monkeypatch):
+    primary = _article(session, title="Primary", suffix="tie-primary")
+    tied_first = _article(session, title="First tied member", suffix="tie-first")
+    tied_second = _article(session, title="Second tied member", suffix="tie-second")
+    story = Story(
+        canonical_title="Tied story",
+        primary_article_id=primary.id,
+        topic_keywords_json="[]",
+    )
+    session.add(story)
+    session.flush()
+    session.add_all(
+        [
+            StoryArticle(story_id=story.id, article_id=primary.id, similarity_score=1.0),
+            StoryArticle(story_id=story.id, article_id=tied_first.id, similarity_score=0.8),
+            StoryArticle(story_id=story.id, article_id=tied_second.id, similarity_score=0.8),
+        ]
+    )
+    session.commit()
+    expected = [row.id for row in load_story_members(session, story.id, max_members=2)]
+    session.expunge_all()
+    monkeypatch.setenv("AINEWS_STORY_MATCH_BATCH_READS", "on")
+
+    original_batch = story_cluster_story_match._load_story_data_batch_details
+    legacy_calls = []
+
+    def reverse_batched_members(*args, **kwargs):
+        stories, members, tied_story_ids = original_batch(*args, **kwargs)
+        members[story.id] = list(reversed(members[story.id]))
+        return stories, members, tied_story_ids
+
+    original_legacy_loader = story_cluster_story_match.load_story_members
+
+    def observe_legacy_order(*args, **kwargs):
+        legacy_calls.append(args[1])
+        return original_legacy_loader(*args, **kwargs)
+
+    monkeypatch.setattr(
+        story_cluster_story_match,
+        "_load_story_data_batch_details",
+        reverse_batched_members,
+    )
+    monkeypatch.setattr(
+        story_cluster_story_match,
+        "load_story_members",
+        observe_legacy_order,
+    )
+
+    _stories, members_by_story = load_story_data(session, [story.id], max_members=2)
+
+    assert legacy_calls == [story.id]
+    assert [row.id for row in members_by_story[story.id]] == expected
 
 
 def test_story_member_shadow_candidate_failure_returns_legacy(session, monkeypatch):
