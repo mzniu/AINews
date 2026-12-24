@@ -1,0 +1,868 @@
+(function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const state = { settings: null, providers: [], targets: [], runs: [], activePanel: 'overview', shellActive: true, pollTimer: null, statusTimer: null };
+    const PROVIDERS = { anydata: 'AnyData', tikhub: 'TikHub' };
+    const STATUSES = { pending: '排队中', running: '运行中', succeeded: '完成', failed: '失败', budget_blocked: '限额阻止', cancelled: '已取消' };
+    const KINDS = { account: '账号跟踪', keyword: '关键词搜索', account_resolve: '账号查询', video_detail: '单条作品详情' };
+    KINDS.video_download = '单条视频下载';
+    const METRICS = { likes: '点赞', comments: '评论', shares: '转发', favorites: '收藏', views: '播放量' };
+
+    function esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+        });
+    }
+    function time(value) {
+        if (!value) return '—';
+        if (window.DateTimeUtil && typeof window.DateTimeUtil.formatBeijing === 'function') return window.DateTimeUtil.formatBeijing(value);
+        var d = new Date(value);
+        return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+    }
+    function money(value) { return value == null || value === '' ? '待确认' : '$' + Number(value).toFixed(3); }
+    function status(text, tone) { return '<span class="radar-state ' + esc(tone || '') + '">' + esc(text) + '</span>'; }
+    function toast(message, error) {
+        var bar = $('statusBar');
+        clearTimeout(state.statusTimer);
+        bar.textContent = message || '';
+        bar.className = 'channel-radar-live-status' + (message ? ' show' : '') + (error ? ' error' : '');
+        if (message) state.statusTimer = setTimeout(function () { bar.className = 'channel-radar-live-status'; }, 3600);
+    }
+    function pageMessage(message) { $('pageStatus').textContent = message || ''; }
+    async function api(path, options) {
+        var response = await fetch(path, options);
+        var data = await response.json().catch(function () { return {}; });
+        if (!response.ok) throw new Error(data.detail || data.message || ('HTTP ' + response.status));
+        return data;
+    }
+    function json(method, data) {
+        return { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
+    }
+    function statusFor(provider) {
+        if (!state.settings || !state.settings.enabled) return ['试点未启用', 'warn'];
+        if (!provider.enabled) return ['来源未启用', 'warn'];
+        if (!provider.credential_configured) return ['凭据未配置', 'bad'];
+        if (provider.estimated_unit_cost_usd == null) return ['费用待设置', 'warn'];
+        return ['可采样', 'good'];
+    }
+    function renderOverview() {
+        var enabled = state.targets.filter(function (t) { return t.enabled; });
+        var accounts = enabled.filter(function (t) { return t.kind === 'account'; }).length;
+        var keywords = enabled.filter(function (t) { return t.kind === 'keyword'; }).length;
+        var ready = state.providers.filter(function (p) { return p.ready; }).length;
+        var latest = state.runs.find(function (r) { return r.status === 'succeeded'; });
+        var spent = state.providers.reduce(function (n, p) { return n + Number(p.today_spend_reserved_usd || 0); }, 0);
+        var caps = state.providers.reduce(function (n, p) { return n + Number(p.max_daily_spend_usd || 0); }, 0);
+        var stats = [
+            ['可采样来源', ready + '/' + state.providers.length, '凭据、来源开关和单次费用均已配置'],
+            ['账号目标', String(accounts), '已启用的账号跟踪目标'],
+            ['关键词目标', String(keywords), '已启用的赛道搜索目标'],
+            ['今日费用', money(spent) + ' / ' + money(caps), latest ? '最近成功 ' + time(latest.finished_at) : '包括未知费用的预留估算']
+        ];
+        $('overviewStats').innerHTML = stats.map(function (row) {
+            return '<article class="channel-radar-stat-card"><span class="channel-radar-stat-label">' + esc(row[0]) +
+                '</span><strong class="channel-radar-stat-value">' + esc(row[1]) +
+                '</strong><span class="channel-radar-stat-note">' + esc(row[2]) + '</span></article>';
+        }).join('');
+        pageMessage(state.settings && state.settings.enabled
+            ? '试点已启用。只有明确启用的来源和目标会进入采样队列。'
+            : '试点当前关闭。配置 API 凭据、调用上限和费用估算后，可在“试点设置”中启用。');
+
+        $('providerCards').innerHTML = state.providers.length ? state.providers.map(function (p) {
+            var label = statusFor(p);
+            var caps = (p.capabilities || []).map(function (c) {
+                return ({ account_search: '账号搜索', account_videos: '账号作品', keyword_search: '关键词搜索', channel_id_resolution: '账号标识解析' })[c] || c;
+            }).join('、');
+            return '<article class="provider-card"><div class="provider-card-head"><h3 class="provider-card-name">' + esc(p.name) +
+                '</h3>' + status(label[0], label[1]) + '</div><div class="provider-card-details">' +
+                '<div class="provider-card-detail">能力声明<strong>' + esc(caps || '待验证') + '</strong></div>' +
+                '<div class="provider-card-detail">最近成功<strong>' + esc(time(p.last_success_at)) + '</strong></div>' +
+                '<div class="provider-card-detail">今日调用<strong>' + Number(p.today_calls || 0) + ' / ' + Number(p.max_daily_calls || 0) + '</strong></div>' +
+                '<div class="provider-card-detail">费用预留<strong>' + esc(money(p.today_spend_reserved_usd)) + ' / ' + esc(money(p.max_daily_spend_usd)) + '</strong></div>' +
+                '</div></article>';
+        }).join('') : '<p class="text-muted small">尚未配置数据来源。</p>';
+
+        $('recentRunList').innerHTML = state.runs.length ? state.runs.slice(0, 7).map(function (r) {
+            var tone = r.status === 'succeeded' ? 'good' : (r.status === 'failed' || r.status === 'budget_blocked' ? 'bad' : 'warn');
+            return '<div class="recent-run-item"><div><div class="recent-run-title">' + esc(r.target_label || KINDS[r.kind] || '采样任务') +
+                '</div><div class="recent-run-meta">' + esc(PROVIDERS[r.provider_id] || r.provider_id) + ' · ' +
+                esc(time(r.started_at || r.created_at)) + ' · ' + Number(r.result_count || 0) + ' 条</div></div>' +
+                status(STATUSES[r.status] || r.status, tone) + '</div>';
+        }).join('') : '<p class="text-muted small">还没有采样记录。添加目标并执行一次手动采样即可开始。</p>';
+        loadRecentObservations().catch(function () {});
+    }
+    async function loadRecentObservations() {
+        var data = await api('/api/channel-radar/pilot/observations?review_status=unreviewed&limit=5');
+        if (!data.items || !data.items.length) {
+            $('recentObservationList').innerHTML = '<p class="text-muted small">采样完成后，待复核作品会显示在这里。</p>';
+            return;
+        }
+        $('recentObservationList').innerHTML = data.items.map(function (item) {
+            return '<article class="channel-radar-observation-card"><div class="observation-card-head"><div>' +
+                '<h3 class="observation-title">' + esc(item.title || '标题未提供') + '</h3><div class="observation-meta">' +
+                '<span>' + esc(item.target_label || '目标已删除') + '</span><span>' + esc(PROVIDERS[item.provider_id] || item.provider_id) +
+                '</span><span>观测 ' + esc(time(item.observed_at)) + '</span></div></div>' + status('待复核', 'warn') + '</div></article>';
+        }).join('');
+    }
+    function renderProviderFilter() {
+        var current = $('reviewProviderFilter').value;
+        $('reviewProviderFilter').innerHTML = '<option value="">所有来源</option>' + state.providers.map(function (p) {
+            return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>';
+        }).join('');
+        if (state.providers.some(function (p) { return p.id === current; })) $('reviewProviderFilter').value = current;
+    }
+    function renderReviewTargetFilter() {
+        var select = $('reviewTargetFilter');
+        if (!select) return;
+        var current = select.value;
+        select.innerHTML = '<option value="">所有目标</option>' + state.targets.map(function (target) {
+            return '<option value="' + esc(target.id) + '"' + (current === target.id ? ' selected' : '') + '>' +
+                esc((KINDS[target.kind] || target.kind) + ' · ' + target.label) + '</option>';
+        }).join('');
+    }
+    function renderTargets() {
+        var kind = $('targetKindFilter').value;
+        var enabled = $('targetStateFilter').value;
+        var targets = state.targets.filter(function (t) {
+            if (kind && t.kind !== kind) return false;
+            if (enabled === 'enabled' && !t.enabled) return false;
+            if (enabled === 'disabled' && t.enabled) return false;
+            return true;
+        });
+        $('targetCountHint').textContent = state.targets.length + ' 个目标，最多 ' + (state.maxTargets || 15) + ' 个';
+        if (!targets.length) {
+            $('targetTableBody').innerHTML = '<tr><td colspan="6" class="empty-cell">还没有符合条件的目标。点击“添加目标”开始配置。</td></tr>';
+            return;
+        }
+        $('targetTableBody').innerHTML = targets.map(function (t) {
+            var refs = Object.entries(t.provider_refs || {}).map(function (entry) {
+                return (PROVIDERS[entry[0]] || entry[0]) + ' · ' + entry[1];
+            }).join('，');
+            var latest = t.latest_run;
+            var targetNote = t.kind === 'keyword' ? t.normalized_value : '';
+            if (t.kind === 'keyword' && t.config && t.config.synonyms && t.config.synonyms.length) targetNote += ' · 同义词 ' + t.config.synonyms.join('、');
+            return '<tr><td>' + esc(KINDS[t.kind] || t.kind) + '</td><td><strong>' + esc(t.label) + '</strong>' +
+                '<div class="small text-muted">' + esc(targetNote) + '</div></td>' +
+                '<td class="small">' + esc(refs || (t.kind === 'keyword' ? '使用所有已启用来源' : '未配置来源标识')) + '</td>' +
+                '<td class="small">' + (latest ? esc(STATUSES[latest.status] || latest.status) + ' · ' + esc(time(latest.finished_at || latest.created_at)) : '尚未运行') +
+                '</td><td>' + status(t.enabled ? '已启用' : '已暂停', t.enabled ? 'good' : 'warn') + '</td>' +
+                '<td><div class="radar-row-actions"><button class="btn btn-soft btn-sm" data-target-probe="' + esc(t.id) + '" type="button">采样</button>' +
+                '<button class="btn btn-soft btn-sm" data-target-toggle="' + esc(t.id) + '" data-enabled="' + (t.enabled ? '1' : '0') + '" type="button">' +
+                (t.enabled ? '暂停' : '启用') + '</button><button class="btn btn-soft btn-sm" data-target-delete="' + esc(t.id) + '" type="button">删除</button></div></td></tr>';
+        }).join('');
+    }
+    function renderRuns() {
+        if (!state.runs.length) {
+            $('runTableBody').innerHTML = '<tr><td colspan="9" class="empty-cell">尚无运行记录。</td></tr>';
+            return;
+        }
+        $('runTableBody').innerHTML = state.runs.map(function (r) {
+            var tone = r.status === 'succeeded' ? 'good' : (r.status === 'failed' || r.status === 'budget_blocked' ? 'bad' : 'warn');
+            var fee = r.charge_state === 'actual' ? money(r.billed_amount) + ' 实际' : money(r.billed_amount) + (r.charge_state === 'unconfirmed' ? ' 预留' : ' 估算');
+            var searchInfo = r.search_expression ? '<div class="small text-muted">搜索词：' + esc(r.search_expression) +
+                (Number(r.expression_count || 0) > 1 ? '（同义词 ' + (Number(r.expression_index || 0) + 1) + '/' + Number(r.expression_count) + '）' : '') +
+                '</div>' : '';
+            var sortInfo = r.sort_mode === 'hot' ? '<div class="small text-muted">TikHub 热度排序：点赞降序</div>' :
+                (r.sort_mode === 'likes_desc_returned_page' ? '<div class="small text-muted">账号作品：本页按点赞降序</div>' : '');
+            var runAction = r.kind === 'video_download' && r.download_url
+                ? '<button class="btn btn-soft btn-sm" data-download-run="' + esc(r.download_url) + '" data-download-filename="' + esc(r.download_filename || '') + '" type="button">再次下载</button>'
+                : ((r.status === 'failed' || r.status === 'budget_blocked')
+                    ? '<button class="btn btn-soft btn-sm" data-retry-run="' + esc(r.id) + '" type="button">重试</button>' : '—');
+            return '<tr><td>' + status(STATUSES[r.status] || r.status, tone) + '</td><td>' + esc(r.target_label || KINDS[r.kind] || '账号查询') +
+                searchInfo + sortInfo +
+                '</td><td>' + esc(PROVIDERS[r.provider_id] || r.provider_id) + '</td><td>' + Number(r.result_count || 0) +
+                '</td><td>' + (r.latency_ms == null ? '—' : Number(r.latency_ms) + ' ms') + '</td><td>' + esc(fee) +
+                '</td><td class="small">' + esc(time(r.started_at || r.created_at)) + '</td><td class="small">' + esc(r.error_message || '—') + '</td>' +
+                '<td>' + runAction + '</td></tr>';
+        }).join('');
+    }
+    function renderLabels(type, title, options, current) {
+        return '<label><span class="field-label">' + esc(title) + '</span><select class="form-control" data-label-type="' + esc(type) + '">' +
+            '<option value="">未标注</option>' + options.map(function (o) {
+                return '<option value="' + esc(o[0]) + '"' + (current === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+            }).join('') + '</select></label>';
+    }
+    function renderObservations(items) {
+        if (!items.length) {
+            $('observationList').innerHTML = '<div class="empty-cell">当前筛选条件下没有作品记录。先运行采样，再回来复核结果。</div>';
+            return;
+        }
+        var grouped = [];
+        var stableGroups = new Map();
+        items.forEach(function (item) {
+            if (!item.platform_video_id) {
+                grouped.push({ items: [item], comparable: false });
+                return;
+            }
+            var key = String(item.target_id || '') + '|' + String(item.platform_video_id);
+            var group = stableGroups.get(key);
+            if (!group) {
+                group = { items: [], providers: new Set(), comparable: true };
+                stableGroups.set(key, group);
+                grouped.push(group);
+            }
+            if (!group.providers.has(item.provider_id)) {
+                group.items.push(item);
+                group.providers.add(item.provider_id);
+            }
+        });
+        $('observationList').innerHTML = grouped.map(function (group) {
+            var cards = group.items.map(function (item) {
+            var metrics = item.metrics || {};
+            var labels = item.labels || {};
+            var missing = Object.entries(item.field_availability || {}).filter(function (e) { return e[1] && e[1].state === 'missing'; });
+            var missingText = missing.map(function (e) {
+                return (METRICS[e[0]] || ({ title: '标题', published_at: '发布时间', platform_account_id: '账号 ID', platform_video_id: '作品 ID' })[e[0]] || e[0]) + '：' + (e[1].reason || '未提供');
+            }).join('；');
+            var excluded = (item.filter_flags && item.filter_flags.excluded_terms_hit) || [];
+            var baseline = item.baseline || {};
+            var detailProvider = state.providers.find(function (provider) { return provider.id === 'tikhub'; });
+            var detailEstimate = Number(detailProvider && detailProvider.estimated_unit_cost_usd || 0.01);
+            var detailButton = item.provider_id !== 'tikhub' ? '' : (item.can_fetch_detail
+                ? '<button class="btn btn-soft btn-sm" data-fetch-detail="' + esc(item.id) + '" type="button">' +
+                    (item.detail_fetched_at ? '刷新详情' : '获取详情') + ' · 约 $' + detailEstimate.toFixed(3) + '</button>'
+                : '<button class="btn btn-soft btn-sm" type="button" disabled title="请重新搜索结果以获取 exportId">缺少详情引用</button>');
+            var downloadButton = item.provider_id !== 'tikhub' ? '' : (item.can_fetch_detail
+                ? '<button class="btn btn-primary btn-sm" data-download-video="' + esc(item.id) + '" type="button">下载视频 · 约 $' + detailEstimate.toFixed(3) + '</button>'
+                : '<button class="btn btn-soft btn-sm" type="button" disabled title="请重新搜索结果以获取 exportId">缺少下载引用</button>');
+            return '<article class="channel-radar-observation-card" data-observation-id="' + esc(item.id) + '">' +
+                '<div class="observation-card-head">' + (item.cover_url ? '<img class="observation-cover" src="' + esc(item.cover_url) + '" alt="' + esc(item.title || '视频封面') + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true">' : '') + '<div class="observation-heading"><h3 class="observation-title">' + esc(item.title || '标题未提供') + '</h3><div class="observation-meta">' +
+                '<span>' + esc(item.target_label || '目标已删除') + '</span><span>' + esc(item.account_name || '账号名称未提供') + '</span>' +
+                '<span>' + esc(PROVIDERS[item.provider_id] || item.provider_id) + '</span><span>发布 ' + esc(time(item.published_at)) +
+                '</span><span>观测 ' + esc(time(item.observed_at)) + '</span>' + (item.canonical_url ? '<a href="' + esc(item.canonical_url) + '" target="_blank" rel="noopener noreferrer">平台作品页</a>' : '') + '</div></div>' + status(Object.keys(labels).length ? '已复核' : '待复核', Object.keys(labels).length ? 'good' : 'warn') + '</div>' +
+                '<div class="observation-metrics">' + Object.entries(METRICS).map(function (e) {
+                    var value = metrics[e[0]];
+                    return '<span class="observation-metric' + (value == null ? ' missing' : '') + '">' + esc(e[1]) + ' ' + (value == null ? '未提供' : Number(value).toLocaleString('zh-CN')) + '</span>';
+                }).join('') + '</div>' +
+                (baseline.id ? '<div class="observation-field-note">微信客户端基准 ' + Object.entries(baseline.metrics || {}).map(function (e) { return esc(METRICS[e[0]] || e[0]) + ' ' + (e[1] == null ? '未记录' : Number(e[1]).toLocaleString('zh-CN')); }).join(' · ') + '</div>' : '') +
+                (missingText ? '<div class="observation-field-note">未提供字段 · ' + esc(missingText) + '</div>' : '') +
+                (item.detail_fetched_at ? '<div class="observation-field-note">TikHub 详情补充时间 ' + esc(time(item.detail_fetched_at)) + '</div>' : '') +
+                (excluded.length ? '<div class="observation-field-note">命中排除词 · ' + esc(excluded.join('、')) + '</div>' : '') +
+                (detailButton ? '<div class="observation-detail-actions">' + detailButton + downloadButton + '<span class="small text-muted">详情或首次下载会调用 TikHub，缓存下载不再计费；新鲜媒体地址和解密密钥只在内存中使用</span></div>' : '') +
+                '<div class="observation-labels">' +
+                renderLabels('account_match', '账号身份', [['matched', '匹配'], ['not_matched', '不匹配'], ['uncertain', '无法判断']], labels.account_match && labels.account_match.value) +
+                renderLabels('relevance', '关键词相关性', [['relevant', '相关'], ['irrelevant', '不相关'], ['uncertain', '无法判断']], labels.relevance && labels.relevance.value) +
+                renderLabels('candidate_viral', '候选热度', [['above_baseline', '达到账号基线'], ['below_baseline', '未达到'], ['insufficient_evidence', '证据不足']], labels.candidate_viral && labels.candidate_viral.value) +
+                '<label><span class="field-label">复核说明</span><input class="form-control" data-label-reason type="text" maxlength="500" value="' +
+                esc((labels.relevance && labels.relevance.reason) || (labels.candidate_viral && labels.candidate_viral.reason) || '') + '" placeholder="选填"></label>' +
+                '<button class="btn btn-soft btn-sm" data-save-labels="' + esc(item.id) + '" type="button">保存标注</button></div></article>';
+            }).join('');
+            var title = group.items[0] && group.items[0].title || '作品来源对照';
+            return '<section class="observation-comparison-group"><div class="observation-comparison-head"><strong>' + esc(title) + '</strong>' +
+                (group.comparable && group.items.length > 1 ? status('按平台作品 ID 对照', 'good') : status(group.comparable ? '单一来源' : '缺少稳定 ID，分开展示', 'warn')) +
+                '</div><div class="observation-source-list">' + cards + '</div></section>';
+        }).join('');
+    }
+    async function loadObservations() {
+        var params = new URLSearchParams();
+        if ($('reviewKindFilter').value) params.set('kind', $('reviewKindFilter').value);
+        if ($('reviewTargetFilter').value) params.set('target_id', $('reviewTargetFilter').value);
+        if ($('reviewProviderFilter').value) params.set('provider_id', $('reviewProviderFilter').value);
+        if ($('reviewStateFilter').value) params.set('review_status', $('reviewStateFilter').value);
+        params.set('limit', '250');
+        var data = await api('/api/channel-radar/pilot/observations?' + params.toString());
+        renderObservations(data.items || []);
+        await loadBaselines();
+    }
+    async function loadBaselines() {
+        var data = await api('/api/channel-radar/pilot/baselines?limit=300');
+        var items = data.items || [];
+        $('baselineCount').textContent = items.length + ' 条，仅代表当前人工样本';
+        if (!items.length) {
+            $('baselineList').innerHTML = '<p class="small text-muted">尚无人工基准。可从官方微信客户端复核后录入，用于估算账号和关键词结果覆盖。</p>';
+            return;
+        }
+        $('baselineList').innerHTML = items.slice(0, 100).map(function (item) {
+            return '<div class="channel-radar-baseline-item"><div><div class="channel-radar-baseline-title">' + esc(item.title || item.platform_video_id || '未命名作品') + '</div>' +
+                '<div class="channel-radar-baseline-meta">' + esc(item.target_label) + ' · ' + esc(item.account_name || '账号未注明') + ' · 观测 ' + esc(time(item.observed_at)) +
+                (item.platform_video_id ? ' · ID ' + esc(item.platform_video_id) : '') +
+                (item.metrics && Object.values(item.metrics).some(function (v) { return v != null; }) ? ' · 指标 ' + Object.entries(item.metrics).filter(function (e) { return e[1] != null; }).map(function (e) { return esc(METRICS[e[0]] || e[0]) + ' ' + Number(e[1]).toLocaleString('zh-CN'); }).join('、') : '') +
+                (item.canonical_url ? ' · <a href="' + esc(item.canonical_url) + '" target="_blank" rel="noopener noreferrer">作品页</a>' : '') +
+                (item.reason ? ' · ' + esc(item.reason) : '') + '</div></div>' +
+                '<button class="btn btn-soft btn-sm" type="button" data-delete-baseline="' + esc(item.id) + '">删除</button></div>';
+        }).join('');
+    }
+    function pct(value) { return value == null ? '样本不足' : (Number(value) * 100).toFixed(1) + '%'; }
+    async function loadReport() {
+        var data = await api('/api/channel-radar/pilot/report');
+        var segments = data.segments || {};
+        $('reportSummary').innerHTML = ['account', 'keyword'].map(function (key) {
+            var item = segments[key] || {};
+            var verdict = item.recommendation === 'insufficient_data' ? '样本不足' : '需继续复核';
+            var tone = item.sample_sufficient ? 'warn' : 'bad';
+            var providerRows = (item.providers || []).map(function (provider) {
+                var recommendationText = ({ go: 'Go', conditional: 'Conditional', no_go: 'No-Go', insufficient_data: '样本不足' })[provider.recommendation] || '继续复核';
+                var recommendationTone = provider.recommendation === 'go' ? 'good' : (provider.recommendation === 'no_go' ? 'bad' : 'warn');
+                return '<section class="report-provider-row"><div class="report-provider-head"><strong>' + esc(PROVIDERS[provider.provider_id] || provider.provider_id) + '</strong>' +
+                    status(recommendationText, recommendationTone) + '</div><div class="report-provider-metrics">' +
+                    '<span>人工判定 ' + Number(provider.label_decision_count || 0) + '</span>' +
+                    '<span>运行成功率 ' + esc(pct(provider.success_rate)) + '</span>' +
+                    '<span>字段完整度 ' + esc(pct(provider.field_completeness)) + '</span>' +
+                    '<span>' + (key === 'keyword' ? '相关精确率 ' + esc(pct(provider.relevance_precision)) : '身份匹配率 ' + esc(pct(provider.account_identity_accuracy))) + '</span>' +
+                    '<span>客户端基准覆盖 ' + esc(pct(provider.baseline_coverage_rate)) + '（' + Number(provider.baseline_matchable_count || 0) + ' 条可对照）</span>' +
+                    '<span>稳定 ID ' + esc(pct(provider.stable_id_rate)) + '</span>' +
+                    '<span>P95 耗时 ' + (provider.latency_p95_ms == null ? '样本不足' : Number(provider.latency_p95_ms) + ' ms') + '</span>' +
+                    '</div><p class="report-provider-note">' + esc(provider.recommendation_note || '') + '</p></section>';
+            }).join('');
+            return '<article class="channel-radar-report-card"><h3>' + esc(item.title || KINDS[key]) + '</h3><div class="channel-radar-report-state">' +
+                status(verdict, tone) + '</div><div class="channel-radar-report-metrics">' +
+                '<div class="channel-radar-report-metric">目标<strong>' + Number(item.target_count || 0) + '</strong></div>' +
+                '<div class="channel-radar-report-metric">运行<strong>' + Number(item.run_count || 0) + '</strong></div>' +
+                '<div class="channel-radar-report-metric">观测作品<strong>' + Number(item.observation_count || 0) + '</strong></div>' +
+                '<div class="channel-radar-report-metric">人工客户端样本<strong>' + Number(item.baseline_count || 0) + '（可对照 ' + Number(item.baseline_matchable_count || 0) + '）</strong></div>' +
+                '<div class="channel-radar-report-metric">人工复核<strong>' + Number(item.reviewed_count || 0) + '</strong></div>' +
+                '<div class="channel-radar-report-metric">运行成功率<strong>' + esc(pct(item.success_rate)) + '</strong></div>' +
+                '<div class="channel-radar-report-metric">字段完整度<strong>' + esc(pct(item.field_completeness)) + '</strong></div>' +
+                '<div class="channel-radar-report-metric">相关结果精确率<strong>' + esc(pct(item.relevance_precision)) + '</strong></div>' +
+                '<div class="channel-radar-report-metric">记录费用<strong>' + esc(money(item.cost_usd)) + '</strong></div></div>' +
+                (providerRows ? '<div class="report-provider-list"><h4>按来源</h4>' + providerRows + '</div>' : '<p class="small text-muted">尚无来源运行记录。</p>') + '</article>';
+        }).join('');
+    }
+    function renderSettingsForm() {
+        var settings = state.settings || {};
+        $('pilotEnabled').checked = Boolean(settings.enabled);
+        $('scheduleCron').value = settings.schedule_cron || '0 8,14,20 * * *';
+        $('requestTimeout').value = Number(settings.request_timeout_sec || 30);
+        $('settingsProviderList').innerHTML = state.providers.map(function (p) {
+            return '<article class="settings-provider-card" data-provider-settings="' + esc(p.id) + '"><div class="settings-provider-card-head"><strong>' + esc(p.name) +
+                '</strong><label class="channel-radar-check-row"><input type="checkbox" data-provider-enabled' + (p.enabled ? ' checked' : '') +
+                '> 启用来源</label></div><div class="settings-provider-fields">' +
+                '<label class="provider-key-field"><span class="field-label">API Key</span><input class="form-control" data-provider-api-key type="password" autocomplete="new-password" spellcheck="false" maxlength="8192" placeholder="' +
+                (p.credential_configured ? '已配置，留空保留当前密钥' : '粘贴 ' + esc(p.credential_env)) + '"></label>' +
+                '<label><span class="field-label">每日调用上限</span><input class="form-control" data-provider-calls type="number" min="1" max="500" value="' + Number(p.max_daily_calls || 60) + '"></label>' +
+                '<label><span class="field-label">每日费用上限（USD）</span><input class="form-control" data-provider-spend type="number" min="0.01" max="100" step="0.01" value="' + Number(p.max_daily_spend_usd || 1) + '"></label>' +
+                '<label><span class="field-label">单次调用费用估算（USD）</span><input class="form-control" data-provider-estimate type="number" min="0.001" max="10" step="0.001" value="' +
+                (p.estimated_unit_cost_usd == null ? '' : Number(p.estimated_unit_cost_usd)) + '" placeholder="先确认供应商计费"></label></div>' +
+                '<label class="channel-radar-check-row provider-key-clear"><input type="checkbox" data-provider-clear' +
+                (p.local_credential_configured ? '' : ' disabled') + '> 清除页面保存的密钥</label>' +
+                '<p class="credential-hint' + (p.credential_configured ? '' : ' missing') + '">' +
+                (p.credential_source === 'environment' ? '当前密钥来自运行环境变量 ' + esc(p.credential_env) + '，它优先于页面保存的密钥。' :
+                    (p.credential_source === 'secure_store' ? '密钥已在本机加密保存（' + esc(p.credential_storage || '系统加密存储') + '）。页面不会回显密钥。' : '尚未配置密钥。保存时使用 ' + esc(p.credential_storage || '系统加密存储') + '，不会写入普通设置或返回浏览器。')) +
+                '</p></article>';
+        }).join('');
+    }
+    function showModal(id) {
+        $(id).hidden = false;
+        var first = $(id).querySelector('input:not([disabled]), select:not([disabled]), button:not([disabled])');
+        if (first) first.focus();
+    }
+    function closeModal(id) { $(id).hidden = true; }
+    function setTargetKind() {
+        var account = $('targetKind').value === 'account';
+        $('accountRefFields').hidden = !account;
+        $('keywordRefFields').hidden = account;
+        $('targetValueLabel').hidden = true;
+        $('targetValue').required = false;
+        $('keywordQuery').required = !account;
+        $('targetLabel').placeholder = account ? '例如：某某视频号' : '例如：AI 办公自动化赛道';
+    }
+    function openTargetDialog() {
+        $('targetForm').reset();
+        $('accountResolveResults').innerHTML = '';
+        $('targetEnabled').checked = false;
+        setTargetKind();
+        showModal('targetBackdrop');
+    }
+    function openBaselineDialog() {
+        var candidates = state.targets;
+        if (!candidates.length) {
+            toast('请先添加账号或关键词目标', true);
+            return;
+        }
+        $('baselineForm').reset();
+        $('baselineTargetId').innerHTML = candidates.map(function (target) {
+            return '<option value="' + esc(target.id) + '">' + esc(KINDS[target.kind] + ' · ' + target.label) + '</option>';
+        }).join('');
+        showModal('baselineBackdrop');
+    }
+    async function saveBaseline(event) {
+        event.preventDefault();
+        var published = $('baselinePublishedAt').value;
+        if (published) published = published + ':00+08:00';
+        try {
+            await api('/api/channel-radar/pilot/baselines', json('POST', {
+                target_id: $('baselineTargetId').value,
+                title: $('baselinePostTitle').value.trim(),
+                platform_video_id: $('baselineVideoId').value.trim() || null,
+                canonical_url: $('baselineUrl').value.trim() || null,
+                platform_account_id: $('baselineAccountId').value.trim() || null,
+                account_name: $('baselineAccountName').value.trim() || null,
+                published_at: published || null,
+                metrics: {
+                    likes: $('baselineLikes').value === '' ? null : Number($('baselineLikes').value),
+                    comments: $('baselineComments').value === '' ? null : Number($('baselineComments').value),
+                    shares: $('baselineShares').value === '' ? null : Number($('baselineShares').value),
+                    favorites: $('baselineFavorites').value === '' ? null : Number($('baselineFavorites').value),
+                    views: $('baselineViews').value === '' ? null : Number($('baselineViews').value)
+                },
+                reason: $('baselineReason').value.trim() || null
+            }));
+            closeModal('baselineBackdrop');
+            toast('微信客户端基准已保存');
+            await loadBaselines();
+            await loadReport();
+        } catch (error) { toast(error.message, true); }
+    }
+    async function deleteBaseline(id) {
+        if (!window.confirm('删除这条人工基准样本？')) return;
+        try {
+            await api('/api/channel-radar/pilot/baselines/' + encodeURIComponent(id), { method: 'DELETE' });
+            toast('人工基准已删除');
+            await loadBaselines();
+            await loadReport();
+        } catch (error) { toast(error.message, true); }
+    }
+    function settingsPayload() {
+        var providers = {};
+        document.querySelectorAll('[data-provider-settings]').forEach(function (card) {
+            var estimate = card.querySelector('[data-provider-estimate]').value.trim();
+            var apiKey = card.querySelector('[data-provider-api-key]').value;
+            providers[card.dataset.providerSettings] = {
+                enabled: card.querySelector('[data-provider-enabled]').checked,
+                max_daily_calls: Number(card.querySelector('[data-provider-calls]').value),
+                max_daily_spend_usd: Number(card.querySelector('[data-provider-spend]').value),
+                estimated_unit_cost_usd: estimate ? Number(estimate) : null,
+                api_key: apiKey,
+                clear_api_key: card.querySelector('[data-provider-clear]').checked
+            };
+        });
+        return { enabled: $('pilotEnabled').checked, schedule_cron: $('scheduleCron').value.trim(),
+            request_timeout_sec: Number($('requestTimeout').value), providers: providers };
+    }
+    async function saveSettings(event) {
+        event.preventDefault();
+        try {
+            state.settings = await api('/api/channel-radar/pilot/settings', json('PUT', settingsPayload()));
+            document.querySelectorAll('[data-provider-api-key]').forEach(function (input) { input.value = ''; });
+            closeModal('settingsBackdrop');
+            toast('试点设置已保存');
+            await refreshData();
+        } catch (error) { toast(error.message, true); }
+    }
+    function estimateTargets(targets) {
+        var result = {};
+        state.providers.forEach(function (provider) {
+            if (!provider.ready) return;
+            var count = targets.filter(function (t) {
+                return t.kind === 'keyword' || Boolean((t.provider_refs || {})[provider.id]);
+            }).reduce(function (total, t) {
+                return total + (t.kind === 'keyword' ? 1 + ((t.config && t.config.synonyms) || []).length : 1);
+            }, 0);
+            if (count) result[provider.id] = { count: count, cost: count * Number(provider.estimated_unit_cost_usd || 0) };
+        });
+        return result;
+    }
+    async function enqueueProbe(ids) {
+        var targets = state.targets.filter(function (t) { return ids ? ids.indexOf(t.id) >= 0 : t.enabled; });
+        if (!targets.length) { toast('请先添加监控目标', true); return; }
+        var estimates = estimateTargets(targets);
+        var lines = Object.entries(estimates).map(function (e) {
+            return (PROVIDERS[e[0]] || e[0]) + ' ' + e[1].count + ' 次，约 $' + e[1].cost.toFixed(3);
+        });
+        var confirmText = '将为 ' + targets.length + ' 个目标创建采样任务。\n' +
+            (lines.length ? lines.join('；') : '当前没有可用来源，请检查试点设置和账号标识。') +
+            '\n实际费用以供应商账单为准。继续吗？';
+        if (!window.confirm(confirmText)) return;
+        try {
+            var result = await api('/api/channel-radar/pilot/probes', json('POST', { target_ids: ids || null }));
+            toast('已加入 ' + result.queued_count + ' 个采样请求');
+            await refreshData();
+            setPanel('runs');
+        } catch (error) { toast(error.message, true); }
+    }
+    async function saveTarget(event) {
+        event.preventDefault();
+        var kind = $('targetKind').value;
+        var label = $('targetLabel').value.trim();
+        var refs = {};
+        var value;
+        var config = {};
+        if (kind === 'account') {
+            if ($('anydataAccountId').value.trim()) refs.anydata = $('anydataAccountId').value.trim();
+            if ($('tikhubUsername').value.trim()) refs.tikhub = $('tikhubUsername').value.trim();
+            value = label;
+        } else {
+            value = $('keywordQuery').value.trim();
+            config.synonyms = $('keywordSynonyms').value.split(/[，,]/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 3);
+            config.exclude_terms = $('keywordExcludes').value.split(/[，,]/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 3);
+        }
+        try {
+            await api('/api/channel-radar/pilot/targets', json('POST', {
+                kind: kind, label: label, normalized_value: value, provider_refs: refs,
+                config: config, enabled: $('targetEnabled').checked
+            }));
+            closeModal('targetBackdrop');
+            toast('监控目标已保存');
+            await refreshData();
+            setPanel('targets');
+        } catch (error) { toast(error.message, true); }
+    }
+    async function toggleTarget(id, enabled) {
+        try {
+            await api('/api/channel-radar/pilot/targets/' + encodeURIComponent(id), json('PUT', { enabled: enabled }));
+            toast(enabled ? '目标已启用' : '目标已暂停');
+            await refreshData();
+        } catch (error) { toast(error.message, true); }
+    }
+    async function deleteTarget(id) {
+        if (!window.confirm('删除目标后仍保留已有采样记录，但无法继续跟踪。确定删除吗？')) return;
+        try {
+            await api('/api/channel-radar/pilot/targets/' + encodeURIComponent(id), { method: 'DELETE' });
+            toast('目标已删除');
+            await refreshData();
+        } catch (error) { toast(error.message, true); }
+    }
+    async function retryRun(id) {
+        try {
+            var result = await api('/api/channel-radar/pilot/runs/' + encodeURIComponent(id) + '/retry', { method: 'POST' });
+            toast('已创建重试任务');
+            await loadRuns();
+            setPanel('runs');
+            return result;
+        } catch (error) { toast(error.message, true); }
+    }
+    async function resolveAccount() {
+        var query = $('accountSearchQuery').value.trim();
+        if (!query) { toast('请输入视频号名称', true); return; }
+        var button = $('resolveAccountBtn');
+        button.disabled = true;
+        button.textContent = '查询中…';
+        $('accountResolveResults').innerHTML = '<span class="small text-muted">请求已排队，等待来源返回候选账号…</span>';
+        try {
+            var queued = await api('/api/channel-radar/pilot/targets/resolve-account', json('POST', { query: query }));
+            var detail = null;
+            for (var attempt = 0; attempt < 45; attempt += 1) {
+                await new Promise(function (resolve) { setTimeout(resolve, 1200); });
+                detail = await api('/api/channel-radar/pilot/runs/' + encodeURIComponent(queued.run_id));
+                if (detail.status !== 'pending' && detail.status !== 'running') break;
+            }
+            var accounts = detail && detail.summary && detail.summary.accounts || [];
+            if (!detail || detail.status !== 'succeeded') {
+                $('accountResolveResults').innerHTML = '<span class="small text-muted">' + esc((detail && detail.error_message) || '查询仍在等待或未完成，请稍后查看运行记录。') + '</span>';
+                return;
+            }
+            if (!accounts.length) {
+                $('accountResolveResults').innerHTML = '<span class="small text-muted">来源未返回匹配账号，请确认名称。</span>';
+                return;
+            }
+            $('accountResolveResults').innerHTML = accounts.map(function (item) {
+                return '<div class="account-result-option"><span><strong>' + esc(item.name || '未命名账号') + '</strong><br><span class="small text-muted">' +
+                    esc(item.account_id || '未返回账号 ID') + '</span></span><button class="btn btn-soft btn-sm" type="button" data-account-id="' +
+                    esc(item.account_id || '') + '" data-account-name="' + esc(item.name || '') + '">选择</button></div>';
+            }).join('');
+            await loadRuns();
+        } catch (error) {
+            $('accountResolveResults').innerHTML = '<span class="small text-muted">' + esc(error.message) + '</span>';
+        } finally {
+            button.disabled = false;
+            button.textContent = '搜索账号';
+        }
+    }
+    async function saveLabels(button) {
+        var card = button.closest('[data-observation-id]');
+        var id = button.dataset.saveLabels;
+        var reason = card.querySelector('[data-label-reason]').value.trim();
+        var updates = Array.from(card.querySelectorAll('[data-label-type]')).filter(function (el) { return el.value; }).map(function (el) {
+            return { label_type: el.dataset.labelType, label_value: el.value, reason: reason };
+        });
+        if (!updates.length) { toast('请至少选择一项人工标签', true); return; }
+        button.disabled = true;
+        try {
+            for (var i = 0; i < updates.length; i += 1) {
+                await api('/api/channel-radar/pilot/labels/' + encodeURIComponent(id), json('PUT', updates[i]));
+            }
+            toast('人工标注已保存');
+            await loadObservations();
+            if (state.activePanel === 'report') await loadReport();
+        } catch (error) { toast(error.message, true); }
+        finally { button.disabled = false; }
+    }
+    async function fetchObservationDetail(button) {
+        var observationId = button.dataset.fetchDetail;
+        var provider = state.providers.find(function (item) { return item.id === 'tikhub'; });
+        var estimate = Number(provider && provider.estimated_unit_cost_usd || 0.01);
+        if (!window.confirm('将对这条作品调用 TikHub 视频详情接口。预估费用约 $' + estimate.toFixed(3) + '，实际费用以 TikHub 账单为准。继续吗？')) return;
+        button.disabled = true;
+        var originalText = button.textContent;
+        button.textContent = '正在排队…';
+        try {
+            var queued = await api('/api/channel-radar/pilot/observations/' + encodeURIComponent(observationId) + '/fetch-detail', { method: 'POST' });
+            toast(queued.already_queued ? '这条作品的详情查询已在队列中' : '详情补充已入队，系统会按费用上限执行');
+            await loadRuns();
+            var detail = null;
+            for (var attempt = 0; attempt < 50; attempt += 1) {
+                await new Promise(function (resolve) { setTimeout(resolve, 1200); });
+                detail = await api('/api/channel-radar/pilot/runs/' + encodeURIComponent(queued.run_id));
+                if (detail.status !== 'pending' && detail.status !== 'running') break;
+            }
+            if (detail && detail.status === 'succeeded') {
+                var fields = (detail.summary && detail.summary.updated_fields) || [];
+                toast(fields.length ? '详情已获取，补全 ' + fields.length + ' 个字段' : 'TikHub 响应成功，但没有返回新的可用字段');
+            } else if (detail) {
+                toast(detail.error_message || (detail.status === 'budget_blocked' ? '详情调用被今日费用限额阻止' : '详情补充失败'), true);
+            } else {
+                toast('详情仍在队列中，可在运行记录中查看进度');
+            }
+            await loadObservations();
+            await refreshData();
+        } catch (error) {
+            toast(error.message, true);
+        } finally {
+            if (button.isConnected) {
+                button.disabled = false;
+                button.textContent = originalText;
+            }
+        }
+    }
+    function triggerVideoDownload(download) {
+        var anchor = document.createElement('a');
+        anchor.href = download.download_url;
+        anchor.download = download.filename || '';
+        anchor.rel = 'noopener';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+    }
+    function formatBytes(value) {
+        var bytes = Number(value || 0);
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+    function setDownloadProgress(message, percent, path, details) {
+        var panel = $('downloadProgress');
+        if (!panel) return;
+        panel.hidden = false;
+        $('downloadProgressMessage').textContent = message || '';
+        var bar = $('downloadProgressBar');
+        if (percent == null) {
+            bar.removeAttribute('value');
+            $('downloadProgressPercent').textContent = details || '';
+        } else {
+            bar.value = Math.max(0, Math.min(100, Number(percent)));
+            $('downloadProgressPercent').textContent = details || (Math.round(percent) + '%');
+        }
+        var pathNode = $('downloadProgressPath');
+        pathNode.hidden = !path;
+        pathNode.textContent = path ? '保存位置：' + path : '';
+    }
+    async function saveVideoToDownloads(download) {
+        var tauri = window.__TAURI__;
+        if (!tauri || !tauri.core || typeof tauri.core.invoke !== 'function') {
+            triggerVideoDownload(download);
+            setDownloadProgress('浏览器已接收下载。保存位置由浏览器下载设置决定。', null, '', '请检查浏览器下载列表');
+            toast('已交给浏览器下载，具体保存位置由浏览器设置决定');
+            return null;
+        }
+        setDownloadProgress('视频已准备好，正在保存到 Windows“下载”文件夹…', null, '', '正在连接本机文件服务');
+        var unlisten = null;
+        try {
+            if (tauri.event && typeof tauri.event.listen === 'function') {
+                unlisten = await tauri.event.listen('channel-radar-download-progress', function (event) {
+                    var progress = event.payload || {};
+                    var details = progress.totalBytes
+                        ? formatBytes(progress.downloadedBytes) + ' / ' + formatBytes(progress.totalBytes)
+                        : formatBytes(progress.downloadedBytes) + ' 已接收';
+                    setDownloadProgress('正在保存 ' + (progress.filename || download.filename || '视频.mp4') + '…', progress.percent, '', details);
+                });
+            }
+            var savedPath = await tauri.core.invoke('save_channel_radar_video', {
+                downloadUrl: download.download_url,
+                filename: download.filename || '视频.mp4'
+            });
+            setDownloadProgress('下载完成，文件已保存。', 100, savedPath, '100%');
+            toast('视频已保存到：' + savedPath);
+            return savedPath;
+        } catch (error) {
+            setDownloadProgress('保存失败：' + (error && error.message ? error.message : String(error)), null, '', '请重试或查看应用日志');
+            throw error;
+        } finally {
+            if (typeof unlisten === 'function') unlisten();
+        }
+    }
+    async function downloadObservationVideo(button) {
+        var observationId = button.dataset.downloadVideo;
+        var provider = state.providers.find(function (item) { return item.id === 'tikhub'; });
+        var estimate = Number(provider && provider.estimated_unit_cost_usd || 0.01);
+        if (!window.confirm('将获取 TikHub 新鲜详情、下载加密媒体并在本机解密。预计 TikHub 费用约 $' + estimate.toFixed(3) + '，实际以账单为准。已缓存的视频无需再次调用 TikHub。继续吗？')) return;
+        button.disabled = true;
+        var originalText = button.textContent;
+        button.textContent = '正在准备下载…';
+        $('downloadProgressTitle').textContent = '视频下载';
+        setDownloadProgress('正在提交后台任务并获取视频…', null, '', '正在等待 TikHub 详情与媒体解密');
+        try {
+            var queued = await api('/api/channel-radar/pilot/observations/' + encodeURIComponent(observationId) + '/download', { method: 'POST' });
+            if (queued.cached && queued.download) {
+                await saveVideoToDownloads(queued.download);
+                return;
+            }
+            var runId = queued.run_id;
+            if (!runId) throw new Error('下载任务未成功入队');
+            toast(queued.already_queued ? '该视频下载任务已在队列中，继续等待结果' : '视频下载已排队，后台会获取媒体并解密');
+            await loadRuns();
+            var detail = null;
+            for (var attempt = 0; attempt < 240; attempt += 1) {
+                await new Promise(function (resolve) { setTimeout(resolve, 1500); });
+                detail = await api('/api/channel-radar/pilot/runs/' + encodeURIComponent(runId));
+                if (detail.status !== 'pending' && detail.status !== 'running') break;
+                if (attempt % 10 === 9) {
+                    button.textContent = '后台处理中…';
+                    setDownloadProgress('正在获取详情、下载媒体并解密…', null, '', '后台任务仍在运行，请稍候');
+                }
+            }
+            if (detail && detail.status === 'succeeded' && detail.summary && detail.summary.download_url) {
+                await saveVideoToDownloads(detail.summary);
+            } else if (detail && (detail.status === 'pending' || detail.status === 'running')) {
+                setDownloadProgress('任务仍在后台运行，视频尚未保存到下载文件夹。', null, '', '稍后可在运行记录中重试下载');
+                toast('后台仍在处理下载任务，可在运行记录查看进度');
+            } else if (detail) {
+                var failure = detail.error_message || (detail.status === 'budget_blocked' ? '下载任务被今日费用或调用上限阻止' : '视频下载失败');
+                setDownloadProgress(failure, null, '', '下载任务未完成');
+                toast(failure, true);
+            } else {
+                setDownloadProgress('后台仍在处理下载任务。', null, '', '可在运行记录中查看任务状态');
+                toast('下载仍在队列中，请在运行记录查看状态');
+            }
+            await loadRuns().catch(function () {});
+        } catch (error) {
+            setDownloadProgress('下载失败：' + error.message, null, '', '请重试，或查看运行记录中的错误信息');
+            toast(error.message, true);
+        } finally {
+            if (button.isConnected) {
+                button.disabled = false;
+                button.textContent = originalText;
+            }
+        }
+    }
+    function setPanel(name) {
+        state.activePanel = name;
+        document.querySelectorAll('.channel-radar-tab').forEach(function (button) {
+            var active = button.dataset.panel === name;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-selected', String(active));
+        });
+        document.querySelectorAll('[data-panel-body]').forEach(function (panel) { panel.hidden = panel.dataset.panelBody !== name; });
+        if (name === 'targets') renderTargets();
+        if (name === 'runs') renderRuns();
+        if (name === 'review') loadObservations().catch(function (error) { toast(error.message, true); });
+        if (name === 'report') loadReport().catch(function (error) { toast(error.message, true); });
+    }
+    function schedulePoll() {
+        if (state.pollTimer) clearInterval(state.pollTimer);
+        state.pollTimer = null;
+        if (!state.shellActive || !state.runs.some(function (r) { return r.status === 'pending' || r.status === 'running'; })) return;
+        state.pollTimer = setInterval(function () {
+            loadRuns().then(function () {
+                if (state.activePanel === 'review') loadObservations().catch(function () {});
+                if (state.activePanel === 'report') loadReport().catch(function () {});
+            }).catch(function () {});
+        }, 6500);
+    }
+    async function loadRuns() {
+        var data = await api('/api/channel-radar/pilot/runs?limit=100');
+        state.runs = data.items || [];
+        renderRuns();
+        renderOverview();
+        schedulePoll();
+    }
+    async function refreshData() {
+        var values = await Promise.all([
+            api('/api/channel-radar/pilot/settings'),
+            api('/api/channel-radar/pilot/providers'),
+            api('/api/channel-radar/pilot/targets'),
+            api('/api/channel-radar/pilot/runs?limit=100')
+        ]);
+        state.settings = values[0];
+        state.providers = values[1].providers || [];
+        state.targets = values[2].items || [];
+        state.maxTargets = values[2].max_targets;
+        state.runs = values[3].items || [];
+        renderProviderFilter();
+        renderReviewTargetFilter();
+        renderTargets();
+        renderRuns();
+        renderOverview();
+        schedulePoll();
+    }
+    function bind() {
+        document.querySelectorAll('.channel-radar-tab').forEach(function (button) {
+            button.addEventListener('click', function () { setPanel(button.dataset.panel); });
+        });
+        document.querySelectorAll('[data-open-panel]').forEach(function (button) {
+            button.addEventListener('click', function () { setPanel(button.dataset.openPanel); });
+        });
+        document.querySelectorAll('[data-open-target-dialog]').forEach(function (button) { button.addEventListener('click', openTargetDialog); });
+        document.querySelectorAll('[data-close-modal]').forEach(function (button) {
+            button.addEventListener('click', function () { closeModal(button.dataset.closeModal); });
+        });
+        document.querySelectorAll('.channel-radar-modal-backdrop').forEach(function (backdrop) {
+            backdrop.addEventListener('click', function (event) { if (event.target === backdrop) backdrop.hidden = true; });
+        });
+        $('settingsOpenBtn').addEventListener('click', function () { renderSettingsForm(); showModal('settingsBackdrop'); });
+        $('addTargetBtn').addEventListener('click', openTargetDialog);
+        $('probeAllBtn').addEventListener('click', function () { enqueueProbe(null); });
+        $('refreshProvidersBtn').addEventListener('click', function () { refreshData().catch(function (e) { toast(e.message, true); }); });
+        $('refreshRunsBtn').addEventListener('click', function () { loadRuns().catch(function (e) { toast(e.message, true); }); });
+        $('targetKindFilter').addEventListener('change', renderTargets);
+        $('targetStateFilter').addEventListener('change', renderTargets);
+        ['reviewKindFilter', 'reviewTargetFilter', 'reviewProviderFilter', 'reviewStateFilter'].forEach(function (id) {
+            $(id).addEventListener('change', function () { loadObservations().catch(function (e) { toast(e.message, true); }); });
+        });
+        $('settingsForm').addEventListener('submit', saveSettings);
+        $('targetForm').addEventListener('submit', saveTarget);
+        $('targetKind').addEventListener('change', setTargetKind);
+        $('resolveAccountBtn').addEventListener('click', resolveAccount);
+        $('addBaselineBtn').addEventListener('click', openBaselineDialog);
+        $('baselineForm').addEventListener('submit', saveBaseline);
+        $('targetTableBody').addEventListener('click', function (event) {
+            var probe = event.target.closest('[data-target-probe]');
+            if (probe) return enqueueProbe([probe.dataset.targetProbe]);
+            var toggle = event.target.closest('[data-target-toggle]');
+            if (toggle) return toggleTarget(toggle.dataset.targetToggle, toggle.dataset.enabled !== '1');
+            var remove = event.target.closest('[data-target-delete]');
+            if (remove) return deleteTarget(remove.dataset.targetDelete);
+        });
+        $('runTableBody').addEventListener('click', function (event) {
+            var download = event.target.closest('[data-download-run]');
+            if (download) {
+                triggerVideoDownload({ download_url: download.dataset.downloadRun, filename: download.dataset.downloadFilename });
+                return;
+            }
+            var button = event.target.closest('[data-retry-run]');
+            if (button) retryRun(button.dataset.retryRun);
+        });
+        $('observationList').addEventListener('click', function (event) {
+            var button = event.target.closest('[data-save-labels]');
+            if (button) saveLabels(button);
+            var detailButton = event.target.closest('[data-fetch-detail]');
+            if (detailButton) fetchObservationDetail(detailButton);
+            var downloadButton = event.target.closest('[data-download-video]');
+            if (downloadButton) downloadObservationVideo(downloadButton);
+        });
+        $('baselineList').addEventListener('click', function (event) {
+            var button = event.target.closest('[data-delete-baseline]');
+            if (button) deleteBaseline(button.dataset.deleteBaseline);
+        });
+        $('downloadProgressClose').addEventListener('click', function () { $('downloadProgress').hidden = true; });
+        $('accountResolveResults').addEventListener('click', function (event) {
+            var button = event.target.closest('[data-account-id]');
+            if (!button) return;
+            $('anydataAccountId').value = button.dataset.accountId;
+            if (button.dataset.accountName && !$('targetLabel').value.trim()) $('targetLabel').value = button.dataset.accountName;
+            toast('已填入 AnyData 账号 ID');
+        });
+        window.addEventListener('message', function (event) {
+            if (event.origin !== window.location.origin || event.source !== window.parent) return;
+            if (!event.data || event.data.type !== 'ainews-tab-visibility') return;
+            state.shellActive = Boolean(event.data.active);
+            if (!state.shellActive && state.pollTimer) {
+                clearInterval(state.pollTimer);
+                state.pollTimer = null;
+            } else if (state.shellActive) refreshData().catch(function (e) { toast(e.message, true); });
+        });
+    }
+    document.addEventListener('DOMContentLoaded', function () {
+        bind();
+        refreshData().catch(function (error) { pageMessage('无法加载试点数据：' + error.message); });
+    });
+})();

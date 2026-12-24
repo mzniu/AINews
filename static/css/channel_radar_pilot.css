@@ -1,0 +1,404 @@
+.channel-radar-shell {
+    width: min(100%, 1320px);
+    margin: 0 auto;
+    padding: 1.25rem 1rem 2.5rem;
+}
+
+.channel-radar-header,
+.channel-radar-title-row,
+.channel-radar-actions,
+.channel-radar-tabs,
+.channel-radar-toolbar,
+.channel-radar-review-header,
+.channel-radar-modal-actions,
+.channel-radar-resolve-row {
+    display: flex;
+    align-items: center;
+}
+
+.channel-radar-header {
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 0 0 1rem;
+}
+
+.channel-radar-title-row { gap: 0.65rem; }
+.channel-radar-header h1 { margin: 0; font-size: 1.65rem; color: var(--app-off-white); }
+.channel-radar-lead { margin: 0.4rem 0 0; color: var(--app-text-soft); font-size: 0.94rem; }
+.channel-radar-actions { justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; }
+.pilot-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: rgba(251, 191, 36, 0.12);
+    color: #fcd34d;
+    font-size: 0.73rem;
+    font-weight: 700;
+}
+
+.channel-radar-tabs {
+    gap: 0.2rem;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--app-border);
+    margin-bottom: 1rem;
+}
+
+.channel-radar-tab {
+    flex: 0 0 auto;
+    min-height: 2.6rem;
+    padding: 0.55rem 0.9rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--app-text-soft);
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.channel-radar-tab:hover { color: var(--app-off-white); }
+.channel-radar-tab.active { color: var(--app-off-white); border-bottom-color: #7da4ff; }
+.channel-radar-panel[hidden] { display: none !important; }
+.channel-radar-panel { display: grid; gap: 1rem; }
+.channel-radar-section-card { padding: 1rem 1.1rem; }
+.channel-radar-two-col { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr); gap: 1rem; }
+
+.channel-radar-stat-grid,
+.channel-radar-report-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.channel-radar-stat-card,
+.channel-radar-report-card {
+    min-width: 0;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-md);
+    background: var(--app-surface, var(--app-deep-navy));
+}
+
+.channel-radar-stat-label { display: block; color: var(--app-text-soft); font-size: 0.76rem; }
+.channel-radar-stat-value { display: block; margin-top: 0.35rem; color: var(--app-off-white); font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+.channel-radar-stat-note { display: block; margin-top: 0.2rem; color: var(--app-text-soft); font-size: 0.76rem; }
+.channel-radar-panel-head { align-items: flex-start; }
+.channel-radar-toolbar { gap: 0.55rem; flex-wrap: wrap; }
+.channel-radar-toolbar .form-control { width: auto; min-width: 140px; }
+.channel-radar-review-header { align-items: flex-start; justify-content: space-between; gap: 0.9rem; margin-bottom: 0.75rem; }
+.channel-radar-review-header p { margin: 0.25rem 0 0; }
+.channel-radar-review-header .channel-radar-toolbar { justify-content: flex-end; }
+.channel-radar-review-header .form-control { min-width: 118px; }
+
+.provider-card-list { display: grid; gap: 0.65rem; }
+.provider-card {
+    padding: 0.75rem;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-md);
+    background: var(--app-deep-navy);
+}
+.provider-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.7rem; }
+.provider-card-name { margin: 0; color: var(--app-off-white); font-size: 0.98rem; }
+.provider-card-details { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem 0.9rem; margin-top: 0.65rem; }
+.provider-card-detail { min-width: 0; color: var(--app-text-soft); font-size: 0.78rem; overflow-wrap: anywhere; }
+.provider-card-detail strong { display: block; margin-top: 0.08rem; color: var(--app-text); font-weight: 600; }
+.radar-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.18rem 0.5rem;
+    border: 1px solid var(--app-border);
+    border-radius: 999px;
+    color: var(--app-text-soft);
+    font-size: 0.73rem;
+    white-space: nowrap;
+}
+.radar-state.good { color: #6ee7b7; border-color: rgba(110, 231, 183, 0.35); }
+.radar-state.warn { color: #fcd34d; border-color: rgba(252, 211, 77, 0.35); }
+.radar-state.bad { color: #fca5a5; border-color: rgba(252, 165, 165, 0.35); }
+
+.channel-radar-table { width: 100%; min-width: 740px; border-collapse: collapse; font-size: 0.87rem; }
+.channel-radar-table th,
+.channel-radar-table td { padding: 0.62rem 0.5rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--app-border); }
+.channel-radar-table th { position: sticky; top: 0; z-index: 2; background: var(--app-royal-blue); color: var(--app-off-white); font-size: 0.76rem; }
+.channel-radar-table td { color: var(--app-text); }
+.channel-radar-table td:last-child { white-space: nowrap; }
+.channel-radar-table .text-muted { color: var(--app-text-soft); }
+.table-wrap { max-height: 64vh; overflow: auto; }
+.empty-cell { padding: 1.7rem 0.6rem !important; text-align: center !important; color: var(--app-text-soft) !important; }
+.radar-row-actions { display: flex; gap: 0.4rem; align-items: center; }
+.btn.btn-sm { min-height: 1.9rem; padding: 0.3rem 0.55rem; font-size: 0.77rem; }
+.text-button { padding: 0.2rem 0; border: 0; background: transparent; color: #7da4ff; font: inherit; font-size: 0.83rem; cursor: pointer; }
+.text-button:hover { text-decoration: underline; }
+
+.recent-run-list { display: grid; gap: 0.55rem; }
+.recent-run-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.6rem; padding: 0.55rem 0; border-bottom: 1px solid var(--app-border); }
+.recent-run-item:last-child { border-bottom: 0; }
+.recent-run-title { color: var(--app-off-white); font-size: 0.84rem; font-weight: 650; }
+.recent-run-meta { margin-top: 0.15rem; color: var(--app-text-soft); font-size: 0.75rem; }
+.channel-radar-candidate-list,
+.channel-radar-observation-list { display: grid; gap: 0.7rem; }
+.observation-comparison-group { min-width: 0; padding: 0.7rem; border: 1px solid var(--app-border); border-radius: var(--app-radius-md); background: var(--app-deep-navy); }
+.observation-comparison-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.7rem; margin-bottom: 0.6rem; color: var(--app-off-white); font-size: 0.9rem; }
+.observation-source-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 0.6rem; }
+.channel-radar-observation-card { padding: 0.85rem; border: 1px solid var(--app-border); border-radius: var(--app-radius-md); background: var(--app-deep-navy); }
+.observation-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; }
+.observation-cover { width: 5.5rem; height: 4.1rem; flex: 0 0 auto; border: 1px solid var(--app-border); border-radius: 0.45rem; background: var(--app-panel); object-fit: cover; }
+.observation-heading { min-width: 0; flex: 1; }
+.observation-title { margin: 0; color: var(--app-off-white); font-size: 0.98rem; line-height: 1.45; overflow-wrap: anywhere; }
+.observation-meta { display: flex; gap: 0.4rem 0.8rem; flex-wrap: wrap; margin-top: 0.35rem; color: var(--app-text-soft); font-size: 0.76rem; }
+.observation-metrics { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.65rem; }
+.observation-metric { padding: 0.26rem 0.48rem; border: 1px solid var(--app-border); border-radius: 0.45rem; color: var(--app-text); font-size: 0.75rem; }
+.observation-metric.missing { color: var(--app-text-soft); border-style: dashed; }
+.observation-labels { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)) minmax(160px, 1.3fr) auto; align-items: end; gap: 0.5rem; margin-top: 0.8rem; padding-top: 0.75rem; border-top: 1px solid var(--app-border); }
+.observation-labels label { min-width: 0; }
+.observation-labels .field-label { display: block; margin-bottom: 0.2rem; font-size: 0.72rem; }
+.observation-labels .form-control { min-height: 2.1rem; padding: 0.35rem 0.45rem; font-size: 0.78rem; }
+.observation-field-note { margin-top: 0.55rem; color: var(--app-text-soft); font-size: 0.75rem; }
+.observation-detail-actions { display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap; margin-top: 0.7rem; }
+
+.channel-radar-report-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.channel-radar-report-card h3 { margin: 0; color: var(--app-off-white); font-size: 1rem; }
+.channel-radar-report-state { margin-top: 0.55rem; }
+.channel-radar-report-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; margin-top: 0.8rem; }
+.channel-radar-report-metric { color: var(--app-text-soft); font-size: 0.75rem; }
+.channel-radar-report-metric strong { display: block; margin-top: 0.1rem; color: var(--app-text); font-size: 0.96rem; }
+.report-provider-list { display: grid; gap: 0.5rem; margin-top: 0.9rem; }
+.report-provider-list h4 { margin: 0; color: var(--app-off-white); font-size: 0.85rem; }
+.report-provider-row { padding: 0.65rem; border: 1px solid var(--app-border); border-radius: 0.5rem; }
+.report-provider-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; color: var(--app-text); font-size: 0.82rem; }
+.report-provider-metrics { display: flex; flex-wrap: wrap; gap: 0.35rem 0.75rem; margin-top: 0.45rem; color: var(--app-text-soft); font-size: 0.71rem; }
+.report-provider-note { margin: 0.4rem 0 0; color: var(--app-text-soft); font-size: 0.73rem; }
+.channel-radar-report-note { margin: 0; color: var(--app-text-soft); font-size: 0.82rem; }
+.channel-radar-baseline-section { margin-top: 1.25rem; padding-top: 0.9rem; border-top: 1px solid var(--app-border); }
+.channel-radar-baseline-list { display: grid; gap: 0.45rem; }
+.channel-radar-baseline-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; padding: 0.6rem 0; border-bottom: 1px solid var(--app-border); }
+.channel-radar-baseline-item:last-child { border-bottom: 0; }
+.channel-radar-baseline-title { color: var(--app-off-white); font-size: 0.85rem; }
+.channel-radar-baseline-meta { margin-top: 0.2rem; color: var(--app-text-soft); font-size: 0.73rem; overflow-wrap: anywhere; }
+.channel-radar-baseline-item a { color: #7da4ff; }
+.baseline-metrics-disclosure { padding: 0.65rem; border: 1px solid var(--app-border); border-radius: 0.5rem; }
+.baseline-metrics-disclosure summary { color: var(--app-text); font-size: 0.83rem; cursor: pointer; }
+.baseline-metrics-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.65rem; }
+.baseline-metrics-grid .field-label { display: block; margin-bottom: 0.2rem; font-size: 0.73rem; }
+
+.channel-radar-modal-backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 1rem; background: rgba(2, 6, 23, 0.72); }
+.channel-radar-modal-backdrop[hidden] { display: none; }
+.channel-radar-modal { width: min(100%, 650px); max-height: min(90vh, 860px); overflow: auto; padding: 1.1rem; border: 1px solid var(--app-border); border-radius: var(--app-radius-lg, 14px); background: var(--app-panel, #101b33); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.42); }
+.channel-radar-modal form { display: grid; gap: 0.8rem; }
+.channel-radar-modal .panel-head { margin-bottom: 0.75rem; }
+.channel-radar-modal .form-control { width: 100%; }
+.channel-radar-modal-actions { justify-content: flex-end; gap: 0.5rem; margin-top: 0.3rem; }
+.icon-close { border: 0; background: transparent; color: var(--app-text-soft); font-size: 1.4rem; cursor: pointer; }
+.channel-radar-check-row { display: flex; align-items: center; gap: 0.5rem; color: var(--app-text); font-size: 0.88rem; }
+.channel-radar-check-row input { width: 1rem; height: 1rem; }
+.channel-radar-settings-grid { gap: 0.7rem; }
+.settings-provider-list { display: grid; gap: 0.7rem; }
+.settings-provider-card { padding: 0.75rem; border: 1px solid var(--app-border); border-radius: var(--app-radius-md); background: var(--app-deep-navy); }
+.settings-provider-card-head { display: flex; justify-content: space-between; gap: 0.7rem; align-items: center; margin-bottom: 0.55rem; }
+.settings-provider-card-head strong { color: var(--app-off-white); }
+.settings-provider-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+.settings-provider-fields .provider-key-field { grid-column: 1 / -1; }
+.settings-provider-fields .field-label { display: block; min-height: 2em; font-size: 0.71rem; }
+.settings-provider-fields .form-control { min-width: 0; }
+.provider-key-clear { margin-top: 0.45rem; font-size: 0.75rem; }
+.credential-hint { margin: 0.45rem 0 0; color: var(--app-text-soft); font-size: 0.75rem; }
+.credential-hint.missing { color: #fca5a5; }
+.channel-radar-account-ref-fields[hidden],
+#keywordRefFields[hidden] { display: none !important; }
+.channel-radar-resolve-row { align-items: end; gap: 0.55rem; }
+.channel-radar-resolve-row label { flex: 1; min-width: 0; }
+.account-resolve-results { display: grid; gap: 0.4rem; }
+.account-result-option { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.55rem; border: 1px solid var(--app-border); border-radius: 0.45rem; color: var(--app-text); font-size: 0.8rem; }
+.channel-radar-live-status { position: fixed; right: 1rem; bottom: 1rem; z-index: 1300; max-width: min(420px, calc(100vw - 2rem)); padding: 0.55rem 0.8rem; border: 1px solid var(--app-border); border-radius: 0.6rem; background: var(--app-deep-navy); color: var(--app-text); font-size: 0.83rem; box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25); opacity: 0; pointer-events: none; transform: translateY(0.35rem); transition: opacity 0.18s ease, transform 0.18s ease; }
+.channel-radar-live-status.show { opacity: 1; transform: translateY(0); }
+.channel-radar-live-status.error { color: #fca5a5; border-color: rgba(252, 165, 165, 0.4); }
+.channel-radar-download-progress { position: fixed; right: 1rem; bottom: 4.3rem; z-index: 1300; width: min(440px, calc(100vw - 2rem)); padding: 0.85rem 1rem; border: 1px solid var(--app-border); border-radius: 0.75rem; background: var(--app-panel, #101b33); color: var(--app-text); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.35); }
+.channel-radar-download-progress[hidden] { display: none; }
+.channel-radar-download-progress-head { display: flex; justify-content: space-between; gap: 0.7rem; color: var(--app-off-white); font-size: 0.86rem; }
+.channel-radar-download-progress-percent { min-height: 1rem; margin-top: 0.35rem; color: var(--app-text-soft); font-size: 0.75rem; }
+.channel-radar-download-progress progress { width: 100%; height: 0.65rem; margin: 0.65rem 0 0.35rem; accent-color: #7da4ff; }
+.channel-radar-download-progress-message, .channel-radar-download-progress-path { color: var(--app-text-soft); font-size: 0.75rem; overflow-wrap: anywhere; }
+.channel-radar-download-progress-path { margin-top: 0.4rem; color: var(--app-text); user-select: text; }
+.channel-radar-status { margin: 0 0 0.5rem; color: var(--app-text-soft); font-size: 0.82rem; }
+.channel-radar-status:empty { display: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* The radar was authored against dark-only app-* colors. Remap its surfaces and text for light mode. */
+:root:not([data-theme="dark"]) .channel-radar-shell,
+[data-theme="light"] .channel-radar-shell {
+    --radar-surface: #fff;
+    --radar-surface-soft: #f1f4fb;
+    --radar-text: #14213d;
+    --radar-muted: #435577;
+    --radar-border: #c7d1e2;
+}
+:root:not([data-theme="dark"]) .channel-radar-header h1,
+:root:not([data-theme="dark"]) .channel-radar-stat-value,
+:root:not([data-theme="dark"]) .channel-radar-report-card h3,
+:root:not([data-theme="dark"]) .provider-card-name,
+:root:not([data-theme="dark"]) .recent-run-title,
+:root:not([data-theme="dark"]) .observation-comparison-head,
+:root:not([data-theme="dark"]) .observation-title,
+:root:not([data-theme="dark"]) .channel-radar-baseline-title,
+[data-theme="light"] .channel-radar-header h1,
+[data-theme="light"] .channel-radar-stat-value,
+[data-theme="light"] .channel-radar-report-card h3,
+[data-theme="light"] .provider-card-name,
+[data-theme="light"] .recent-run-title,
+[data-theme="light"] .observation-comparison-head,
+[data-theme="light"] .observation-title,
+[data-theme="light"] .channel-radar-baseline-title {
+    color: var(--radar-text);
+}
+:root:not([data-theme="dark"]) .channel-radar-lead,
+:root:not([data-theme="dark"]) .channel-radar-stat-label,
+:root:not([data-theme="dark"]) .channel-radar-stat-note,
+:root:not([data-theme="dark"]) .provider-card-detail,
+:root:not([data-theme="dark"]) .recent-run-meta,
+:root:not([data-theme="dark"]) .observation-meta,
+:root:not([data-theme="dark"]) .observation-field-note,
+:root:not([data-theme="dark"]) .channel-radar-report-metric,
+:root:not([data-theme="dark"]) .report-provider-metrics,
+:root:not([data-theme="dark"]) .report-provider-note,
+:root:not([data-theme="dark"]) .channel-radar-report-note,
+:root:not([data-theme="dark"]) .channel-radar-baseline-meta,
+[data-theme="light"] .channel-radar-lead,
+[data-theme="light"] .channel-radar-stat-label,
+[data-theme="light"] .channel-radar-stat-note,
+[data-theme="light"] .provider-card-detail,
+[data-theme="light"] .recent-run-meta,
+[data-theme="light"] .observation-meta,
+[data-theme="light"] .observation-field-note,
+[data-theme="light"] .channel-radar-report-metric,
+[data-theme="light"] .report-provider-metrics,
+[data-theme="light"] .report-provider-note,
+[data-theme="light"] .channel-radar-report-note,
+[data-theme="light"] .channel-radar-baseline-meta {
+    color: var(--radar-muted);
+}
+:root:not([data-theme="dark"]) .channel-radar-stat-card,
+:root:not([data-theme="dark"]) .channel-radar-report-card,
+:root:not([data-theme="dark"]) .provider-card,
+:root:not([data-theme="dark"]) .observation-comparison-group,
+:root:not([data-theme="dark"]) .channel-radar-observation-card,
+:root:not([data-theme="dark"]) .report-provider-row,
+:root:not([data-theme="dark"]) .settings-provider-card,
+:root:not([data-theme="dark"]) .account-result-option,
+:root:not([data-theme="dark"]) .baseline-metrics-disclosure,
+[data-theme="light"] .channel-radar-stat-card,
+[data-theme="light"] .channel-radar-report-card,
+[data-theme="light"] .provider-card,
+[data-theme="light"] .observation-comparison-group,
+[data-theme="light"] .channel-radar-observation-card,
+[data-theme="light"] .report-provider-row,
+[data-theme="light"] .settings-provider-card,
+[data-theme="light"] .account-result-option,
+[data-theme="light"] .baseline-metrics-disclosure {
+    background: var(--radar-surface);
+    border-color: var(--radar-border);
+    color: var(--radar-text);
+}
+:root:not([data-theme="dark"]) .provider-card-detail strong,
+:root:not([data-theme="dark"]) .observation-metric,
+:root:not([data-theme="dark"]) .channel-radar-report-metric strong,
+:root:not([data-theme="dark"]) .report-provider-head,
+:root:not([data-theme="dark"]) .baseline-metrics-disclosure summary,
+:root:not([data-theme="dark"]) .channel-radar-check-row,
+[data-theme="light"] .provider-card-detail strong,
+[data-theme="light"] .observation-metric,
+[data-theme="light"] .channel-radar-report-metric strong,
+[data-theme="light"] .report-provider-head,
+[data-theme="light"] .baseline-metrics-disclosure summary,
+[data-theme="light"] .channel-radar-check-row {
+    color: var(--radar-text);
+}
+:root:not([data-theme="dark"]) .pilot-badge {
+    background: #fff4d6;
+    border-color: #c27803;
+    color: #704400;
+}
+:root:not([data-theme="dark"]) .radar-state {
+    background: #f1f4f8;
+    border-color: #aebbd0;
+    color: #34445f;
+}
+:root:not([data-theme="dark"]) .radar-state.good { background:#e4f5ed;color:#075b3c;border-color:#60a987; }
+:root:not([data-theme="dark"]) .radar-state.warn { background:#fff3d7;color:#704400;border-color:#c38b27; }
+:root:not([data-theme="dark"]) .radar-state.bad { background:#fde9e9;color:#8b1d25;border-color:#d1797d; }
+:root:not([data-theme="dark"]) .channel-radar-tab,
+[data-theme="light"] .channel-radar-tab { color:#435577; }
+:root:not([data-theme="dark"]) .channel-radar-tab:hover,
+:root:not([data-theme="dark"]) .channel-radar-tab.active,
+[data-theme="light"] .channel-radar-tab:hover,
+[data-theme="light"] .channel-radar-tab.active { color:#0a2472; }
+:root:not([data-theme="dark"]) .text-button,
+:root:not([data-theme="dark"]) .channel-radar-baseline-item a,
+[data-theme="light"] .text-button,
+[data-theme="light"] .channel-radar-baseline-item a { color:#123499; }
+:root:not([data-theme="dark"]) .channel-radar-modal,
+:root:not([data-theme="dark"]) .channel-radar-download-progress,
+:root:not([data-theme="dark"]) .channel-radar-live-status,
+[data-theme="light"] .channel-radar-modal,
+[data-theme="light"] .channel-radar-download-progress,
+[data-theme="light"] .channel-radar-live-status {
+    background:#fff;
+    border-color:#b8c5d8;
+    color:#14213d;
+}
+:root:not([data-theme="dark"]) .channel-radar-download-progress-head,
+:root:not([data-theme="dark"]) .channel-radar-download-progress-message,
+:root:not([data-theme="dark"]) .channel-radar-download-progress-path,
+:root:not([data-theme="dark"]) .channel-radar-download-progress-percent,
+:root:not([data-theme="dark"]) .channel-radar-live-status,
+[data-theme="light"] .channel-radar-download-progress-head,
+[data-theme="light"] .channel-radar-download-progress-message,
+[data-theme="light"] .channel-radar-download-progress-path,
+[data-theme="light"] .channel-radar-download-progress-percent,
+[data-theme="light"] .channel-radar-live-status { color:#34445f; }
+:root:not([data-theme="dark"]) .credential-hint.missing,
+:root:not([data-theme="dark"]) .channel-radar-live-status.error,
+[data-theme="light"] .credential-hint.missing,
+[data-theme="light"] .channel-radar-live-status.error { color:#9b1c25; }
+:root:not([data-theme="dark"]) .channel-radar-table td,
+[data-theme="light"] .channel-radar-table td { color:#14213d; }
+:root:not([data-theme="dark"]) .channel-radar-table .text-muted,
+[data-theme="light"] .channel-radar-table .text-muted { color:#435577; }
+
+@media (max-width: 1050px) {
+    .channel-radar-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .channel-radar-two-col { grid-template-columns: 1fr; }
+    .observation-labels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .observation-labels button { justify-self: start; }
+}
+
+@media (max-width: 680px) {
+    .channel-radar-shell { padding: 0.9rem 0.65rem 2rem; }
+    .channel-radar-header { display: grid; gap: 0.75rem; }
+    .channel-radar-actions { justify-content: stretch; }
+    .channel-radar-actions .btn { flex: 1 1 auto; }
+    .channel-radar-tabs { margin-right: -0.65rem; margin-left: -0.65rem; padding: 0 0.55rem; }
+    .channel-radar-stat-grid { gap: 0.5rem; }
+    .channel-radar-stat-card { padding: 0.7rem; }
+    .channel-radar-stat-value { font-size: 0.98rem; }
+    .channel-radar-section-card { padding: 0.8rem; }
+    .observation-comparison-group { padding: 0.55rem; }
+    .observation-source-list { grid-template-columns: 1fr; }
+    .channel-radar-review-header { display: grid; }
+    .channel-radar-review-header .channel-radar-toolbar { justify-content: stretch; }
+    .channel-radar-review-header .form-control { flex: 1 1 30%; min-width: 0; }
+    .channel-radar-report-grid { grid-template-columns: 1fr; }
+    .provider-card-details { grid-template-columns: 1fr 1fr; }
+    .observation-labels { grid-template-columns: 1fr 1fr; }
+    .channel-radar-toolbar { width: 100%; }
+    .channel-radar-toolbar .form-control { flex: 1 1 140px; }
+    .channel-radar-modal-backdrop { align-items: end; padding: 0; }
+    .channel-radar-modal { width: 100%; max-height: 92vh; border-radius: 1rem 1rem 0 0; padding: 1rem 0.85rem calc(1rem + env(safe-area-inset-bottom)); }
+    .settings-provider-fields { grid-template-columns: 1fr 1fr; }
+    .channel-radar-resolve-row { align-items: stretch; flex-direction: column; }
+    .channel-radar-resolve-row .btn { align-self: flex-start; }
+    .channel-radar-table { min-width: 680px; }
+}

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AINews · 视频号雷达试点</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
+    <link rel="stylesheet" href="/static/css/channel_radar_pilot.css?v=20261224-contrast2">
+    <script src="/static/js/shared/datetime.js?v=20260813f"></script>
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20261219a" defer></script>
+</head>
+<body class="app-page">
+    <div id="app-nav-root"></div>
+
+    <main class="channel-radar-shell">
+        <header class="channel-radar-header">
+            <div>
+                <div class="channel-radar-title-row">
+                    <h1>视频号雷达</h1>
+                    <span class="pilot-badge">试点</span>
+                </div>
+                <p class="channel-radar-lead">验证账号作品跟踪与赛道关键词搜索的数据来源。结果需人工复核。</p>
+            </div>
+            <div class="channel-radar-actions">
+                <button class="btn btn-soft" id="settingsOpenBtn" type="button">试点设置</button>
+                <button class="btn btn-soft" id="addTargetBtn" type="button">添加目标</button>
+                <button class="btn btn-primary" id="probeAllBtn" type="button">手动采样</button>
+            </div>
+        </header>
+
+        <nav class="channel-radar-tabs" role="tablist" aria-label="视频号雷达页面">
+            <button class="channel-radar-tab active" type="button" role="tab" aria-selected="true" data-panel="overview">总览</button>
+            <button class="channel-radar-tab" type="button" role="tab" aria-selected="false" data-panel="targets">监控目标</button>
+            <button class="channel-radar-tab" type="button" role="tab" aria-selected="false" data-panel="review">结果复核</button>
+            <button class="channel-radar-tab" type="button" role="tab" aria-selected="false" data-panel="runs">运行记录</button>
+            <button class="channel-radar-tab" type="button" role="tab" aria-selected="false" data-panel="report">评测报告</button>
+        </nav>
+
+        <div id="pageStatus" class="channel-radar-status" role="status" aria-live="polite"></div>
+
+        <section class="channel-radar-panel" data-panel-body="overview" role="tabpanel">
+            <div id="overviewStats" class="channel-radar-stat-grid"></div>
+            <div class="channel-radar-two-col">
+                <section class="soft-card channel-radar-section-card">
+                    <div class="panel-head">
+                        <h2 class="panel-title">来源状态</h2>
+                        <button class="btn btn-soft btn-sm" id="refreshProvidersBtn" type="button">刷新</button>
+                    </div>
+                    <div id="providerCards" class="provider-card-list"></div>
+                </section>
+                <section class="soft-card channel-radar-section-card">
+                    <div class="panel-head">
+                        <h2 class="panel-title">最近采样</h2>
+                        <button class="text-button" type="button" data-open-panel="runs">查看记录</button>
+                    </div>
+                    <div id="recentRunList" class="recent-run-list"></div>
+                </section>
+            </div>
+            <section class="soft-card channel-radar-section-card">
+                <div class="panel-head">
+                    <h2 class="panel-title">待复核候选</h2>
+                    <button class="text-button" type="button" data-open-panel="review">打开复核</button>
+                </div>
+                <div id="recentObservationList" class="channel-radar-candidate-list"></div>
+            </section>
+        </section>
+
+        <section class="channel-radar-panel" data-panel-body="targets" role="tabpanel" hidden>
+            <section class="soft-card channel-radar-section-card">
+                <div class="panel-head channel-radar-panel-head">
+                    <div>
+                        <h2 class="panel-title">监控目标</h2>
+                        <p class="small text-muted">账号标识按来源分别保存。启用目标后才会进入定时采样。</p>
+                    </div>
+                    <button class="btn btn-primary" type="button" data-open-target-dialog>添加目标</button>
+                </div>
+                <div class="channel-radar-toolbar">
+                    <label class="sr-only" for="targetKindFilter">目标类型</label>
+                    <select id="targetKindFilter" class="form-control">
+                        <option value="">所有目标类型</option>
+                        <option value="account">账号跟踪</option>
+                        <option value="keyword">关键词搜索</option>
+                    </select>
+                    <label class="sr-only" for="targetStateFilter">目标状态</label>
+                    <select id="targetStateFilter" class="form-control">
+                        <option value="">所有状态</option>
+                        <option value="enabled">已启用</option>
+                        <option value="disabled">已暂停</option>
+                    </select>
+                    <span id="targetCountHint" class="small text-muted"></span>
+                </div>
+                <div class="table-wrap">
+                    <table class="channel-radar-table">
+                        <thead><tr>
+                            <th>类型</th><th>目标</th><th>来源标识</th><th>最近运行</th><th>状态</th><th>操作</th>
+                        </tr></thead>
+                        <tbody id="targetTableBody"><tr><td colspan="6" class="empty-cell">加载中…</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+        </section>
+
+        <section class="channel-radar-panel" data-panel-body="review" role="tabpanel" hidden>
+            <section class="soft-card channel-radar-section-card">
+                <div class="channel-radar-review-header">
+                    <div>
+                        <h2 class="panel-title">结果复核</h2>
+                        <p class="small text-muted">指标仅代表来源在观测时间返回的字段，不构成平台全量数据或爆款判定。</p>
+                    </div>
+                    <div class="channel-radar-toolbar">
+                        <button class="btn btn-soft" id="addBaselineBtn" type="button">录入微信客户端基准</button>
+                        <select id="reviewKindFilter" class="form-control" aria-label="目标类型">
+                            <option value="">所有类型</option><option value="account">账号</option><option value="keyword">关键词</option>
+                        </select>
+                        <select id="reviewTargetFilter" class="form-control" aria-label="监控目标">
+                            <option value="">所有目标</option>
+                        </select>
+                        <select id="reviewProviderFilter" class="form-control" aria-label="数据来源">
+                            <option value="">所有来源</option>
+                        </select>
+                        <select id="reviewStateFilter" class="form-control" aria-label="复核状态">
+                            <option value="unreviewed">待复核</option><option value="reviewed">已复核</option><option value="">全部</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="observationList" class="channel-radar-observation-list"></div>
+                <div class="channel-radar-baseline-section">
+                    <div class="panel-head"><h3 class="panel-title">人工基准样本</h3><span id="baselineCount" class="small text-muted"></span></div>
+                    <div id="baselineList" class="channel-radar-baseline-list"></div>
+                </div>
+            </section>
+        </section>
+
+        <section class="channel-radar-panel" data-panel-body="runs" role="tabpanel" hidden>
+            <section class="soft-card channel-radar-section-card">
+                <div class="panel-head">
+                    <div><h2 class="panel-title">运行记录</h2><p class="small text-muted">请求按队列执行，来源费用与状态逐次记录。</p></div>
+                    <button class="btn btn-soft" type="button" id="refreshRunsBtn">刷新</button>
+                </div>
+                <div class="table-wrap">
+                    <table class="channel-radar-table runs-table">
+                        <thead><tr><th>状态</th><th>目标</th><th>来源</th><th>结果数</th><th>耗时</th><th>费用</th><th>开始时间</th><th>错误摘要</th><th>操作</th></tr></thead>
+                        <tbody id="runTableBody"><tr><td colspan="9" class="empty-cell">加载中…</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+        </section>
+
+        <section class="channel-radar-panel" data-panel-body="report" role="tabpanel" hidden>
+            <div id="reportSummary" class="channel-radar-report-grid"></div>
+            <p class="channel-radar-report-note">阶段一的评测结论按账号跟踪与关键词搜索分别计算。样本不足时不输出通过结论。</p>
+        </section>
+    </main>
+
+    <div class="channel-radar-modal-backdrop" id="settingsBackdrop" hidden>
+        <section class="channel-radar-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+            <div class="panel-head"><h2 id="settingsTitle" class="panel-title">试点设置</h2><button class="icon-close" type="button" data-close-modal="settingsBackdrop" aria-label="关闭">×</button></div>
+            <p class="small text-muted">可在此输入来源 API Key。密钥在服务端加密保存且不会回显，Windows 使用当前用户凭据保护。启用来源前必须设置单次费用估算和每日调用、费用上限。</p>
+            <form id="settingsForm">
+                <label class="channel-radar-check-row"><input type="checkbox" id="pilotEnabled"> 启用视频号雷达试点</label>
+                <div class="form-grid channel-radar-settings-grid">
+                    <label><span class="field-label">定时采样计划（北京时间）</span><input id="scheduleCron" class="form-control" type="text" value="0 8,14,20 * * *" required></label>
+                    <label><span class="field-label">单次请求超时（秒）</span><input id="requestTimeout" class="form-control" type="number" min="5" max="60" value="25"></label>
+                </div>
+                <div id="settingsProviderList" class="settings-provider-list"></div>
+                <div class="channel-radar-modal-actions"><button class="btn btn-soft" type="button" data-close-modal="settingsBackdrop">取消</button><button class="btn btn-primary" type="submit">保存设置</button></div>
+            </form>
+        </section>
+    </div>
+
+    <div class="channel-radar-modal-backdrop" id="targetBackdrop" hidden>
+        <section class="channel-radar-modal" role="dialog" aria-modal="true" aria-labelledby="targetDialogTitle">
+            <div class="panel-head"><h2 id="targetDialogTitle" class="panel-title">添加监控目标</h2><button class="icon-close" type="button" data-close-modal="targetBackdrop" aria-label="关闭">×</button></div>
+            <form id="targetForm">
+                <label><span class="field-label">目标类型</span><select id="targetKind" class="form-control"><option value="account">账号跟踪</option><option value="keyword">赛道关键词</option></select></label>
+                <label><span class="field-label">目标名称</span><input id="targetLabel" class="form-control" maxlength="240" placeholder="便于团队识别的名称" required></label>
+                <label id="targetValueLabel" hidden><span class="field-label" id="targetValueCaption">搜索词</span><input id="targetValue" class="form-control" maxlength="1000"></label>
+                <div id="accountRefFields" class="channel-radar-account-ref-fields">
+                    <label><span class="field-label">AnyData 视频号账号 ID</span><input id="anydataAccountId" class="form-control" maxlength="512" placeholder="可用下方账号搜索填入"></label>
+                    <div class="channel-radar-resolve-row">
+                        <label><span class="field-label">按名称搜索账号</span><input id="accountSearchQuery" class="form-control" maxlength="240" placeholder="使用 AnyData 搜索"></label>
+                        <button class="btn btn-soft" id="resolveAccountBtn" type="button">搜索账号</button>
+                    </div>
+                    <div id="accountResolveResults" class="account-resolve-results" aria-live="polite"></div>
+                    <label><span class="field-label">TikHub Finder 用户名</span><input id="tikhubUsername" class="form-control" maxlength="512" placeholder="供应商专用标识，可留空"></label>
+                    <p class="small text-muted">如来源使用的账号标识不同，请分别填写。账号搜索会产生一次计费请求。账号作品按本次返回页的点赞数降序展示。</p>
+                </div>
+                <div id="keywordRefFields" hidden>
+                    <label><span class="field-label">搜索词</span><input id="keywordQuery" class="form-control" maxlength="1000" placeholder="例如：AI 办公自动化" required></label>
+                    <label><span class="field-label">同义表达（最多 3 个，用逗号分隔）</span><input id="keywordSynonyms" class="form-control" maxlength="310" placeholder="智能办公，AI 办公工具"></label>
+                    <label><span class="field-label">排除词（最多 3 个，用逗号分隔）</span><input id="keywordExcludes" class="form-control" maxlength="260" placeholder="广告，招聘"></label>
+                    <p class="small text-muted">主词和每个同义表达各发起一页搜索。TikHub 关键词搜索使用“最热”排序，按点赞数降序返回。页面会先估算请求数和费用。</p>
+                </div>
+                <label class="channel-radar-check-row"><input type="checkbox" id="targetEnabled"> 保存后启用定时采样</label>
+                <div class="channel-radar-modal-actions"><button class="btn btn-soft" type="button" data-close-modal="targetBackdrop">取消</button><button class="btn btn-primary" type="submit">保存目标</button></div>
+            </form>
+        </section>
+    </div>
+
+    <div class="channel-radar-modal-backdrop" id="baselineBackdrop" hidden>
+        <section class="channel-radar-modal" role="dialog" aria-modal="true" aria-labelledby="baselineTitle">
+            <div class="panel-head"><h2 id="baselineTitle" class="panel-title">录入微信客户端基准</h2><button class="icon-close" type="button" data-close-modal="baselineBackdrop" aria-label="关闭">×</button></div>
+            <p class="small text-muted">请在官方微信客户端人工确认后录入。该样本用于估算来源覆盖，代表当前账号和客户端可见范围。</p>
+            <form id="baselineForm">
+                <label><span class="field-label">关联目标</span><select id="baselineTargetId" class="form-control" required></select></label>
+                <label><span class="field-label">作品标题或描述</span><input id="baselinePostTitle" class="form-control" maxlength="2000" placeholder="可选，但建议填写"></label>
+                <div class="form-grid">
+                    <label><span class="field-label">平台作品稳定 ID</span><input id="baselineVideoId" class="form-control" maxlength="512" placeholder="如客户端或供应商可见"></label>
+                    <label><span class="field-label">作品发布日期（北京时间，可选）</span><input id="baselinePublishedAt" class="form-control" type="datetime-local"></label>
+                </div>
+                <label><span class="field-label">微信视频号作品页链接</span><input id="baselineUrl" class="form-control" type="url" placeholder="https://channels.weixin.qq.com/…"></label>
+                <div class="form-grid">
+                    <label><span class="field-label">账号名称（可选）</span><input id="baselineAccountName" class="form-control" maxlength="240"></label>
+                    <label><span class="field-label">平台账号 ID（可选）</span><input id="baselineAccountId" class="form-control" maxlength="512"></label>
+                </div>
+                <details class="baseline-metrics-disclosure">
+                    <summary>记录客户端可见互动指标（可选）</summary>
+                    <div class="baseline-metrics-grid">
+                        <label><span class="field-label">点赞</span><input id="baselineLikes" class="form-control" type="number" min="0" step="1"></label>
+                        <label><span class="field-label">评论</span><input id="baselineComments" class="form-control" type="number" min="0" step="1"></label>
+                        <label><span class="field-label">转发</span><input id="baselineShares" class="form-control" type="number" min="0" step="1"></label>
+                        <label><span class="field-label">收藏</span><input id="baselineFavorites" class="form-control" type="number" min="0" step="1"></label>
+                        <label><span class="field-label">播放量</span><input id="baselineViews" class="form-control" type="number" min="0" step="1"></label>
+                    </div>
+                </details>
+                <label><span class="field-label">复核说明（可选）</span><input id="baselineReason" class="form-control" maxlength="500" placeholder="客户端、搜索表达或样本备注"></label>
+                <div class="channel-radar-modal-actions"><button class="btn btn-soft" type="button" data-close-modal="baselineBackdrop">取消</button><button class="btn btn-primary" type="submit">保存基准样本</button></div>
+            </form>
+        </section>
+    </div>
+
+    <div id="statusBar" class="channel-radar-live-status" role="status" aria-live="polite"></div>
+    <section id="downloadProgress" class="channel-radar-download-progress" role="status" aria-live="polite" hidden>
+        <div class="channel-radar-download-progress-head"><strong id="downloadProgressTitle">视频下载</strong><button id="downloadProgressClose" type="button" class="btn btn-soft btn-sm" aria-label="关闭下载提示">关闭</button></div>
+        <div id="downloadProgressPercent" class="channel-radar-download-progress-percent"></div>
+        <progress id="downloadProgressBar" max="100" value="0"></progress>
+        <div id="downloadProgressMessage" class="channel-radar-download-progress-message"></div>
+        <div id="downloadProgressPath" class="channel-radar-download-progress-path" hidden></div>
+    </section>
+    <script src="/static/js/channel_radar_pilot.js?v=20261224-download-progress3"></script>
+</body>
+</html>
