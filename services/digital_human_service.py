@@ -25,7 +25,7 @@ from fastapi import HTTPException, UploadFile
 from loguru import logger
 
 from services.lip_sync import lip_sync_engine_manager
-from src.utils.paths import get_data_dir, get_resource_dir, resolve_data_path
+from src.utils.paths import get_data_dir, get_resource_dir, resolve_data_path, to_data_url_path
 
 
 PROJECT_ROOT = get_resource_dir()
@@ -51,7 +51,7 @@ def _safe_filename(filename: str, fallback_suffix: str) -> str:
 
 
 def _public_url(path: Path) -> str:
-    return "/" + str(path.as_posix()).lstrip("/")
+    return to_data_url_path(path)
 
 
 def _resolve_project_path(value: str) -> Path:
