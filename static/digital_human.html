@@ -9,7 +9,7 @@
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
-    <link rel="stylesheet" href="/static/css/digital_human.css?v=20261116b">
+    <link rel="stylesheet" href="/static/css/digital_human.css?v=20261224b">
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -20,7 +20,7 @@
                 <h1>数字人</h1>
                 <p>选择生成方式，上传形象与音频，一键生成数字人口播视频。</p>
             </div>
-            <button type="button" class="btn btn-outline" id="refreshAvatarsBtn">刷新形象库</button>
+            <button type="button" class="btn btn-outline" id="refreshAvatarsBtn">刷新资源库</button>
         </header>
 
         <section class="workbench">
@@ -76,6 +76,14 @@
                 </div>
 
                 <div class="status-list" id="uploadStatus"></div>
+                <section class="asset-library" aria-labelledby="avatarLibraryTitle">
+                    <div class="library-heading"><div><h2 id="avatarLibraryTitle">形象库</h2><span id="avatarCount">加载中…</span></div></div>
+                    <div class="asset-grid" id="avatarLibrary" aria-live="polite"></div>
+                </section>
+                <section class="asset-library audio-library" aria-labelledby="audioLibraryTitle">
+                    <div class="library-heading"><div><h2 id="audioLibraryTitle">驱动音频</h2><span id="audioCount">—</span></div></div>
+                    <div class="audio-library-list" id="audioLibrary"></div>
+                </section>
             </div>
 
             <div class="panel settings-panel">
@@ -171,7 +179,24 @@
             </div>
 
             <div class="panel preview-panel">
-                <div class="panel-title">预览</div>
+                <div class="preview-heading"><div><div class="panel-title">资源预览</div><p id="assetPreviewCaption">选择形象库中的资源查看详情</p></div><span class="media-kind" id="assetPreviewKind">未选择</span></div>
+                <div class="asset-preview-stage" id="assetPreviewStage">
+                    <img id="assetPreviewImage" alt="所选数字人形象预览" hidden>
+                    <video id="assetPreviewVideo" controls playsinline preload="metadata" hidden></video>
+                    <div class="asset-preview-empty" id="assetPreviewEmpty">从左侧形象库选择图片或视频</div>
+                </div>
+                <div class="asset-edit-toolbar" id="imageEditToolbar" hidden>
+                    <span>图片调整会另存为新资源，原文件保持不变</span>
+                    <button type="button" class="btn btn-outline" id="rotateImageBtn">旋转 90°</button>
+                    <button type="button" class="btn btn-outline" id="flipImageBtn">左右翻转</button>
+                    <button type="button" class="btn btn-primary" id="saveEditedImageBtn">另存调整后的图片</button>
+                </div>
+                <div class="preview-actions">
+                    <button type="button" class="btn btn-outline" id="useSelectedAvatarBtn" disabled>用作当前形象</button>
+                    <label class="btn btn-outline replace-asset-button" for="replaceAvatarInput">替换为新文件</label>
+                    <input type="file" id="replaceAvatarInput" accept="image/jpeg,image/png,image/webp,image/bmp,video/*" hidden>
+                </div>
+                <div class="panel-title result-title">生成结果</div>
                 <div class="preview-stage" id="previewStage">
                     <video id="resultVideo" controls playsinline></video>
                     <div class="preview-empty" id="previewEmpty">生成完成后在这里预览</div>
@@ -184,7 +209,7 @@
         </section>
     </main>
 
-    <script src="/static/js/digital_human.js?v=20261116d"></script>
+    <script src="/static/js/digital_human.js?v=20261224a"></script>
     <script src="/static/js/common/back-to-top.js"></script>
 </body>
 </html>

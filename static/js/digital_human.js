@@ -31,6 +31,20 @@ const resultVideo = document.getElementById('resultVideo');
 const previewEmpty = document.getElementById('previewEmpty');
 const resultActions = document.getElementById('resultActions');
 const downloadLink = document.getElementById('downloadLink');
+const avatarLibrary = document.getElementById('avatarLibrary');
+const audioLibrary = document.getElementById('audioLibrary');
+const assetPreviewImage = document.getElementById('assetPreviewImage');
+const assetPreviewVideo = document.getElementById('assetPreviewVideo');
+const assetPreviewEmpty = document.getElementById('assetPreviewEmpty');
+const assetPreviewCaption = document.getElementById('assetPreviewCaption');
+const assetPreviewKind = document.getElementById('assetPreviewKind');
+const imageEditToolbar = document.getElementById('imageEditToolbar');
+const useSelectedAvatarBtn = document.getElementById('useSelectedAvatarBtn');
+const replaceAvatarInput = document.getElementById('replaceAvatarInput');
+let avatarRows = [];
+let selectedAvatar = null;
+let imageRotation = 0;
+let imageFlipped = false;
 
 const ENGINE_HINTS = {
     auto: '自动选择可用的最佳引擎（EchoMimic V2 → MuseTalk → Wav2Lip）',
@@ -111,48 +125,128 @@ async function uploadFile(file, endpoint) {
 
 async function refreshAvatars(selectedPath = '') {
     const payload = await requestJson(`${API_BASE}/avatars`);
+    avatarRows = payload.avatars || [];
     avatarSelect.innerHTML = '';
-    if (!payload.avatars.length) {
+    if (!avatarRows.length) {
         const option = document.createElement('option');
         option.value = '';
-        option.textContent = '请先上传形象视频';
+        option.textContent = '请先上传形象';
         avatarSelect.appendChild(option);
+        avatarLibrary.innerHTML = '<div class="library-empty">还没有形象，上传图片或视频后会显示在这里。</div>';
+        document.getElementById('avatarCount').textContent = '0 个资源';
+        setAvatarPreview(null);
         return;
     }
 
-    for (const avatar of payload.avatars) {
+    avatarSelect.add(new Option('请选择形象', ''));
+    for (const avatar of avatarRows) {
         const option = document.createElement('option');
         option.value = avatar.url || avatar.path;
         option.textContent = `${avatar.label || avatar.name}${avatar.duration ? ` · ${avatar.duration}s` : ''}`;
         avatarSelect.appendChild(option);
     }
 
-    if (selectedPath) {
-        avatarSelect.value = selectedPath;
-    }
+    document.getElementById('avatarCount').textContent = `${avatarRows.length} 个资源`;
+    avatarLibrary.innerHTML = avatarRows.map((avatar, index) => {
+        const url = avatar.url || avatar.path;
+        const kind = avatar.media_type || avatarKindOf(url);
+        const media = kind === 'image'
+            ? `<img src="${escapeHtml(url)}" alt="" loading="lazy">`
+            : `<video src="${escapeHtml(url)}" muted playsinline preload="metadata" tabindex="-1"></video>`;
+        return `<button type="button" class="asset-card" data-avatar-index="${index}" aria-pressed="false">
+            <span class="asset-thumb">${media}<span class="asset-type">${kind === 'image' ? '图片' : '视频'}</span></span>
+            <span class="asset-card-name" title="${escapeHtml(avatar.label || avatar.name)}">${escapeHtml(avatar.label || avatar.name)}</span>
+            <span class="asset-card-meta">${avatar.duration ? `${Number(avatar.duration).toFixed(1)} 秒 · ` : ''}${formatBytes(avatar.size_bytes)}</span>
+        </button>`;
+    }).join('');
+    avatarLibrary.querySelectorAll('.asset-card').forEach((card) => card.addEventListener('click', () => {
+        setAvatarPreview(avatarRows[Number(card.dataset.avatarIndex)]);
+    }));
+    avatarLibrary.querySelectorAll('.asset-thumb video').forEach((video) => {
+        video.addEventListener('loadedmetadata', () => {
+            if (Number.isFinite(video.duration) && video.duration > 0) {
+                video.currentTime = Math.min(0.1, video.duration / 2);
+            }
+        }, { once: true });
+    });
+    const chosen = avatarRows.find((item) => (item.url || item.path) === (selectedPath || avatarSelect.value)) || avatarRows[0];
+    setAvatarPreview(chosen);
 }
 
 async function refreshAudio(selectedUrl = '') {
     const payload = await requestJson(`${API_BASE}/audio`);
+    const rows = payload.audio || [];
     audioSelect.innerHTML = '';
-    if (!payload.audio || !payload.audio.length) {
+    audioLibrary.innerHTML = '';
+    if (!rows.length) {
         const option = document.createElement('option');
         option.value = '';
         option.textContent = '请先上传驱动音频';
         audioSelect.appendChild(option);
+        audioLibrary.innerHTML = '<div class="library-empty">上传后可直接在这里试听。</div>';
+        document.getElementById('audioCount').textContent = '0 个音频';
         return;
     }
 
-    for (const audio of payload.audio) {
+    audioSelect.add(new Option('请选择音频', ''));
+    document.getElementById('audioCount').textContent = `${rows.length} 个音频`;
+    for (const audio of rows) {
         const option = document.createElement('option');
         option.value = audio.url;
         option.textContent = `${audio.label || audio.name}${audio.duration ? ` · ${audio.duration}s` : ''}`;
         audioSelect.appendChild(option);
+        const row = document.createElement('div');
+        row.className = 'audio-asset-row';
+        row.innerHTML = `<div class="audio-asset-name"><strong>${escapeHtml(audio.label || audio.name)}</strong><small>${audio.duration ? `${Number(audio.duration).toFixed(1)} 秒 · ` : ''}${formatBytes(audio.size_bytes)}</small></div><audio controls preload="none" src="${escapeHtml(audio.url)}" aria-label="试听 ${escapeHtml(audio.label || audio.name)}"></audio><button type="button" class="btn btn-outline audio-use">选用</button>`;
+        row.querySelector('.audio-use').addEventListener('click', () => { audioSelect.value = audio.url; });
+        audioLibrary.appendChild(row);
     }
 
     if (selectedUrl) {
         audioSelect.value = selectedUrl;
     }
+}
+
+function formatBytes(size) {
+    const bytes = Number(size || 0);
+    if (!bytes) return '大小未知';
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function setAvatarPreview(avatar) {
+    selectedAvatar = avatar || null;
+    imageRotation = 0;
+    imageFlipped = false;
+    assetPreviewImage.style.transform = '';
+    avatarLibrary.querySelectorAll('.asset-card').forEach((card) => {
+        const active = avatar && Number(card.dataset.avatarIndex) === avatarRows.indexOf(avatar);
+        card.classList.toggle('selected', Boolean(active));
+        card.setAttribute('aria-pressed', String(Boolean(active)));
+    });
+    if (!avatar) {
+        assetPreviewImage.hidden = true;
+        assetPreviewVideo.hidden = true;
+        assetPreviewVideo.pause();
+        assetPreviewEmpty.hidden = false;
+        imageEditToolbar.hidden = true;
+        useSelectedAvatarBtn.disabled = true;
+        assetPreviewCaption.textContent = '选择形象库中的资源查看详情';
+        assetPreviewKind.textContent = '未选择';
+        return;
+    }
+    const url = avatar.url || avatar.path;
+    const image = (avatar.media_type || avatarKindOf(url)) === 'image';
+    assetPreviewImage.hidden = !image;
+    assetPreviewVideo.hidden = image;
+    assetPreviewEmpty.hidden = true;
+    if (image) assetPreviewImage.src = url;
+    else { assetPreviewVideo.pause(); assetPreviewVideo.src = url; assetPreviewVideo.load(); }
+    imageEditToolbar.hidden = !image;
+    useSelectedAvatarBtn.disabled = false;
+    assetPreviewCaption.textContent = avatar.label || avatar.name || '未命名形象';
+    assetPreviewKind.textContent = image ? '图片形象' : '视频形象';
+    ensureOption(avatarSelect, url, avatar.label || avatar.name || '当前形象');
 }
 
 avatarInput.addEventListener('change', async () => {
@@ -170,6 +264,79 @@ avatarInput.addEventListener('change', async () => {
         setStatus(error.message, 'error');
     } finally {
         avatarInput.disabled = false;
+    }
+});
+
+avatarSelect.addEventListener('change', () => {
+    const avatar = avatarRows.find((item) => (item.url || item.path) === avatarSelect.value);
+    if (avatar) setAvatarPreview(avatar);
+});
+
+useSelectedAvatarBtn.addEventListener('click', () => {
+    if (!selectedAvatar) return;
+    const url = selectedAvatar.url || selectedAvatar.path;
+    ensureOption(avatarSelect, url, selectedAvatar.label || selectedAvatar.name || '当前形象');
+    if ((selectedAvatar.media_type || avatarKindOf(url)) === 'image') updateEngineUI('echomimic');
+    setStatus(`已选用形象：${selectedAvatar.label || selectedAvatar.name}`, 'ok');
+});
+
+replaceAvatarInput.addEventListener('change', async () => {
+    const file = replaceAvatarInput.files && replaceAvatarInput.files[0];
+    if (!file) return;
+    replaceAvatarInput.disabled = true;
+    setStatus('正在上传替换资源，原形象会保留…');
+    try {
+        const payload = await uploadFile(file, 'upload-avatar');
+        state.avatar = payload.file;
+        await refreshAvatars(payload.file.url);
+        setStatus('新形象已加入资源库，原文件仍然保留。', 'ok');
+    } catch (error) {
+        setStatus(error.message, 'error');
+    } finally {
+        replaceAvatarInput.disabled = false;
+        replaceAvatarInput.value = '';
+    }
+});
+
+document.getElementById('rotateImageBtn').addEventListener('click', () => {
+    imageRotation = (imageRotation + 90) % 360;
+    assetPreviewImage.style.transform = `rotate(${imageRotation}deg) scaleX(${imageFlipped ? -1 : 1})`;
+});
+
+document.getElementById('flipImageBtn').addEventListener('click', () => {
+    imageFlipped = !imageFlipped;
+    assetPreviewImage.style.transform = `rotate(${imageRotation}deg) scaleX(${imageFlipped ? -1 : 1})`;
+});
+
+document.getElementById('saveEditedImageBtn').addEventListener('click', async (event) => {
+    if (!selectedAvatar || (selectedAvatar.media_type || avatarKindOf(selectedAvatar.url || selectedAvatar.path)) !== 'image') return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        const image = new Image();
+        image.src = selectedAvatar.url || selectedAvatar.path;
+        await image.decode();
+        const sideways = imageRotation % 180 !== 0;
+        const canvas = document.createElement('canvas');
+        canvas.width = sideways ? image.naturalHeight : image.naturalWidth;
+        canvas.height = sideways ? image.naturalWidth : image.naturalHeight;
+        const context = canvas.getContext('2d');
+        context.translate(canvas.width / 2, canvas.height / 2);
+        context.rotate(imageRotation * Math.PI / 180);
+        context.scale(imageFlipped ? -1 : 1, 1);
+        context.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('图片导出失败');
+        const original = (selectedAvatar.name || 'avatar').replace(/\.[^.]+$/, '');
+        const edited = new File([blob], `${original}_edited.png`, { type: 'image/png' });
+        const payload = await uploadFile(edited, 'upload-avatar');
+        state.avatar = payload.file;
+        await refreshAvatars(payload.file.url);
+        setStatus('已将调整后的图片作为新形象保存，原图未修改。', 'ok');
+    } catch (error) {
+        setStatus(error.message || '图片调整保存失败', 'error');
+    } finally {
+        button.disabled = false;
     }
 });
 
