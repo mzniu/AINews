@@ -944,7 +944,9 @@ def _create_animated_video_blocking(request: CreateAnimatedVideoRequest):
         audio = None
         audio_path = request.audio_path.lstrip('/') if request.audio_path else None
         if audio_path:
-            audio_file = Path(audio_path)
+            from src.utils.paths import resolve_local_asset_path
+
+            audio_file = resolve_local_asset_path(audio_path) or Path(audio_path)
             if audio_file.exists():
                 audio = AudioFileClip(str(audio_file))
                 original_duration = audio.duration
@@ -1352,7 +1354,9 @@ async def create_user_video(
         audio = None
         _audio_path = audio_path.lstrip('/') if audio_path else None
         if _audio_path:
-            audio_file = Path(_audio_path)
+            from src.utils.paths import resolve_local_asset_path
+
+            audio_file = resolve_local_asset_path(_audio_path) or Path(_audio_path)
             if audio_file.exists():
                 audio = AudioFileClip(str(audio_file))
                 original_duration = audio.duration

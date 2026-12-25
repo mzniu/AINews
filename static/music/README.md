@@ -1,32 +1,28 @@
-# 背景音乐目录 / Background music
+# 海报快讯原创配乐
 
-将 MP3 放在此目录；成片与「视频制作」页会从 `/api/list-music-files` 读取列表。
+本目录包含 12 组纯合成、无口播原创器乐，每种新闻题材有两套系列，每套包含 A/B 两种编曲。根据公开短视频榜单呈现的氛围电子、纯音乐和剪辑节奏风格，新增的第二套系列采用更强的脉冲合成器、更鲜明的节拍和短句旋律。所有新增旋律均为原创。
 
-## 案例曲目
+海报快讯根据标题、最终海报标题和编辑选题角度选曲。数字人口播快讯根据标题和开场文案选曲。相同稿件在题材和曲库相同时重试会沿用同一首。新闻高能档优先轮换本地常用的 `REVENGE`、`Overturn(funk)`、`Overturn`、`Levels-JordanBeats`、`DeathIsNoMore` 等曲目，也会按题材选用下方八首快节奏编曲和已启用的用户上传曲目。
 
-| 文件 | 说明 |
-|------|------|
-| `Memories.mp3` | **内置案例**：抒情、适合纪年/资讯类竖屏，约 6.2 MB；已纳入 Git，新环境克隆后可直接选用 |
+| 文件名 | 题材 | 编曲方向 |
+| --- | --- | --- |
+| `AINews-Ignition[-B].mp3` | 新品发布、技术突破 | 128/124 BPM 重拍起势，铜管和弦与反拍贝斯呼应 |
+| `AINews-Prism[-B].mp3` | 技术研究、评测实测 | 克制的脉冲、通透和弦 |
+| `AINews-Ticker[-B].mp3` | 融资、财报、市场动态 | 稳健低音与律动节拍 |
+| `AINews-Undercurrent[-B].mp3` | 风险、监管、故障事件 | 克制低调的暗色音型 |
+| `AINews-Closeup[-B].mp3` | 人物观点、教程应用 | 温暖柔和的合成器与拨弦 |
+| `AINews-Daybreak[-B].mp3` | 综合快讯 | 平衡明快、可读性优先 |
+| `AINews-Accelerate[-B].mp3` | 新品发布、技术突破 | 132/128 BPM 密集切分贝斯、短句合成器和鼓花 |
+| `AINews-Trace[-B].mp3` | 技术研究、评测实测 | 清透的金属音色与短促电子脉冲 |
+| `AINews-Momentum[-B].mp3` | 融资、财报、市场动态 | 126/122 BPM 低音脉冲、闷音拨弦与尾段节奏变化 |
+| `AINews-Alert[-B].mp3` | 风险、监管、故障事件 | 稀疏电子节拍与低沉音色 |
+| `AINews-Spotlight[-B].mp3` | 人物观点、教程应用 | 温暖键盘和轻柔拨弦 |
+| `AINews-Quickcut[-B].mp3` | 综合快讯 | 132/128 BPM 短促和弦重音、反向镲和切分鼓点 |
 
-## 其他曲目
+24 首原创曲目均为 44.1 kHz 立体声 MP3，192 kbps。新闻高能系列以四小节为一段，开头落重拍，中段加入应答音型，尾段换用另一组鼓点和贝斯节奏。加强贝斯的中频谐波与鼓点起音，让手机外放也保留重拍。八首实测时长 21.8–23.6 秒，整曲响度 −12.8 至 −12.0 LUFS，最高真峰值 −1.52 dBTP。以 175 Hz 高通和 6.5 kHz 低通模拟小扬声器时，前 8 秒响度降幅都在 4 LU 以内。
 
-- 格式：MP3（推荐）
-- 可自行添加更多 `*.mp3`（默认被 `.gitignore` 忽略，仅保留本机/安装包内使用）
-- 未指定时流水线从本目录**随机**选一首（见 `config/render_templates.yaml` 的 `random_bgm`）
-- 默认回退：`static/music/background.mp3`（本地生成/安装包，可能不在 Git 中）
+海报快讯按实际播放片段测量响度，高能档将较响的曲目压至约 −15 LUFS，增益上限为 0.7，片尾淡出 0.3 秒。数字人口播快讯按连续旁白和所选配乐的响度差调整增益，目标是口播时配乐比人声低约 9 LU。改配乐后只需重新渲染成片。
 
-## 使用方式
+可用 `python scripts/generate_poster_bgm.py` 重建全部 24 首。脚本只需要已存在的 NumPy 与 imageio-ffmpeg。若项目没有新曲，选曲会退回综合曲目，再退回低冲击的 TimeFlows、Night Cruising 或 Memories。无法找到可用文件时跳过配乐。
 
-1. **主页 / GitHub 成片**：背景音乐下拉框选择 `Memories` 或刷新列表后选用
-2. **自动出片**：`random_bgm: true` 时随机抽取目录内 MP3
-3. **手动路径**：`static/music/Memories.mp3`
-
-## Remotion
-
-`remotion/public/static` 符号链接到仓库 `static/`，因此 `Memories.mp3` 可直接作为 `audioPath: static/music/Memories.mp3`。
-
-QA 与 `npm run render:bgm` 使用 `static/music/Memories.mp3`（通过 `test-bgm.mp3` 符号链接）。
-
-```bash
-cd remotion && npm run render:bgm
-```
+`config/render_templates.yaml` 的 `tech_news_poster.video.topic_bgm` 可关闭题材匹配，`random_bgm` 可关闭自动配乐。视频模板预览、自动出片和重出片使用同一套规则。现有曲目仍可通过手动曲库选择。

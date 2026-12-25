@@ -48,6 +48,7 @@ static/music/*.mp3
 static/music/*.wav
 static/music/*.m4a
 !static/music/Memories.mp3
+!static/music/AINews-*.mp3
 
 # 临时文件
 *.tmp
@@ -66,8 +67,10 @@ config/render_templates.local.yaml
 config/content_prompts.local.yaml
 config/default_copy_playbook.local.yaml
 config/hot_radar.local.yaml
+config/cover_image.local.yaml
 config/desktop_runtime.local.yaml
 desktop/scripts/oss-upload.local.env
+desktop/signing/
 desktop/scripts/tools/ossutil-upload.ini
 config/publishing_platforms.local.yaml
 

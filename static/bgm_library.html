@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="试听、搜索和管理 AINews 的背景音乐曲目">
+    <title>AINews · BGM 曲库</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
+    <link rel="stylesheet" href="/static/css/bgm_library.css?v=20261219b">
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20261218b" defer></script>
+    <script src="/static/js/bgm_library.js?v=20261219b" defer></script>
+</head>
+<body class="app-page">
+    <div id="app-nav-root"></div>
+
+    <main class="bgm-shell">
+        <header class="bgm-header">
+            <div>
+                <p class="eyebrow">内容 / 音频素材</p>
+                <h1>BGM 曲库</h1>
+                <p class="bgm-lead">试听现有曲目，管理题材标签，并添加会随应用升级保留的自定义音乐。</p>
+            </div>
+            <div class="bgm-header-actions">
+                <button class="btn btn-soft" id="refreshBtn" type="button">刷新曲库</button>
+                <button class="btn btn-primary" id="openUploadBtn" type="button">添加 BGM</button>
+            </div>
+        </header>
+
+        <section class="soft-card bgm-summary" aria-label="曲库概览">
+            <div class="summary-item"><span>全部曲目</span><strong id="statTotal">—</strong></div>
+            <div class="summary-item"><span>自动配乐</span><strong id="statEnabled">—</strong></div>
+            <div class="summary-item"><span>内置曲目</span><strong id="statBuiltin">—</strong></div>
+            <div class="summary-item"><span>自定义曲目</span><strong id="statUser">—</strong></div>
+        </section>
+
+        <section class="soft-card bgm-toolbar">
+            <label class="toolbar-search">
+                <span>搜索曲名</span>
+                <input id="searchInput" class="form-control" type="search" placeholder="搜索曲名或文件名" autocomplete="off">
+            </label>
+            <label>
+                <span>题材</span>
+                <select id="topicFilter" class="form-control">
+                    <option value="">全部题材</option>
+                    <option value="release">新品与突破</option>
+                    <option value="research">技术与实测</option>
+                    <option value="market">商业与市场</option>
+                    <option value="risk">风险与监管</option>
+                    <option value="people">人物与教程</option>
+                    <option value="general">综合资讯</option>
+                </select>
+            </label>
+            <label>
+                <span>来源</span>
+                <select id="sourceFilter" class="form-control">
+                    <option value="">全部来源</option>
+                    <option value="builtin">内置曲目</option>
+                    <option value="user">我的曲目</option>
+                </select>
+            </label>
+            <p id="resultHint" class="result-hint"></p>
+        </section>
+
+        <section id="trackList" class="track-list" aria-live="polite"></section>
+        <p id="emptyState" class="empty-state" hidden>没有找到匹配的曲目。</p>
+        <p id="statusMessage" class="status-message" role="status" hidden></p>
+    </main>
+
+    <div id="uploadModal" class="modal" hidden>
+        <div class="modal-backdrop" data-close-upload="1"></div>
+        <section class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="uploadTitle">
+            <button class="modal-close" type="button" data-close-upload="1" aria-label="关闭">×</button>
+            <h2 id="uploadTitle">添加 BGM</h2>
+            <p class="modal-lead">上传 MP3 后，曲目会保存到用户数据目录，应用升级不会删除。</p>
+            <form id="uploadForm">
+                <label class="dropzone" id="dropzone" for="audioInput">
+                    <input id="audioInput" type="file" accept="audio/mpeg,.mp3">
+                    <strong id="fileLabel">拖入 MP3 文件，或点击选择</strong>
+                    <span>单个文件不超过 50MB</span>
+                </label>
+                <div class="form-grid">
+                    <label>
+                        <span>展示名</span>
+                        <input id="nameInput" class="form-control" type="text" maxlength="80" placeholder="默认使用文件名">
+                    </label>
+                    <label>
+                        <span>适用题材</span>
+                        <select id="topicInput" class="form-control">
+                            <option value="general">综合资讯</option>
+                            <option value="release">新品与突破</option>
+                            <option value="research">技术与实测</option>
+                            <option value="market">商业与市场</option>
+                            <option value="risk">风险与监管</option>
+                            <option value="people">人物与教程</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="check-row"><input id="enabledInput" type="checkbox" checked> <span>加入自动配乐候选</span></label>
+                <p id="uploadError" class="form-error" hidden></p>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-soft" data-close-upload="1">取消</button>
+                    <button type="submit" class="btn btn-primary" id="submitUploadBtn">上传并加入曲库</button>
+                </div>
+            </form>
+        </section>
+    </div>
+</body>
+</html>
