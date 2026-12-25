@@ -27,11 +27,13 @@
             <button type="button" class="settings-tab" data-tab="title-prompts">📝 标题文案</button>
             <button type="button" class="settings-tab" data-tab="scoring">📊 文章评分</button>
             <button type="button" class="settings-tab" data-tab="image-scoring">🖼️ 配图评分</button>
+            <button type="button" class="settings-tab" data-tab="cover-image">🎨 封面生图</button>
             <button type="button" class="settings-tab" data-tab="render-templates">🎬 成片模板</button>
             <button type="button" class="settings-tab" data-tab="video-renderer">⚙️ 成片引擎</button>
             <button type="button" class="settings-tab" data-tab="ingestion">🕷️ 爬取设定</button>
             <button type="button" class="settings-tab" data-tab="hot-radar">📡 热榜雷达</button>
             <button type="button" class="settings-tab" data-tab="industry">🎯 我的垂类</button>
+            <button type="button" class="settings-tab" data-tab="knowledge-graph">🕸️ 知识图谱</button>
             <button type="button" class="settings-tab" data-tab="about">ℹ️ 关于与更新</button>
         </nav>
 
@@ -90,6 +92,60 @@
                     <button type="button" class="btn" id="downloadFunAsrBtn">下载模型</button>
                     <button type="button" class="btn btn-outline" id="cancelFunAsrBtn" hidden>取消下载</button>
                     <button type="button" class="btn btn-outline" id="testSpeechBtn">测试并启用</button>
+                </div>
+            </div>
+
+        <div class="card">
+            <div class="section-head">
+                <h2>数字人口型</h2>
+            </div>
+            <p class="section-desc">数字人页显示「AI 引擎不可用」，是下面三套口型引擎都还没准备好。需要哪一套，就点对应的按钮，文件下载到数据目录，不改程序自带的 Python。EchoMimic 用于照片主播，大约十几 GB，包含代码、权重和独立 Python，需要 NVIDIA 显卡。Wav2Lip 用于视频主播，大约 400 MB。MuseTalk 的目录和独立 Python 在下一张卡片里配置。</p>
+            <div id="lipSyncEngines" class="hint">加载状态…</div>
+            <div id="echomimicProgressWrap" class="funasr-progress" hidden>
+                <div class="funasr-progress-meta">
+                    <strong id="echomimicPercent">0%</strong>
+                    <span id="echomimicStepLabel"></span>
+                </div>
+                <div class="funasr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div id="echomimicBarFill"></div>
+                </div>
+            </div>
+            <div id="wav2lipProgressWrap" class="funasr-progress" hidden>
+                <div class="funasr-progress-meta">
+                    <strong id="wav2lipPercent">0%</strong>
+                    <span id="wav2lipStepLabel"></span>
+                </div>
+                <div class="funasr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div id="wav2lipBarFill"></div>
+                </div>
+            </div>
+            <div class="footer-actions">
+                <button type="button" class="btn" id="downloadEchoMimicBtn">下载并部署 EchoMimic</button>
+                <button type="button" class="btn btn-outline" id="cancelEchoMimicBtn" hidden>取消 EchoMimic</button>
+                <button type="button" class="btn btn-outline" id="downloadWav2LipBtn">下载 Wav2Lip</button>
+                <button type="button" class="btn btn-outline" id="cancelWav2LipBtn" hidden>取消 Wav2Lip</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="section-head">
+                <h2>口型引擎 · MuseTalk</h2>
+            </div>
+                <p class="section-desc">仓库和模型放在安装目录的 third_party\MuseTalk，打开本页时会填上这个默认路径。Python 3.10 和 CUDA 版 PyTorch 点下面的按钮安装到数据目录，不会改动程序自带的 Python。模型权重仍需自行放到该目录，大约还要下载 3 GB 运行库，并且需要 NVIDIA 显卡驱动。</p>
+                <p id="musetalkStatus" class="hint">加载状态…</p>
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="musetalkRoot">MuseTalk 目录</label>
+                        <input id="musetalkRoot" class="form-control" type="text" autocomplete="off">
+                    </div>
+                    <div>
+                        <label class="field-label" for="musetalkPython">独立 Python</label>
+                        <input id="musetalkPython" class="form-control" type="text" autocomplete="off">
+                    </div>
+                </div>
+                <div class="footer-actions">
+                    <button type="button" class="btn" id="prepareMusetalkPythonBtn">准备 Python 环境</button>
+                    <button type="button" class="btn btn-outline" id="initMusetalkBtn">检查并初始化</button>
                 </div>
             </div>
 
@@ -336,7 +392,7 @@
                     <input type="checkbox" id="imagePreferGifBoost">
                     GIF 动图大幅加分
                 </label>
-                <p class="hint">关闭时 GIF / 动画 WebP 仍有默认动图加成（+<span id="imageAnimatedBonusHint">8</span>）。开启后 GIF 改为 +<span id="imageGifBoostHint">25</span> 分。修改后需重新评估配图才会生效。</p>
+                <p class="hint">加在选题档上，传播分同样加上。关闭时 GIF / 动画 WebP 加 <span id="imageAnimatedBonusHint">8</span> 分。开启后 GIF 改为加 <span id="imageGifBoostHint">25</span> 分。章节标题、过渡和纯 logo 不加。修改后需重新评估配图才会生效。</p>
             </div>
 
             <div class="card">
@@ -472,7 +528,7 @@
 
             <div class="card">
                 <h2>同题聚类</h2>
-                <p class="section-desc">入库时把多源报道归入同一 Story。混合分处于灰区时可调用语言模型复核（与模型设置中的 LLM 共用额度）。</p>
+                <p class="section-desc">入库时把同一新闻事件的多源报道归入同一 Story。新事件规则可先影子对照，只记录差异，不改变现有归类。人工标注和验收完成前不开放新规则接管。</p>
                 <div class="form-grid">
                     <div>
                         <label class="field-label" for="storyClusterEnabled">启用同题聚类</label>
@@ -482,12 +538,21 @@
                         </select>
                     </div>
                     <div>
-                        <label class="field-label" for="storyClusterLlmOnIngest">入库时 LLM 灰区复核</label>
+                        <label class="field-label" for="storyClusterEventMode">事件级规则</label>
+                        <select id="storyClusterEventMode" class="form-control">
+                            <option value="off">关闭</option>
+                            <option value="shadow">影子对照，只记录结果</option>
+                            <option value="enforce" disabled>接管归类（完成标注验收后开放）</option>
+                        </select>
+                        <p class="hint">影子模式会保存最多 10 个候选的旧规则和事件规则对照，不影响当前 Story 归类。</p>
+                    </div>
+                    <div>
+                        <label class="field-label" for="storyClusterLlmOnIngest">用模型判断是否同题</label>
                         <select id="storyClusterLlmOnIngest" class="form-control">
                             <option value="true">是</option>
-                            <option value="false">否</option>
+                            <option value="false" selected>否</option>
                         </select>
-                        <p class="hint">规则+向量混合分在灰区下限～合并阈值之间时，由 LLM 判断是否同题。</p>
+                        <p class="hint">关闭后只按相似度归类。打开后，分数落在灰区的文章对才会各发一次语言模型请求。默认关闭。</p>
                     </div>
                     <div>
                         <label class="field-label" for="autoLlmForSaOnIngest">入库时 S/A 规则分 LLM 评阅</label>
@@ -659,6 +724,11 @@
                         <input id="pollIntervalSec" class="form-control" type="number" min="3" max="120">
                     </div>
                     <div>
+                        <label class="field-label" for="crawlConcurrency">同时抓取的任务数</label>
+                        <input id="crawlConcurrency" class="form-control" type="number" min="1" max="4">
+                        <p class="field-hint small text-muted">1 到 4。不同来源可以同时抓。1 表示一次只跑一条。</p>
+                    </div>
+                    <div>
                         <label class="field-label" for="requestDelaySec">请求间隔（秒）</label>
                         <input id="requestDelaySec" class="form-control" type="number" min="0" step="0.5">
                     </div>
@@ -701,6 +771,71 @@
                 </div>
                 <div id="ingestionStatusBar" class="status-bar"></div>
                 <p class="hint">覆盖项保存在 <code>config/ingestion.local.yaml</code>（不提交 Git）。</p>
+            </div>
+        </div>
+
+        <div id="panel-cover-image" class="settings-panel" hidden>
+            <div class="card">
+                <h2>封面文生图 · VideoStudio MOSS</h2>
+                <p class="section-desc">
+                    对接 <a href="https://videostudio.alading.tech/api" target="_blank" rel="noopener">VideoStudio</a>
+                    工作流 <code>moss_image_v1</code>（MOSS 文生图）。用于主页/资讯库的「AI 生成封面」。
+                    请求头 <code>X-API-Key</code>，任务轮询完成后下载 PNG 到本地。
+                </p>
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="coverImageProvider">提供方</label>
+                        <select id="coverImageProvider" class="form-control">
+                            <option value="auto">自动（优先 MOSS，否则火山 Ark 环境变量）</option>
+                            <option value="moss">仅 VideoStudio MOSS</option>
+                            <option value="seedance">仅 Seedance / 火山 Ark（环境变量）</option>
+                        </select>
+                        <p class="hint" id="coverImageEffectiveProvider">—</p>
+                    </div>
+                    <div>
+                        <label class="field-label" for="coverImageApiBase">API 基址</label>
+                        <input id="coverImageApiBase" class="form-control" type="url" placeholder="https://videostudio.alading.tech/api" autocomplete="off">
+                    </div>
+                    <div>
+                        <label class="field-label" for="coverImageApiKey">X-API-Key</label>
+                        <input id="coverImageApiKey" class="form-control" type="password" placeholder="留空则保留已保存的密钥" autocomplete="off">
+                        <p class="hint" id="coverImageApiKeyHint">—</p>
+                    </div>
+                    <div>
+                        <label class="field-label" for="coverImageAspect">默认比例 <code>8:aspect_ratio</code></label>
+                        <select id="coverImageAspect" class="form-control">
+                            <option value="9:16 (Vertical)">9:16 竖屏</option>
+                            <option value="16:9 (Widescreen)">16:9 横屏</option>
+                            <option value="1:1 (Square)">1:1 方形</option>
+                            <option value="4:5 (Portrait)">4:5 竖版</option>
+                            <option value="3:4 (Portrait)">3:4 竖版</option>
+                            <option value="4:3 (Classic)">4:3 经典</option>
+                            <option value="2.35:1 (Cinemascope)">2.35:1 宽银幕</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="coverImageMegapixels">像素量 <code>8:megapixels</code></label>
+                        <select id="coverImageMegapixels" class="form-control">
+                            <option value="0.5">0.5 MP</option>
+                            <option value="1">1.0 MP</option>
+                            <option value="1.5">1.5 MP</option>
+                            <option value="2">2.0 MP</option>
+                            <option value="2.5">2.5 MP</option>
+                            <option value="3">3.0 MP</option>
+                            <option value="4">4.0 MP</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="coverImageTimeout">任务超时（秒）</label>
+                        <input id="coverImageTimeout" class="form-control" type="number" min="30" max="600" step="10" value="180">
+                    </div>
+                </div>
+                <div class="footer-actions">
+                    <button type="button" class="btn btn-outline" id="testCoverImageBtn">测试连接</button>
+                    <button type="button" class="btn" id="saveCoverImageBtn">保存配置</button>
+                </div>
+                <div id="coverImageStatusBar" class="status-bar"></div>
+                <p class="hint">配置保存在 <code>cover_image.local.yaml</code>（数据目录，不提交 Git）。也可设环境变量 <code>VIDEOSTUDIO_API_KEY</code>。</p>
             </div>
         </div>
 
@@ -828,6 +963,24 @@
             </div>
         </div>
 
+        <div id="panel-knowledge-graph" class="settings-panel" hidden>
+            <div class="card">
+                <h2>知识图谱抽取</h2>
+                <p class="section-desc">每天成功抽完的文章数达到上限后，当天不再继续。队列里剩下的文章留到次日 0 点（上海时间）。保存后下一次抽取即生效。</p>
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="kgDailyCap">每日抽取上限</label>
+                        <input id="kgDailyCap" class="form-control" type="number" min="1" max="500" step="1" value="40">
+                    </div>
+                </div>
+                <p class="hint" id="kgCapStatus">—</p>
+                <div class="footer-actions">
+                    <button type="button" class="btn" id="kgCapSaveBtn">保存</button>
+                </div>
+                <div id="kgCapStatusBar" class="status-bar"></div>
+            </div>
+        </div>
+
         <div id="panel-about" class="settings-panel" hidden>
             <div class="card">
                 <h2>ℹ️ 关于 AINews</h2>
@@ -853,19 +1006,21 @@
         </div>
         </div>
     </div>
-    <script src="/static/js/model_settings.js?v=20261009f"></script>
+    <script src="/static/js/model_settings.js?v=20261116b"></script>
     <script src="/static/js/settings_content_prompts.js?v=20261011a"></script>
     <script src="/static/js/settings_scoring.js?v=20260927c"></script>
     <script src="/static/js/settings_scoring_rules.js?v=20261008a"></script>
     <script src="/static/js/settings_image_scoring.js?v=20261017a"></script>
-    <script src="/static/js/settings_render_templates.js?v=20260924a"></script>
+    <script src="/static/js/settings_render_templates.js?v=20261219v3"></script>
     <script src="/static/js/settings_video_renderer.js?v=20260924d"></script>
-    <script src="/static/js/settings_ingestion.js?v=20261013c"></script>
+    <script src="/static/js/settings_ingestion.js?v=20261219a"></script>
     <script src="/static/js/settings_hot_radar.js?v=20260919a"></script>
     <script src="/static/js/settings_media_pipeline.js?v=20260813d"></script>
     <script src="/static/js/settings_token_usage.js?v=20260824a"></script>
-    <script src="/static/js/settings_industry.js?v=20260919"></script>
+    <script src="/static/js/settings_industry.js?v=20261115a"></script>
     <script src="/static/js/settings_app_update.js?v=20261003b"></script>
-    <script src="/static/js/settings_tabs.js?v=20261008f"></script>
+    <script src="/static/js/settings_knowledge_graph.js?v=20261018a"></script>
+    <script src="/static/js/settings_cover_image.js?v=20261124a"></script>
+    <script src="/static/js/settings_tabs.js?v=20261124a"></script>
 </body>
 </html>

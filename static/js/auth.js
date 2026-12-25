@@ -19,6 +19,46 @@
     let startupStatusIndex = 0;
     let startupProgressLive = false;
     let startupStepsInitialized = false;
+    let startupLogLines = [];
+    let lastStartupLogLabel = '';
+    const STARTUP_LOG_MAX_LINES = 400;
+
+    function resetStartupLog() {
+        startupLogLines = [];
+        lastStartupLogLabel = '';
+        const panel = $('startup-log-panel');
+        const details = $('startup-log-details');
+        const count = $('startup-log-count');
+        if (panel) panel.textContent = '';
+        if (count) count.textContent = '';
+        if (details) {
+            details.hidden = true;
+            details.removeAttribute('open');
+        }
+    }
+
+    function appendStartupLog(line) {
+        const text = String(line || '').trim();
+        if (!text) return;
+        if (startupLogLines.length && startupLogLines[startupLogLines.length - 1] === text) return;
+        startupLogLines.push(text);
+        if (startupLogLines.length > STARTUP_LOG_MAX_LINES) {
+            startupLogLines = startupLogLines.slice(-STARTUP_LOG_MAX_LINES);
+        }
+        const panel = $('startup-log-panel');
+        const details = $('startup-log-details');
+        const count = $('startup-log-count');
+        if (details) details.hidden = false;
+        if (count) count.textContent = startupLogLines.length ? `（${startupLogLines.length} 行）` : '';
+        if (panel) {
+            panel.textContent = startupLogLines.join('\n');
+            panel.scrollTop = panel.scrollHeight;
+        }
+    }
+
+    function startupLogTimestamp() {
+        return new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    }
 
     const MIN_PASSWORD_LENGTH = 8;
     const STARTUP_STATUS_MESSAGES = [
@@ -164,6 +204,24 @@
         });
     }
 
+    const STARTUP_RING_CIRCUMFERENCE = 2 * Math.PI * 52;
+
+    function setStartupRingPercent(percent) {
+        const ring = $('startup-ring');
+        const value = $('startup-ring-value');
+        const badge = $('startup-ring-percent');
+        if (!ring || !value) return;
+        const p = Math.min(100, Math.max(0, Number(percent) || 0));
+        const show = p > 0 && p < 100;
+        ring.classList.toggle('is-visible', show);
+        value.style.strokeDashoffset = `${STARTUP_RING_CIRCUMFERENCE * (1 - p / 100)}`;
+        if (badge) {
+            badge.textContent = `${Math.round(p)}%`;
+            badge.hidden = !show;
+            badge.classList.toggle('is-visible', show);
+        }
+    }
+
     function applyStartupProgressPayload(p) {
         if (!p) return;
         startupProgressLive = true;
@@ -172,8 +230,24 @@
         if (p.label) updateStartupStatus(p.label);
         if (typeof p.percent === 'number') {
             setStartupProgress(p.percent, stepKey ? STARTUP_STEP_LABELS[stepKey] : (p.step || ''));
+            setStartupRingPercent(p.percent);
         }
-        if (p.done) markStartupStepsComplete();
+        if (p.label && p.label !== lastStartupLogLabel) {
+            lastStartupLogLabel = p.label;
+            appendStartupLog(`[${startupLogTimestamp()}] ${p.label}`);
+        }
+        if (p.detail) {
+            const stepEl = $('startup-step-label');
+            if (stepEl) {
+                stepEl.hidden = false;
+                stepEl.textContent = p.detail;
+            }
+            appendStartupLog(p.detail);
+        }
+        if (p.done) {
+            markStartupStepsComplete();
+            setStartupRingPercent(100);
+        }
         if (startupStatusTimer) {
             clearInterval(startupStatusTimer);
             startupStatusTimer = null;
@@ -189,7 +263,8 @@
             wrap.setAttribute('aria-hidden', 'false');
         }
         if (bar) bar.style.width = `${Math.min(100, Math.max(0, percent))}%`;
-        if (stepEl) {
+        setStartupRingPercent(percent);
+        if (stepEl && stepLabel) {
             stepEl.hidden = !stepLabel;
             stepEl.textContent = stepLabel || '';
         }
@@ -213,6 +288,7 @@
                     label: raw.label,
                     percent: raw.percent,
                     done: raw.done,
+                    detail: raw.detail,
                 });
             });
         }
@@ -298,6 +374,7 @@
     }
 
     function clearStartupError() {
+        $('startup-body')?.classList.remove('is-error');
         setHidden('startup-error', true);
         const detail = $('startup-error-detail');
         if (detail) detail.textContent = '';
@@ -313,11 +390,17 @@
         if (/No Python at/i.test(text) || /内置 Python 环境仍指向/i.test(text) || /内置 Python 无法启动/i.test(text)) {
             return '内置 Python 运行环境不完整或安装包未正确打包。请重新下载并安装最新版 AINews；若仍失败，请复制下方诊断信息发给开发人员。';
         }
+        if (/内置 Python 依赖不完整/i.test(text)) {
+            return '内置 Python 缺少部分依赖，自动在线修复未成功。请确认网络可用后重试；仍失败请安装最新安装包，并把下方诊断里「pip / smoke import」明细发给支持。';
+        }
         if (/已退出|进程已退出|exited/i.test(text)) {
             return '本地服务启动后异常退出。请查看下方日志摘要，或复制诊断信息联系支持。';
         }
         if (/超时|timeout/i.test(text)) {
             return '等待本地服务就绪超时。请检查防火墙、端口占用，或稍后重试。';
+        }
+        if (/Playwright|playwright|Chromium/i.test(text)) {
+            return '首次下载发布用 Chromium 失败（国内网络常见）。请重试；仍失败时在安装目录运行 bundle-resources\\install-playwright-chromium-cn.py，或升级到最新安装包。';
         }
         return '本地服务未能正常启动。请重试；若反复失败，请复制诊断信息发给开发人员。';
     }
@@ -385,10 +468,19 @@
         if (summaryEl) summaryEl.textContent = summary || '';
         if (detailEl) detailEl.textContent = detail || '';
         if (panel) panel.hidden = false;
+        const logDetails = $('startup-log-details');
+        if (logDetails && startupLogLines.length) {
+            logDetails.hidden = false;
+            logDetails.setAttribute('open', '');
+        }
     }
 
     async function copyStartupDiagnostics() {
-        const text = lastDiagnosticsReport || $('startup-error-detail')?.textContent || '';
+        const logText = $('startup-log-panel')?.textContent?.trim() || '';
+        const diag = lastDiagnosticsReport || $('startup-error-detail')?.textContent || '';
+        const text = logText
+            ? (diag ? `${diag}\n\n--- 初始化日志 ---\n${logText}` : logText)
+            : diag;
         if (!text) return;
         try {
             if (navigator.clipboard?.writeText) {
@@ -431,6 +523,7 @@
         if (!overlay) return;
         bindStartupProgressListeners();
         clearStartupError();
+        resetStartupLog();
         overlay.hidden = false;
         hideAuthCard();
         ensureStartupStepsUi();

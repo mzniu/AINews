@@ -13,20 +13,25 @@ from sqlalchemy.orm import Session
 from services.industry.query_filter import apply_active_industry_filter, resolve_list_industry_id
 from src.utils.beijing_time import as_beijing_wallclock
 from src.utils.paths import to_data_url_path
+from src.utils.shadow_reads import shadow_read_scope
 
 from api.schemas.ingestion_models import (
     BatchSelectRequest,
     BatchScoreRequest,
+    BatchEditorialScoreRequest,
     IngestedArticleOut,
     IngestionSourceOut,
     JobOut,
     MergeStoriesRequest,
+    SplitStoryArticleRequest,
     PatchVideoDraftRequest,
     PlaybookFlagsRequest,
     PrepareVideoResponse,
     ArticleImageOut,
     ImageAssetListResponse,
     ImageAssetOut,
+    CrawlJobDetailResponse,
+    CrawlJobListResponse,
     MediaGenerationJobCancelResponse,
     MediaGenerationJobRetryResponse,
     MediaGenerationJobDetailResponse,
@@ -42,6 +47,7 @@ from api.schemas.ingestion_models import (
 )
 from services.ingestion.bridge import prepare_video_metadata
 from services.ingestion.cover_retry import render_cover_for_article
+from services.ingestion.editorial_scorer import EDITORIAL_EXCERPT_LIMIT, resolve_editorial_fit
 from services.ingestion.media_job_query import (
     get_media_job_detail,
     list_media_jobs,
@@ -52,6 +58,14 @@ from services.ingestion.media_job_service import (
     enqueue_media_job,
     has_active_media_job,
     retry_media_job,
+)
+from services.ingestion.article_read_model import (
+    article_brief_load_option,
+    article_batch_read_mode,
+    load_articles_for_brief,
+    load_article_image_info,
+    load_article_read_metadata,
+    load_story_primary_map,
 )
 from services.ingestion.media_pipeline import run_media_pipeline
 from services.ingestion.media_paths import restore_generated_media_paths
@@ -66,7 +80,12 @@ from services.ingestion.settings import (
     public_ingestion_settings,
     save_ingestion_local,
 )
-from services.ingestion.story_cluster import expand_story_assets, merge_articles_into_story
+from services.ingestion.story_cluster import (
+    expand_story_assets,
+    merge_articles_into_story,
+    split_article_from_story,
+    undo_story_correction,
+)
 from api.routes.hot_radar_routes import router as hot_radar_router
 from src.db.models.ingestion import (
     MediaGenerationJob,
@@ -79,15 +98,7 @@ from src.db.models.ingestion import (
     Story,
     StoryArticle,
     StoryAsset,
-)
-from src.utils.shadow_reads import shadow_read_scope
-from services.ingestion.article_read_model import (
-    article_brief_load_option,
-    article_batch_read_mode,
-    load_articles_for_brief,
-    load_article_image_info,
-    load_article_read_metadata,
-    load_story_primary_map,
+    StoryClusterCorrection,
 )
 
 router = APIRouter(prefix="/api/ingestion", tags=["资讯入库"])
@@ -126,24 +137,26 @@ def list_sources(db: Session = Depends(get_db)):
     ]
 
 
-def _media_job_queue_counts(db: Session) -> tuple[int, int]:
-
+def _ingestion_job_queue_counts(db: Session) -> tuple[int, int]:
     rows = (
-
-        db.query(MediaGenerationJob.status, func.count(MediaGenerationJob.id))
-
-        .filter(MediaGenerationJob.status.in_(("pending", "running")))
-
-        .group_by(MediaGenerationJob.status)
-
+        db.query(IngestionJob.status, func.count(IngestionJob.id))
+        .filter(IngestionJob.status.in_(("pending", "running")))
+        .group_by(IngestionJob.status)
         .all()
-
     )
-
     counts = dict(rows)
-
     return int(counts.get("pending", 0)), int(counts.get("running", 0))
 
+
+def _media_job_queue_counts(db: Session) -> tuple[int, int]:
+    rows = (
+        db.query(MediaGenerationJob.status, func.count(MediaGenerationJob.id))
+        .filter(MediaGenerationJob.status.in_(("pending", "running")))
+        .group_by(MediaGenerationJob.status)
+        .all()
+    )
+    counts = dict(rows)
+    return int(counts.get("pending", 0)), int(counts.get("running", 0))
 
 
 @router.get("/health")
@@ -152,10 +165,13 @@ def ingestion_health(request: Request, db: Session = Depends(get_db)):
 
     embedded_worker = getattr(request.app.state, "ingestion_worker", None)
     pending, running = _media_job_queue_counts(db)
+    crawl_pending, crawl_running = _ingestion_job_queue_counts(db)
     return build_ingestion_worker_status(
         embedded_worker=embedded_worker,
         media_pending_count=pending,
         media_running_count=running,
+        crawl_pending_count=crawl_pending,
+        crawl_running_count=crawl_running,
     )
 
 
@@ -445,6 +461,38 @@ def run_source(source_id: str, db: Session = Depends(get_db)):
     }
 
 
+@router.get("/crawl-jobs", response_model=CrawlJobListResponse)
+def list_crawl_jobs_route(
+    status: Optional[str] = Query(None, description="pending|running|succeeded|failed"),
+    source_id: Optional[str] = Query(None),
+    job_type: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    from services.ingestion.crawl_job_query import list_crawl_jobs
+
+    data = list_crawl_jobs(
+        db,
+        status=status,
+        source_id=source_id,
+        job_type=job_type,
+        limit=limit,
+        offset=offset,
+    )
+    return {"success": True, **data}
+
+
+@router.get("/crawl-jobs/{job_id}", response_model=CrawlJobDetailResponse)
+def get_crawl_job_route(job_id: str, db: Session = Depends(get_db)):
+    from services.ingestion.crawl_job_query import get_crawl_job_detail
+
+    detail = get_crawl_job_detail(db, job_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="抓取任务不存在")
+    return {"success": True, "job": detail}
+
+
 @router.get("/jobs/{job_id}", response_model=JobOut)
 def get_job(job_id: str, db: Session = Depends(get_db)):
     job = db.get(IngestionJob, job_id)
@@ -489,12 +537,48 @@ def list_runs(
     }
 
 
+def _legacy_linked_article_rows(db: Session, links: list[StoryArticle]):
+    rows = []
+    for link in links:
+        article = db.get(IngestedArticle, link.article_id)
+        if article is not None:
+            rows.append((article, link))
+    return rows
+
+
+def _serialize_linked_articles(
+    db: Session,
+    rows,
+    published_ids: set[str],
+    *,
+    include_similarity: bool = False,
+    image_info: dict | None = None,
+    primary_map: dict | None = None,
+) -> list[dict]:
+    result = []
+    for article, link in rows:
+        item = _article_brief(
+            article,
+            db,
+            story_primary_map=primary_map,
+            has_published=article.id in published_ids,
+            image_info=(image_info or {}).get(article.id, (0, None))
+            if image_info is not None
+            else None,
+        )
+        item["role"] = link.role
+        if include_similarity:
+            item["similarity_score"] = link.similarity_score
+        result.append(item)
+    return result
+
+
 @router.get("/articles")
 def list_articles(
     source_id: Optional[str] = None,
     status: Optional[str] = None,
     q: Optional[str] = None,
-    sort: Optional[str] = Query(None, description="score_desc | published_desc"),
+    sort: Optional[str] = Query(None, description="score_desc | editorial_desc | published_desc"),
     min_grade: Optional[str] = Query(None, description="S|A|B|C|D|unscored"),
     industry_id: Optional[str] = Query(
         None, description="L2 path; defaults to active industry profile"
@@ -504,15 +588,8 @@ def list_articles(
     db: Session = Depends(get_db),
 ):
     mode = article_batch_read_mode()
-    if sort == "score_desc":
-        query = db.query(IngestedArticle).order_by(
-            IngestedArticle.score_total.desc().nullslast(),
-            IngestedArticle.published_at.desc().nullslast(),
-        )
-    else:
-        query = db.query(IngestedArticle).order_by(IngestedArticle.published_at.desc().nullslast())
     query = apply_active_industry_filter(
-        query, IngestedArticle, resolve_list_industry_id(industry_id)
+        db.query(IngestedArticle), IngestedArticle, resolve_list_industry_id(industry_id)
     )
     if mode == "on":
         query = query.options(article_brief_load_option())
@@ -529,7 +606,16 @@ def list_articles(
         like = f"%{q}%"
         query = query.filter(IngestedArticle.title.like(like))
     total = query.count()
-    rows = query.offset(offset).limit(limit).all()
+    order = {
+        "score_desc": (IngestedArticle.score_total.desc().nullslast(),),
+        "editorial_desc": (IngestedArticle.editorial_score_total.desc().nullslast(),),
+    }.get(sort, ())
+    rows = (
+        query.order_by(*order, IngestedArticle.published_at.desc().nullslast(), IngestedArticle.id.asc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
     story_ids = {row.story_id for row in rows if row.story_id}
     legacy_primary_map = (
         load_story_primary_map(db, story_ids)
@@ -775,45 +861,25 @@ def _image_assets_query(
 
 
 def _image_assets_summary(db: Session, industry_id: str | None) -> dict:
-
     base = _image_assets_query(db, industry_id=industry_id)
-
     articles = (
-
         base.with_entities(func.count(func.distinct(ImageRelevanceEvaluation.article_id))).scalar()
-
         or 0
-
     )
-
     grade_rows = (
-
         base.with_entities(ImageRelevanceEvaluation.relevance_grade, func.count())
-
         .group_by(ImageRelevanceEvaluation.relevance_grade)
-
         .all()
-
     )
-
     by_grade = {str(g or "?"): int(c) for g, c in grade_rows}
-
     total = sum(int(count) for _grade, count in grade_rows)
-
     for letter in ("A", "B", "C", "D"):
-
         by_grade.setdefault(letter, 0)
-
     return {
-
         "total_evaluated": int(total),
-
         "articles_with_evals": int(articles),
-
         "by_grade": by_grade,
-
     }
-
 
 
 def _image_asset_out(
@@ -866,205 +932,105 @@ def image_assets_summary(
 
 
 @router.get("/image-assets", response_model=ImageAssetListResponse)
-
 def list_image_assets(
-
     q: Optional[str] = None,
-
     grade: Optional[str] = Query(None, description="A|B|C|D"),
-
     article_id: Optional[str] = None,
-
     min_score: Optional[float] = Query(None, ge=0, le=100),
-
     sort: Optional[str] = Query(
-
         "score_desc",
-
         description="score_desc | scored_at_desc | rank_asc | similarity_desc",
-
     ),
-
     industry_id: Optional[str] = Query(
-
         None, description="L2 path; defaults to active industry profile"
-
     ),
-
     limit: int = Query(48, ge=1, le=100),
-
     offset: int = Query(0, ge=0),
-
     db: Session = Depends(get_db),
-
 ):
-
     search_mode = "keyword"
-
     total_is_approximate = False
-
     sort_applied = (sort or "score_desc").strip()
-
     use_vector = bool(q and q.strip()) and sort_applied == "similarity_desc"
-
     if use_vector and offset > 0:
-
         raise HTTPException(
-
             status_code=400,
-
             detail="语义搜索（similarity_desc）不支持 offset>0，请使用 offset=0 或改用 score_desc",
-
         )
-
-
 
     if use_vector:
-
         from services.ingestion.image_search.list_assets import list_assets_by_vector
 
-
-
         vector_rows, vmeta = list_assets_by_vector(
-
             db,
-
             q.strip(),
-
             industry_id=industry_id,
-
             grade=grade,
-
             article_id=article_id,
-
             min_score=min_score,
-
             limit=limit,
-
         )
-
         if vmeta.get("search_mode") == "vector" and vector_rows:
-
             search_mode = "vector"
-
             total_is_approximate = bool(vmeta.get("total_is_approximate"))
-
             total = int(vmeta.get("total", len(vector_rows)))
-
             include_summary = not grade and not article_id and min_score is None
-
             summary = _image_assets_summary(db, industry_id) if include_summary else {}
-
             return ImageAssetListResponse(
-
                 success=True,
-
                 total=total,
-
                 summary=summary,
-
                 items=[
-
                     _image_asset_out(ev, title, cosine_distance=dist)
-
                     for ev, title, dist in vector_rows
-
                 ],
-
                 search_mode=search_mode,
-
                 total_is_approximate=total_is_approximate,
-
                 sort_applied=sort_applied,
-
             )
 
-
-
     query = _image_assets_query(
-
         db,
-
         industry_id=industry_id,
-
         q=q,
-
         grade=grade,
-
         article_id=article_id,
-
         min_score=min_score,
-
         search_in_url=False if q else True,
-
     )
-
     include_summary = offset == 0 and not q and not grade and not article_id and min_score is None
-
     summary = _image_assets_summary(db, industry_id) if include_summary else {}
-
     total = summary["total_evaluated"] if include_summary else query.count()
-
     if sort == "scored_at_desc":
-
         query = query.order_by(
-
             ImageRelevanceEvaluation.scored_at.desc().nullslast(),
-
             ImageRelevanceEvaluation.relevance_score.desc().nullslast(),
-
         )
-
     elif sort == "rank_asc":
-
         query = query.order_by(
-
             ImageRelevanceEvaluation.relevance_rank.asc().nullslast(),
-
             ImageRelevanceEvaluation.relevance_score.desc().nullslast(),
-
         )
-
     elif sort == "similarity_desc" and q:
-
         query = query.order_by(
-
             ImageRelevanceEvaluation.relevance_score.desc().nullslast(),
-
             ImageRelevanceEvaluation.relevance_rank.asc().nullslast(),
-
         )
-
     else:
-
         query = query.order_by(
-
             ImageRelevanceEvaluation.relevance_score.desc().nullslast(),
-
             ImageRelevanceEvaluation.relevance_rank.asc().nullslast(),
-
         )
-
     rows = query.offset(offset).limit(limit).all()
-
     return ImageAssetListResponse(
-
         success=True,
-
         total=total,
-
         summary=summary,
-
         items=[_image_asset_out(ev, title) for ev, title in rows],
-
         search_mode=search_mode,
-
         total_is_approximate=total_is_approximate,
-
         sort_applied=sort_applied,
-
     )
-
 
 
 @router.delete("/article-images/{article_image_id}", response_model=DeleteArticleImageResponse)
@@ -1182,6 +1148,42 @@ def score_batch(body: BatchScoreRequest, db: Session = Depends(get_db)):
         except Exception as exc:
             results.append({"article_id": row.id, "error": str(exc)})
     return {"success": True, "count": len(results), "results": results}
+
+
+@router.post("/articles/editorial-score-batch")
+def score_editorial_batch(body: BatchEditorialScoreRequest, db: Session = Depends(get_db)):
+    """Backfill the sortable content score without running the production pipeline."""
+    missing = apply_active_industry_filter(
+        db.query(IngestedArticle).filter(IngestedArticle.editorial_score_total.is_(None)),
+        IngestedArticle,
+    )
+    if body.source_id:
+        missing = missing.filter_by(source_id=body.source_id)
+    selected = (
+        missing.with_entities(IngestedArticle.id)
+        .order_by(IngestedArticle.created_at.desc(), IngestedArticle.id.asc())
+        .limit(body.limit)
+        .subquery()
+    )
+    rows = (
+        db.query(
+            IngestedArticle.id,
+            IngestedArticle.title,
+            IngestedArticle.summary,
+            func.substr(IngestedArticle.content_text, 1, EDITORIAL_EXCERPT_LIMIT),
+        )
+        .join(selected, selected.c.id == IngestedArticle.id)
+        .all()
+    )
+    updated = 0
+    for article_id, title, summary, excerpt in rows:
+        assessment = resolve_editorial_fit(stored=None, title=title, summary=summary, content_text=excerpt)
+        updated += (
+            db.query(IngestedArticle)
+            .filter(IngestedArticle.id == article_id, IngestedArticle.editorial_score_total.is_(None))
+            .update({IngestedArticle.editorial_score_total: assessment["score"]}, synchronize_session=False)
+        )
+    return {"success": True, "updated": updated, "remaining": missing.count()}
 
 
 @router.post("/articles/{article_id}/prepare-video", response_model=PrepareVideoResponse)
@@ -1419,21 +1421,35 @@ def retry_media_pipeline(
 
 
 @router.post("/articles/{article_id}/rerender-playbook")
-def rerender_playbook(article_id: str, db: Session = Depends(get_db)):
+def rerender_playbook(
+    article_id: str,
+    template_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
     from services.ingestion.media_pipeline import playbook_rerender_config
 
     row = db.get(IngestedArticle, article_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Article not found")
-    result = run_media_pipeline(db, article_id, config=playbook_rerender_config())
+    config = playbook_rerender_config()
+    wanted = (template_id or "").strip()
+    if wanted:
+        config["render_template_id"] = wanted
+        media = config.setdefault("post_score_automation", {}).setdefault("media_pipeline", {})
+        media["render_template_id"] = wanted
+    result = run_media_pipeline(db, article_id, config=config)
     db.commit()
     return {"success": True, **result}
 
 
 @router.post("/articles/{article_id}/cover/retry")
-def retry_article_cover(article_id: str, db: Session = Depends(get_db)):
+def retry_article_cover(
+    article_id: str,
+    template_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
     try:
-        result = render_cover_for_article(db, article_id)
+        result = render_cover_for_article(db, article_id, template_id=template_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not result.get("success"):
@@ -1470,145 +1486,75 @@ def get_story(story_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/stories/{story_id}/articles")
-
 def story_articles(story_id: str, db: Session = Depends(get_db)):
-
     if db.get(Story, story_id) is None:
-
         raise HTTPException(status_code=404, detail="Story not found")
-
     links = db.query(StoryArticle).filter_by(story_id=story_id).all()
-
     mode = article_batch_read_mode()
-
     if mode == "shadow":
-
         legacy_rows = _legacy_linked_article_rows(db, links)
-
         legacy_published = published_ingestion_ids(db, [article.id for article, _link in legacy_rows])
-
         articles = _serialize_linked_articles(db, legacy_rows, legacy_published, include_similarity=True)
-
         try:
-
             with shadow_read_scope(db) as can_compare:
-
                 if can_compare:
-
                     article_map = load_articles_for_brief(db, [link.article_id for link in links])
-
                     batch_rows = [
-
                         (article_map[link.article_id], link)
-
                         for link in links
-
                         if link.article_id in article_map
-
                     ]
-
                     batch_published = published_ingestion_ids(
-
                         db, [article.id for article, _link in batch_rows]
-
                     )
-
                     image_info, primary_map = load_article_read_metadata(
-
                         db, [article for article, _link in batch_rows]
-
                     )
-
                     batch_articles = _serialize_linked_articles(
-
                         db,
-
                         batch_rows,
-
                         batch_published,
-
                         include_similarity=True,
-
                         image_info=image_info,
-
                         primary_map=primary_map,
-
                     )
-
                     if [a.id for a, _ in batch_rows] != [a.id for a, _ in legacy_rows] or batch_articles != articles:
-
                         logger.warning("article batch response mismatch path=story_articles story_id={}", story_id)
-
         except Exception as exc:
-
             logger.warning(
-
                 "article batch shadow candidate failed path=story_articles story_id={} error_type={}",
-
                 story_id,
-
                 type(exc).__name__,
-
             )
-
     else:
-
         if mode == "off":
-
             article_rows = _legacy_linked_article_rows(db, links)
-
             articles = _serialize_linked_articles(
-
                 db,
-
                 article_rows,
-
                 published_ingestion_ids(db, [article.id for article, _link in article_rows]),
-
                 include_similarity=True,
-
             )
-
         else:
-
             article_map = load_articles_for_brief(db, [link.article_id for link in links])
-
             article_rows = [
-
                 (article_map[link.article_id], link)
-
                 for link in links
-
                 if link.article_id in article_map
-
             ]
-
             image_info, primary_map = load_article_read_metadata(
-
                 db, [article for article, _link in article_rows]
-
             )
-
             published_ids = published_ingestion_ids(db, [article.id for article, _ in article_rows])
-
             articles = _serialize_linked_articles(
-
                 db,
-
                 article_rows,
-
                 published_ids,
-
                 include_similarity=True,
-
                 image_info=image_info,
-
                 primary_map=primary_map,
-
             )
-
     return {"success": True, "story_id": story_id, "articles": articles}
-
 
 
 @router.get("/stories/{story_id}/assets")
@@ -1641,10 +1587,71 @@ def merge_stories(body: MergeStoriesRequest, db: Session = Depends(get_db)):
     if len(body.article_ids) < 2:
         raise HTTPException(status_code=400, detail="至少需要 2 篇文章")
     try:
-        story_id = merge_articles_into_story(db, body.article_ids)
+        story_id, correction_id = merge_articles_into_story(
+            db, body.article_ids, return_correction_id=True
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"success": True, "story_id": story_id}
+    return {"success": True, "story_id": story_id, "correction_id": correction_id}
+
+
+@router.post("/stories/{story_id}/split")
+def split_story_article(
+    story_id: str,
+    body: SplitStoryArticleRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        new_story_id, correction_id = split_article_from_story(
+            db,
+            story_id,
+            body.article_id,
+            expected_article_ids=body.expected_article_ids,
+        )
+    except ValueError as exc:
+        detail = str(exc)
+        status_code = 409 if "changed" in detail.lower() else 404
+        raise HTTPException(status_code=status_code, detail=detail) from exc
+    return {
+        "success": True,
+        "story_id": story_id,
+        "new_story_id": new_story_id,
+        "correction_id": correction_id,
+    }
+
+
+@router.post("/stories/corrections/{correction_id}/undo")
+def undo_story_correction_endpoint(
+    correction_id: str,
+    db: Session = Depends(get_db),
+):
+    try:
+        result = undo_story_correction(db, correction_id)
+    except ValueError as exc:
+        detail = str(exc)
+        status_code = 409 if "changed" in detail.lower() or "already" in detail.lower() else 404
+        raise HTTPException(status_code=status_code, detail=detail) from exc
+    return {"success": True, **result}
+
+
+@router.get("/stories/corrections/latest")
+def latest_story_correction(db: Session = Depends(get_db)):
+    row = (
+        db.query(StoryClusterCorrection)
+        .filter_by(active=True)
+        .order_by(StoryClusterCorrection.created_at.desc(), StoryClusterCorrection.id.desc())
+        .first()
+    )
+    if row is None:
+        return {"success": True, "correction": None}
+    return {
+        "success": True,
+        "correction": {
+            "id": row.id,
+            "action": row.action,
+            "created_at": row.created_at,
+        },
+    }
 
 
 @router.post("/stories/ai-review")
@@ -1670,173 +1677,89 @@ def ai_review_story(story_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/articles/{article_id}/related")
-
 def related_articles(article_id: str, db: Session = Depends(get_db)):
-
     article = db.get(IngestedArticle, article_id)
-
     if article is None:
-
         raise HTTPException(status_code=404, detail="Article not found")
-
     if not article.story_id:
-
         return {"success": True, "story_id": None, "articles": [], "assets": []}
-
     links = (
-
         db.query(StoryArticle)
-
         .filter_by(story_id=article.story_id)
-
         .filter(StoryArticle.article_id != article_id)
-
         .all()
-
     )
-
     mode = article_batch_read_mode()
-
     if mode == "shadow":
-
         legacy_rows = _legacy_linked_article_rows(db, links)
-
         legacy_published = published_ingestion_ids(db, [other.id for other, _link in legacy_rows])
-
         articles = _serialize_linked_articles(db, legacy_rows, legacy_published)
-
         try:
-
             with shadow_read_scope(db) as can_compare:
-
                 if can_compare:
-
                     article_map = load_articles_for_brief(db, [link.article_id for link in links])
-
                     batch_rows = [
-
                         (article_map[link.article_id], link)
-
                         for link in links
-
                         if link.article_id in article_map
-
                     ]
-
                     batch_published = published_ingestion_ids(
-
                         db, [other.id for other, _link in batch_rows]
-
                     )
-
                     image_info, primary_map = load_article_read_metadata(
-
                         db, [other for other, _link in batch_rows]
-
                     )
-
                     batch_articles = _serialize_linked_articles(
-
                         db,
-
                         batch_rows,
-
                         batch_published,
-
                         image_info=image_info,
-
                         primary_map=primary_map,
-
                     )
-
                     if [a.id for a, _ in batch_rows] != [a.id for a, _ in legacy_rows] or batch_articles != articles:
-
                         logger.warning("article batch response mismatch path=related_articles article_id={}", article_id)
-
         except Exception as exc:
-
             logger.warning(
-
                 "article batch shadow candidate failed path=related_articles article_id={} error_type={}",
-
                 article_id,
-
                 type(exc).__name__,
-
             )
-
     elif mode == "off":
-
         others = _legacy_linked_article_rows(db, links)
-
         articles = _serialize_linked_articles(
-
             db,
-
             others,
-
             published_ingestion_ids(db, [other.id for other, _link in others]),
-
         )
-
     else:
-
         article_map = load_articles_for_brief(db, [link.article_id for link in links])
-
         others = [
-
             (article_map[link.article_id], link)
-
             for link in links
-
             if link.article_id in article_map
-
         ]
-
         image_info, primary_map = load_article_read_metadata(
-
             db, [other for other, _link in others]
-
         )
-
         articles = _serialize_linked_articles(
-
             db,
-
             others,
-
             published_ingestion_ids(db, [other.id for other, _link in others]),
-
             image_info=image_info,
-
             primary_map=primary_map,
-
         )
-
     assets = (
-
         db.query(StoryAsset)
-
         .filter_by(story_id=article.story_id, asset_type="image")
-
         .order_by(StoryAsset.sort_order)
-
         .all()
-
     )
-
     return {
-
         "success": True,
-
         "story_id": article.story_id,
-
         "articles": articles,
-
         "assets": [_story_asset_out(a) for a in assets],
-
     }
-
 
 
 @router.post("/reload-config")
@@ -1862,8 +1785,9 @@ def _parse_breakdown(row: IngestedArticle) -> dict | None:
     if not row.score_breakdown_json:
         return None
     try:
-        return json.loads(row.score_breakdown_json)
-    except json.JSONDecodeError:
+        breakdown = json.loads(row.score_breakdown_json)
+        return breakdown if isinstance(breakdown, dict) else None
+    except (TypeError, json.JSONDecodeError):
         return None
 
 
@@ -1921,110 +1845,66 @@ def _story_primary_map(db: Session, story_ids: set[str]) -> dict[str, str | None
     return {row.id: row.primary_article_id for row in rows}
 
 
+def _cover_display_revision(path: str | None) -> str | None:
+    from services.publishing.path_guard import cover_display_revision
+
+    return cover_display_revision(path)
+
+
 def _article_brief(
-
     row: IngestedArticle,
-
     db: Session,
-
     *,
-
     story_primary_map: dict[str, str | None] | None = None,
-
     has_published: bool = False,
-
     image_info: tuple[int, str | None] | None = None,
-
 ) -> dict:
-
     restore_generated_media_paths(row)
-
     if image_info is None:
-
         img_count = db.query(ArticleImage).filter_by(article_id=row.id).count()
-
         cover_local = _cover_local_path(db, row.id)
-
     else:
-
         img_count, cover_local = image_info
-
     primary_id = None
-
     if row.story_id:
-
         if story_primary_map is not None:
-
             primary_id = story_primary_map.get(row.story_id)
-
         else:
-
             story = db.get(Story, row.story_id)
-
             primary_id = story.primary_article_id if story else None
-
     return {
-
         "id": row.id,
-
         "source_id": row.source_id,
-
         "title": row.title,
-
         "summary": row.summary,
-
         "canonical_url": row.canonical_url,
-
         "published_at": as_beijing_wallclock(row.published_at),
-
         "theme": row.theme,
-
         "status": row.status,
-
         "cover_image_url": row.cover_image_url,
-
         "cover_local_path": cover_local,
-
         "view_count": row.view_count,
-
         "score_total": row.score_total,
-
         "score_grade": row.score_grade,
-
+        "editorial_score_total": row.editorial_score_total,
         **_dual_score_fields(row),
-
         "score_comment": row.score_comment,
-
         "scored_at": row.scored_at,
-
         "image_count": img_count,
-
         "story_id": row.story_id,
-
         "story_primary_article_id": primary_id,
-
         "is_story_primary": bool(primary_id and primary_id == row.id),
-
         "created_at": row.created_at,
-
         "video_draft_generated_at": row.video_draft_generated_at,
-
         "video_prep_at": row.video_prep_at,
-
         "video_prep_ready": row.video_prep_at is not None,
-
         "media_pipeline_status": row.media_pipeline_status,
-
         "generated_video_path": row.generated_video_path,
-
         "generated_cover_path": row.generated_cover_path,
-
+        "generated_cover_rev": _cover_display_revision(row.generated_cover_path),
         "has_generated_video": bool(row.generated_video_path),
-
         "has_published": bool(has_published),
-
     }
-
 
 
 def _evaluation_content_description(ev: ImageRelevanceEvaluation | None) -> str | None:
@@ -2094,6 +1974,13 @@ def _article_full(row: IngestedArticle, db: Session) -> IngestedArticleOut:
         (e.source_type, e.source_id): e
         for e in db.query(ImageRelevanceEvaluation).filter_by(article_id=row.id).all()
     }
+    breakdown = _parse_breakdown(row)
+    editorial = resolve_editorial_fit(
+        stored=(breakdown or {}).get("editorial_fit"),
+        title=row.title,
+        summary=row.summary,
+        content_text=row.content_text,
+    )
     return IngestedArticleOut(
         id=row.id,
         source_id=row.source_id,
@@ -2108,8 +1995,10 @@ def _article_full(row: IngestedArticle, db: Session) -> IngestedArticleOut:
         view_count=row.view_count,
         score_total=row.score_total,
         score_grade=row.score_grade,
+        editorial_score_total=editorial["score"],
+        editorial_fit=editorial,
         **_dual_score_fields(row),
-        score_breakdown=_parse_breakdown(row),
+        score_breakdown=breakdown,
         score_comment=row.score_comment,
         scored_at=row.scored_at,
         content_text=row.content_text,
@@ -2119,6 +2008,7 @@ def _article_full(row: IngestedArticle, db: Session) -> IngestedArticleOut:
         video_prep_status=_parse_video_prep_status(row),
         generated_video_path=row.generated_video_path,
         generated_cover_path=row.generated_cover_path,
+        generated_cover_rev=_cover_display_revision(row.generated_cover_path),
         generated_video_at=row.generated_video_at,
         selected_bgm_path=row.selected_bgm_path,
         media_pipeline_status=row.media_pipeline_status,
@@ -2173,37 +2063,3 @@ def _story_asset_out(row: StoryAsset) -> StoryAssetOut:
         download_status=payload.get("download_status"),
         sort_order=row.sort_order,
     )
-
-def _legacy_linked_article_rows(db: Session, links: list[StoryArticle]):
-    rows = []
-    for link in links:
-        article = db.get(IngestedArticle, link.article_id)
-        if article is not None:
-            rows.append((article, link))
-    return rows
-
-def _serialize_linked_articles(
-    db: Session,
-    rows,
-    published_ids: set[str],
-    *,
-    include_similarity: bool = False,
-    image_info: dict | None = None,
-    primary_map: dict | None = None,
-) -> list[dict]:
-    result = []
-    for article, link in rows:
-        item = _article_brief(
-            article,
-            db,
-            story_primary_map=primary_map,
-            has_published=article.id in published_ids,
-            image_info=(image_info or {}).get(article.id, (0, None))
-            if image_info is not None
-            else None,
-        )
-        item["role"] = link.role
-        if include_similarity:
-            item["similarity_score"] = link.similarity_score
-        result.append(item)
-    return result

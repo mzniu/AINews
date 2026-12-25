@@ -23,6 +23,9 @@
             if (tab === 'image-scoring') {
                 window.loadImageScoringSettings?.();
             }
+            if (tab === 'cover-image') {
+                window.loadCoverImageSettings?.();
+            }
             if (tab === 'render-templates') {
                 window.loadRenderTemplateSettings?.();
             }
@@ -37,6 +40,9 @@
             }
             if (tab === 'industry') {
                 window.loadIndustrySettings?.();
+            }
+            if (tab === 'knowledge-graph') {
+                window.loadKnowledgeGraphSettings?.();
             }
             if (tab === 'about') {
                 window.loadAppUpdateSettings?.();

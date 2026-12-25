@@ -2,7 +2,7 @@
  * 全站统一左侧导航 — 挂到 #app-nav-root
  */
 (function () {
-    const SPRITE = '/static/icons/sprites.svg?v=20260926';
+    const SPRITE = '/static/icons/sprites.svg?v=20261219a';
     const PATH_ALIASES = {
         '/model-settings': '/settings',
         '/index.html': '/',
@@ -24,10 +24,13 @@
             label: '内容',
             items: [
                 { href: '/ingestion-library', label: '资讯库', icon: 'library' },
+                { href: '/crawl-jobs', label: '抓取任务', icon: 'queue' },
                 { href: '/knowledge-graph', label: '知识图谱', icon: 'library' },
                 { href: '/media-jobs', label: '出片任务', icon: 'queue' },
                 { href: '/image-asset-library', label: '配图素材库', icon: 'images' },
+                { href: '/bgm-library', label: 'BGM 曲库', icon: 'music' },
                 { href: '/hot-radar', label: '热榜雷达', icon: 'radar' },
+                { href: '/channel-radar', label: '视频号雷达（试点）', icon: 'radar' },
             ],
         },
         {
@@ -61,7 +64,7 @@
     ];
 
     const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
-    const APP_VERSION_FALLBACK = '1.0.19';
+    const APP_VERSION_FALLBACK = '1.1.30';
     const SETTINGS_ITEM = {
         href: '/settings',
         match: (p) => p === '/settings' || p === '/model-settings',
@@ -160,7 +163,7 @@
             </div>
             <div class="nav-scroll">
                 <div class="nav-sidebar-chrome" aria-label="垂类与主题">
-                    <a href="/settings#industry" class="nav-industry-chip" id="app-nav-industry" hidden title="当前垂类"></a>
+                    <a href="/settings#industry" class="nav-industry-chip" id="app-nav-industry"${industryLabel ? ` title="当前垂类：${esc(industryLabel)}"` : ' hidden title="当前垂类"'}>${industryLabel ? esc(industryLabel) : ''}</a>
                     <div class="theme-toggle" role="group" aria-label="主题模式">
                         <button type="button" class="theme-toggle-btn" data-theme-set="light" aria-label="浅色模式" aria-pressed="false">
                             ${navIcon('sun')}
@@ -474,7 +477,23 @@
         });
     }
 
-    async function bindIndustryChip(root) {
+    let industryLabel = "";
+
+    function paintIndustryChip(root) {
+        const chip = root.querySelector('#app-nav-industry');
+        if (!chip) return;
+        const path = window.location.pathname || '';
+        if (path.includes('onboarding') || path.includes('auth.html') || !industryLabel) {
+            chip.hidden = true;
+            return;
+        }
+        chip.textContent = industryLabel;
+        chip.title = `当前垂类：${industryLabel}`;
+        chip.hidden = false;
+    }
+
+    async function bindIndustryChip(root, options) {
+        const refresh = options && options.refresh;
         const chip = root.querySelector('#app-nav-industry');
         if (!chip) return;
         const path = window.location.pathname || '';
@@ -482,17 +501,21 @@
             chip.hidden = true;
             return;
         }
+        if (industryLabel && !refresh) {
+            paintIndustryChip(root);
+            return;
+        }
         try {
             const resp = await fetch('/api/me/industry');
             if (!resp.ok) return;
             const data = await resp.json();
             if (data.needs_onboarding || !data.display_name) {
+                industryLabel = "";
                 chip.hidden = true;
                 return;
             }
-            chip.textContent = data.display_name;
-            chip.title = `当前垂类：${data.display_name}`;
-            chip.hidden = false;
+            industryLabel = data.display_name;
+            paintIndustryChip(root);
         } catch (err) {
             console.warn('industry chip lookup failed', err);
         }
@@ -537,7 +560,7 @@
         }).catch((err) => console.warn('auth listener unavailable', err));
         listen('ainews:backend-ready', () => {
             bindUserMenu(root).catch((err) => console.warn(err));
-            bindIndustryChip(root).catch((err) => console.warn(err));
+            bindIndustryChip(root, { refresh: true }).catch((err) => console.warn(err));
             maybeRedirectIndustryOnboarding().catch((err) => console.warn(err));
         }).catch(() => {});
     }
@@ -549,6 +572,12 @@
         icon.type = 'image/png';
         icon.href = '/static/brand/ainews-mark.png?v=20260913';
         document.head.appendChild(icon);
+    }
+
+    function setIndustryLabel(name) {
+        industryLabel = String(name || '').trim();
+        const root = document.getElementById('app-nav-root');
+        if (root) paintIndustryChip(root);
     }
 
     function setActivePath(path) {
@@ -594,5 +623,6 @@
         isActive,
         forceRefresh,
         setActivePath,
+        setIndustryLabel,
     };
 })();

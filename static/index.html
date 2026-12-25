@@ -146,7 +146,7 @@
                     <details style="margin: 15px 0;">
                         <summary style="padding: 10px 15px; background: #f5f3ff; border-radius: 8px; border: 1px solid #c4b5fd; cursor: pointer; font-weight: 600; color: #5b21b6; list-style: none;">🎨 AI 封面图（Seedance / 火山文生图）</summary>
                         <div style="padding: 12px 15px 0;">
-                            <p style="font-size: 12px; color: #64748b; margin: 0 0 10px;">根据上方正文与标题生成横版封面；需服务端配置 <code>SEEDANCE_API_KEY</code> 或 <code>ARK_API_KEY</code>，可选 <code>SEEDANCE_IMAGE_API_URL</code>、<code>SEEDANCE_IMAGE_MODEL</code>。</p>
+                            <p style="font-size: 12px; color: #64748b; margin: 0 0 10px;">根据上方正文与标题生成横版封面；推荐在<a href="/settings#cover-image">系统配置 → 封面生图</a>填写 VideoStudio <code>X-API-Key</code>（MOSS）。也可配置环境变量 <code>SEEDANCE_API_KEY</code> / <code>ARK_API_KEY</code> 走火山 Ark。</p>
                             <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-start;">
                                 <textarea id="coverGenExtraHint" placeholder="可选：补充画面风格/色调（如：偏蓝、扁平插画、留白多）" style="flex: 1; min-width: 200px; min-height: 56px; padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 13px;"></textarea>
                                 <button type="button" class="btn" onclick="generateCoverFromPageContent()" id="coverGenBtn" style="margin: 0; align-self: center;">生成封面并加入选区</button>

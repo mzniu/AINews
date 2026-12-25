@@ -189,7 +189,34 @@
 
     window.addEventListener("message", function (event) {
         if (event.origin !== location.origin) return;
-        if (!event.data || event.data.type !== "ainews-open") return;
+        if (!event.data) return;
+
+        if (event.data.type === "ainews-pick-local-video") {
+            const owned = Array.prototype.some.call(frames.querySelectorAll("iframe"), function (frame) {
+                return frame.contentWindow === event.source;
+            });
+            if (!owned) return;
+            const requestId = event.data.requestId;
+            const reply = function (payload) {
+                if (!event.source || typeof event.source.postMessage !== "function") return;
+                event.source.postMessage(Object.assign({ type: "ainews-pick-local-video-result", requestId: requestId }, payload), location.origin);
+            };
+            const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+            if (!invoke) {
+                reply({ error: "no_tauri" });
+                return;
+            }
+            invoke("pick_local_video_for_publish")
+                .then(function (path) {
+                    reply({ path: path || null });
+                })
+                .catch(function (err) {
+                    reply({ error: String(err && err.message ? err.message : err) });
+                });
+            return;
+        }
+
+        if (event.data.type !== "ainews-open") return;
         const owned = Array.prototype.some.call(frames.querySelectorAll("iframe"), function (frame) {
             return frame.contentWindow === event.source;
         });

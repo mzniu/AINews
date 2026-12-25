@@ -14,6 +14,8 @@ def test_app_shell_page_has_tab_bar_and_no_boot_script():
     assert 'id="app-tab-bar"' in res.text
     assert 'id="app-tab-frames"' in res.text
     assert "ainews-shell-boot" not in res.text
+    assert "tab_session.js?v=20261223-channel-radar-route-1" in res.text
+    assert "app_nav.js?v=20261223-shell-nav-1" in res.text
 
 
 def test_business_page_boot_script_is_first_in_head():
@@ -60,6 +62,9 @@ def test_app_shell_script_keeps_frames_without_hidden_attribute():
         assert needle in text
     assert ".hidden" not in text
     assert "data-active" in text
+    nav = (ROOT / "static/js/shared/app_nav.js").read_text(encoding="utf-8")
+    assert "setIndustryLabel" in nav
+    assert "if (industryLabel && !refresh)" in nav
 
 
 def test_shell_neighbors_keep_hash_theme_and_desktop_apis():
@@ -73,6 +78,15 @@ def test_shell_neighbors_keep_hash_theme_and_desktop_apis():
         src = (ROOT / name).read_text(encoding="utf-8")
         assert "window.top.__TAURI__" in src
         assert "window.__TAURI__" not in src.replace("window.top.__TAURI__", "")
+
+
+def test_polling_pages_stop_timers_when_shell_hides_their_frames():
+    for name in ("media_jobs.js", "crawl_jobs.js", "publish_queue.js"):
+        text = (ROOT / "static/js" / name).read_text(encoding="utf-8")
+        assert "ainews-tab-visibility" in text
+        assert "event.source !== window.parent" in text
+        assert "event.origin !== window.location.origin" in text
+        assert "setShellTabActive(event.data.active)" in text
 
 
 def test_desktop_entry_opens_app_shell():

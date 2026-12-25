@@ -203,6 +203,54 @@
             justify-content: center;
             margin-bottom: 20px;
         }
+        .startup-ring {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            transform: rotate(-90deg);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.25s ease;
+        }
+        .startup-ring.is-visible {
+            opacity: 1;
+        }
+        .startup-ring-track {
+            fill: none;
+            stroke: rgba(59, 130, 246, 0.16);
+            stroke-width: 5;
+        }
+        .startup-ring-value {
+            fill: none;
+            stroke: url(#startup-ring-gradient);
+            stroke-width: 5;
+            stroke-linecap: round;
+            stroke-dasharray: 326.73;
+            stroke-dashoffset: 326.73;
+            transition: stroke-dashoffset 0.35s ease;
+        }
+        .startup-ring-percent {
+            position: absolute;
+            bottom: -6px;
+            right: -4px;
+            z-index: 2;
+            min-width: 2.4rem;
+            padding: 2px 6px;
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            color: #fff;
+            background: rgba(37, 99, 235, 0.92);
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+            opacity: 0;
+            transform: scale(0.92);
+            transition: opacity 0.25s ease, transform 0.25s ease;
+        }
+        .startup-ring-percent.is-visible {
+            opacity: 1;
+            transform: scale(1);
+        }
         .ripple-ring {
             position: absolute;
             inset: 0;
@@ -269,6 +317,66 @@
             color: var(--muted);
             min-height: 1.2rem;
             max-width: 320px;
+        }
+        .startup-log-details {
+            width: 100%;
+            max-width: 360px;
+            margin: 14px 0 0;
+            text-align: left;
+            font-size: 0.8rem;
+            color: var(--muted);
+        }
+        .startup-log-details[hidden] { display: none !important; }
+        .startup-log-details > summary {
+            cursor: pointer;
+            user-select: none;
+            list-style: none;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            color: var(--text);
+            font-size: 0.84rem;
+        }
+        .startup-log-details > summary::-webkit-details-marker { display: none; }
+        .startup-log-details > summary::before {
+            content: '';
+            width: 0;
+            height: 0;
+            border-top: 5px solid transparent;
+            border-bottom: 5px solid transparent;
+            border-left: 6px solid var(--muted);
+            transition: transform 0.2s ease;
+            flex-shrink: 0;
+        }
+        .startup-log-details[open] > summary::before {
+            transform: rotate(90deg);
+        }
+        .startup-log-count {
+            font-size: 0.75rem;
+            color: var(--muted);
+        }
+        .startup-log-panel {
+            margin: 10px 0 0;
+            padding: 10px 12px;
+            max-height: 160px;
+            overflow: auto;
+            border-radius: 8px;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            background: rgba(15, 23, 42, 0.04);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.72rem;
+            line-height: 1.45;
+            white-space: pre-wrap;
+            word-break: break-word;
+            color: var(--text);
+        }
+        [data-theme="dark"] .startup-log-panel {
+            background: rgba(15, 23, 42, 0.55);
+            border-color: rgba(148, 163, 184, 0.25);
+        }
+        .startup-loading-inner.is-error .startup-log-details {
+            display: block;
+            margin-top: 0;
         }
         .startup-steps {
             list-style: none;
@@ -475,10 +583,21 @@
     <div id="startup-loading" class="startup-loading" role="dialog" aria-modal="true" aria-labelledby="startup-title" aria-describedby="startup-status">
         <div id="startup-body" class="startup-loading-inner">
             <div class="ripple-logo-wrap" aria-hidden="true">
+                <svg class="startup-ring" id="startup-ring" viewBox="0 0 120 120" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="startup-ring-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" stop-color="#2563eb"/>
+                            <stop offset="100%" stop-color="#60a5fa"/>
+                        </linearGradient>
+                    </defs>
+                    <circle class="startup-ring-track" cx="60" cy="60" r="52"></circle>
+                    <circle class="startup-ring-value" id="startup-ring-value" cx="60" cy="60" r="52"></circle>
+                </svg>
                 <span class="ripple-ring"></span>
                 <span class="ripple-ring"></span>
                 <span class="ripple-ring"></span>
                 <img class="startup-logo" src="brand/ainews-mark.png?v=20260914" alt="">
+                <span class="startup-ring-percent" id="startup-ring-percent" hidden>0%</span>
             </div>
             <h2 id="startup-title" class="startup-title">AINews</h2>
             <p id="startup-status" class="startup-status" aria-live="polite">正在启动应用…</p>
@@ -487,6 +606,10 @@
                 <div id="startup-progress-bar" class="startup-progress-bar"></div>
             </div>
             <p id="startup-step-label" class="startup-step-label" hidden></p>
+            <details id="startup-log-details" class="startup-log-details" hidden>
+                <summary id="startup-log-summary">查看详细日志 <span id="startup-log-count" class="startup-log-count"></span></summary>
+                <pre id="startup-log-panel" class="startup-log-panel" tabindex="0" aria-label="初始化详细日志"></pre>
+            </details>
             <p id="startup-hint" class="startup-hint">首次启动需下载 AI 组件与浏览器，请保持网络畅通</p>
             <div id="startup-error" class="startup-error" hidden role="alert">
                 <h3 id="startup-error-title" class="startup-error-title">启动失败</h3>

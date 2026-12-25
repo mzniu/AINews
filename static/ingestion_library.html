@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
     <link rel="stylesheet" href="/static/css/components/pipeline_bar.css?v=20260916">
-    <link rel="stylesheet" href="/static/css/ingestion_library.css?v=20261012b">
+    <link rel="stylesheet" href="/static/css/ingestion_library.css?v=20261020a">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/desktop_window.js?v=20260911c" defer></script>
@@ -33,6 +33,8 @@
                     <button class="btn btn-primary" id="refreshBtn" type="button">刷新</button>
                     <button class="btn btn-soft" id="runSourceBtn" type="button">立即抓取</button>
                     <button class="btn btn-soft" id="scoreBatchBtn" type="button">批量评分</button>
+                    <button class="btn btn-soft" id="editorialScoreBatchBtn" type="button"
+                        title="为当前数据源最近 200 篇尚无内容价值分的素材补评">补评内容价值</button>
                     <button class="btn btn-accent" id="useOnHomeBtn" type="button" disabled>用于主页</button>
                 </div>
             </div>
@@ -52,7 +54,8 @@
                     <label class="field-label" for="sortSelect">排序</label>
                     <select id="sortSelect" class="form-control">
                         <option value="published_desc">发布时间</option>
-                        <option value="score_desc">评分优先</option>
+                        <option value="score_desc">行业评分</option>
+                        <option value="editorial_desc">内容价值</option>
                     </select>
                 </div>
                 <div class="toolbar-field">
@@ -93,6 +96,7 @@
                             仅多篇同题
                         </label>
                         <button type="button" class="btn btn-soft btn-sm" id="aiReviewBtn" style="display:none;">AI 巡检</button>
+                        <button type="button" class="btn btn-soft btn-sm" id="undoStoryCorrectionBtn" style="display:none;">撤销纠错</button>
                     </div>
                 </div>
                 <div class="article-list-scroll">
@@ -135,8 +139,12 @@
                 <div class="image-preview-meta">
                     <h3 id="imagePreviewTitle">配图评估</h3>
                     <div class="image-preview-actions">
+                        <button type="button" class="btn btn-soft btn-sm" id="imagePreviewRemoveWatermarkBtn">去除水印</button>
+                        <button type="button" class="btn btn-soft btn-sm" id="imagePreviewInstallWatermarkBtn" hidden>安装去水印组件</button>
+                        <button type="button" class="btn btn-primary btn-sm" id="imagePreviewSaveReplaceBtn" hidden>保存并替换原图</button>
                         <button type="button" class="btn btn-soft btn-sm text-danger" id="imagePreviewDeleteBtn">删除配图</button>
                     </div>
+                    <p class="image-preview-wm-status" id="imagePreviewWmStatus" hidden></p>
                     <div id="imagePreviewBody"></div>
                 </div>
             </div>
@@ -144,6 +152,6 @@
     </div>
 
     <script src="/static/js/shared/publish_modal.js?v=20260816b"></script>
-    <script src="/static/js/ingestion_library.js?v=20261012b"></script>
+    <script src="/static/js/ingestion_library.js?v=20261219a"></script>
 </body>
 </html>

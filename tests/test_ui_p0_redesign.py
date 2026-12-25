@@ -273,6 +273,8 @@ def test_publish_center_is_settings_page_not_tab_hub():
     assert "publish_hub.js" not in html
     assert "发布策略灰度" in html
     assert "快速发布" in html
+    assert 'id="quickPickVideoBtn"' in html
+    assert 'id="quickVideoFile"' in html
 
 
 def test_embed_pages_hide_nav_in_iframe():
@@ -300,6 +302,19 @@ def test_publish_queue_has_platforms_modal():
     assert 'id="platformsModal"' in html
     assert 'id="platformsChecklist"' in html
     assert 'id="platformsModalTitle"' in html
+
+
+def test_publish_accounts_link_to_account_filtered_comments():
+    accounts_js = _read(STATIC / "js" / "publish_accounts.js")
+    comments_html = _read(STATIC / "publish_comments.html")
+    comments_js = _read(STATIC / "js" / "publish_comments.js")
+
+    assert "/api/publishing/accounts/${encodeURIComponent(a.id)}/comments/open" in accounts_js
+    assert 'target="_blank"' in accounts_js
+    assert "打开评论管理" in accounts_js
+    assert 'id="commentAccountContext"' in comments_html
+    assert "params.set('account_id', accountId)" in comments_js
+    assert "statusSelect.value = ''" in comments_js
 
 
 def test_publish_routes_serve_standalone_pages():

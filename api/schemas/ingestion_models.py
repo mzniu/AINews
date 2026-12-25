@@ -60,6 +60,8 @@ class IngestedArticleOut(BaseModel):
     score_grade: Optional[str] = None
     viral_score_total: Optional[float] = None
     viral_score_grade: Optional[str] = None
+    editorial_score_total: Optional[float] = None
+    editorial_fit: Optional[Dict[str, Any]] = None
     publish_tier: Optional[str] = None
     score_breakdown: Optional[Dict[str, Any]] = None
     score_comment: Optional[str] = None
@@ -71,6 +73,7 @@ class IngestedArticleOut(BaseModel):
     video_prep_status: Optional[Dict[str, Any]] = None
     generated_video_path: Optional[str] = None
     generated_cover_path: Optional[str] = None
+    generated_cover_rev: Optional[str] = None
     generated_video_at: Optional[datetime] = None
     selected_bgm_path: Optional[str] = None
     media_pipeline_status: Optional[str] = None
@@ -92,6 +95,11 @@ class BatchScoreRequest(BaseModel):
     use_llm: bool = False
     source_id: Optional[str] = None
     limit: int = Field(default=50, ge=1, le=200)
+
+
+class BatchEditorialScoreRequest(BaseModel):
+    source_id: Optional[str] = None
+    limit: int = Field(default=200, ge=1, le=500)
 
 
 class MediaGenerationJobSummary(BaseModel):
@@ -158,6 +166,33 @@ class JobOut(BaseModel):
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     error_message: Optional[str] = None
+
+
+class CrawlJobSummary(BaseModel):
+    id: str
+    job_type: str
+    source_id: str
+    source_name: Optional[str] = None
+    status: str
+    excerpt: str = ""
+    created_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    heartbeat_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    error_message: Optional[str] = None
+
+
+class CrawlJobListResponse(BaseModel):
+    success: bool = True
+    total: int
+    pending_count: int = 0
+    running_count: int = 0
+    items: List[CrawlJobSummary]
+
+
+class CrawlJobDetailResponse(BaseModel):
+    success: bool = True
+    job: Dict[str, Any]
 
 
 class BatchSelectRequest(BaseModel):
@@ -399,3 +434,8 @@ class StoryAssetOut(BaseModel):
 
 class MergeStoriesRequest(BaseModel):
     article_ids: List[str]
+
+
+class SplitStoryArticleRequest(BaseModel):
+    article_id: str
+    expected_article_ids: List[str]
