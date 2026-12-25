@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>WeChat Channels WASM Keystream Worker</title>
+</head>
+<body>
+<!--
+  Local WASM keystream worker for WeChat Channels encrypted MP4.
+  Simplified from Evil0ctal/WeChat-Channels-Video-File-Decryption (MIT) api-service/worker.html.
+  Required browser globals before loading the emscripten loader:
+    window.VTS_WASM_URL  -> URL of wasm_video_decode.wasm
+    window.MAX_HEAP_SIZE -> 33554432
+  The wasm binary + loader are served at runtime from DATA_DIR/wechat-decrypt
+  (downloaded from the official WeChat CDN and sha256-pinned by keystream.py).
+-->
+<script>
+  window.VTS_WASM_URL = 'wasm_video_decode.wasm';
+  window.VTS_WASM_CDN_URL = window.VTS_WASM_URL;
+  window.MAX_HEAP_SIZE = 33554432;
+
+  window.__keystreamReversed = null;
+
+  // Called synchronously by WASM once decode_key has seeded the Isaac64 PRNG.
+  window.wasm_isaac_generate = function (ptr, size) {
+    const wasmArray = new Uint8Array(Module.HEAPU8.buffer, ptr, size);
+    // Official WeChat layout: the generated keystream must be reversed before XOR.
+    window.__keystreamReversed = wasmArray.slice().reverse();
+  };
+
+  window.generateKeystream = function (decodeKey) {
+    const timeoutMs = 20000;
+    const work = (async function () {
+      if (typeof Module === 'undefined' || !Module.WxIsaac64) {
+        throw new Error('WASM module not ready');
+      }
+      window.__keystreamReversed = null;
+      const decryptor = await new Module.WxIsaac64(String(decodeKey));
+      await decryptor.generate(131072);
+      try {
+        await decryptor.delete();
+      } catch (e) {
+        console.warn('WASM decryptor delete failed:', e);
+      }
+      const ks = window.__keystreamReversed;
+      window.__keystreamReversed = null;
+      if (!ks || ks.length === 0) {
+        throw new Error('empty keystream');
+      }
+      let binary = '';
+      const CHUNK = 0x8000;
+      for (let i = 0; i < ks.length; i += CHUNK) {
+        binary += String.fromCharCode.apply(null, ks.subarray(i, i + CHUNK));
+      }
+      return { size: ks.length, base64: btoa(binary) };
+    })();
+    const timeout = new Promise(function (_resolve, reject) {
+      setTimeout(function () {
+        reject(new Error('keystream generation timeout'));
+      }, timeoutMs);
+    });
+    return Promise.race([work, timeout]);
+  };
+</script>
+<script src="wasm_video_decode.js"></script>
+</body>
+</html>

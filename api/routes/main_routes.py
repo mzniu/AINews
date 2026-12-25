@@ -1,9 +1,9 @@
 """主要页面路由"""
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pathlib import Path
-from typing import BinaryIO
 from datetime import datetime
+from typing import BinaryIO
 from loguru import logger
 import asyncio
 import os
@@ -16,7 +16,7 @@ router = APIRouter()
 _SHELL_BOOT = """<script>
 /* ainews-shell-boot */
 (function () {
-  var ALLOW = {"/":1,"/ingestion-library":1,"/knowledge-graph":1,"/media-jobs":1,"/image-asset-library":1,"/hot-radar":1,"/pattern-lab":1,"/viral-ref":1,"/video-maker":1,"/github-video-maker":1,"/digital-human":1,"/scrape":1,"/publish-center":1,"/publish-accounts":1,"/publish-queue":1,"/publish-metrics":1,"/publish-comments":1,"/candidate-pool":1,"/settings":1,"/video-editor3":1,"/system-logs":1,"/design-system":1,"/media-agent":1};
+  var ALLOW = {"/":1,"/ingestion-library":1,"/crawl-jobs":1,"/knowledge-graph":1,"/media-jobs":1,"/image-asset-library":1,"/bgm-library":1,"/hot-radar":1,"/channel-radar":1,"/pattern-lab":1,"/viral-ref":1,"/video-maker":1,"/github-video-maker":1,"/digital-human":1,"/scrape":1,"/publish-center":1,"/publish-accounts":1,"/publish-queue":1,"/publish-metrics":1,"/publish-comments":1,"/candidate-pool":1,"/settings":1,"/video-editor3":1,"/system-logs":1,"/design-system":1,"/media-agent":1};
   function allowed(path) {
     if (path === "/premium-video" || path.indexOf("/premium-video/") === 0) return true;
     return !!ALLOW[path];
@@ -134,8 +134,13 @@ async def knowledge_graph_page():
 
 @router.get("/premium-video/{job_id}")
 async def premium_video_page(job_id: str):
-    """旧精品地址打开自媒体 Agent 里的同一条成片。"""
     return RedirectResponse(url=f"/media-agent?work={job_id}", status_code=302)
+
+
+@router.get("/crawl-jobs", response_class=HTMLResponse)
+async def crawl_jobs_page():
+    """抓取任务：资讯抓取队列与 Worker 重启"""
+    return _read_static_html("crawl_jobs.html")
 
 
 @router.get("/media-jobs", response_class=HTMLResponse)
@@ -174,10 +179,22 @@ async def hot_radar_page():
     return _read_static_html("hot_radar.html")
 
 
+@router.get("/channel-radar", response_class=HTMLResponse)
+async def channel_radar_page():
+    """视频号雷达试点：验证账号作品与关键词搜索数据源。"""
+    return _read_static_html("channel_radar_pilot.html")
+
+
 @router.get("/image-asset-library", response_class=HTMLResponse)
 async def image_asset_library_page():
     """配图素材库：浏览与搜索已评估配图"""
     return _read_static_html("image_asset_library.html")
+
+
+@router.get("/bgm-library", response_class=HTMLResponse)
+async def bgm_library_page():
+    """BGM 曲库：试听现有音乐并上传可持久化的自定义曲目。"""
+    return _read_static_html("bgm_library.html")
 
 
 @router.get("/settings", response_class=HTMLResponse)
@@ -253,31 +270,64 @@ async def list_title_fonts():
 async def list_music_files():
     """列出 static/music 目录下的所有 MP3 文件"""
     try:
-        music_dir = Path("static/music")
-        if not music_dir.exists():
-            return {"success": False, "message": "音乐目录不存在", "files": []}
-        
-        # 获取所有 mp3 文件
-        mp3_files = list(music_dir.glob("*.mp3"))
-        
+        from services.ingestion.bgm_library import list_tracks
+
+        tracks = list_tracks()
         featured = {"Memories": "Memories（案例）"}
         files_info = []
-        for mp3_file in sorted(mp3_files, key=lambda p: (p.stem not in featured, p.stem.lower())):
-            stem = mp3_file.stem
-            display = featured.get(stem) or stem.replace("_", " ").title()
+        for item in tracks:
+            name = featured.get(Path(item["filename"]).stem, item["name"])
             files_info.append({
-                "path": str(mp3_file).replace("\\", "/"),  # 统一使用正斜杠
-                "name": display,
+                "path": item["path"],
+                "name": name,
+                "url": item["url"],
+                "topic": item["topic"],
+                "enabled": item["enabled"],
             })
-        
-        return {
-            "success": True,
-            "count": len(files_info),
-            "files": files_info
-        }
+        return {"success": True, "count": len(files_info), "files": files_info}
     except Exception as e:
         logger.error(f"列出音乐文件失败：{e}")
         return {"success": False, "message": str(e), "files": []}
+
+
+@router.get("/api/bgm/library")
+async def get_bgm_library():
+    """返回内置与用户 BGM 曲目，供曲库页面和选曲控件共用。"""
+    try:
+        from services.ingestion.bgm_library import list_tracks
+
+        items = list_tracks()
+        return {"success": True, "count": len(items), "items": items}
+    except Exception as exc:
+        logger.error(f"读取 BGM 曲库失败：{exc}")
+        raise HTTPException(status_code=500, detail="读取 BGM 曲库失败") from exc
+
+
+@router.post("/api/bgm/library")
+async def upload_bgm_library(
+    audio: UploadFile = File(...),
+    name: str = Form(default=""),
+    topic: str = Form(default="general"),
+    enabled: str = Form(default="true"),
+):
+    """上传 MP3 到用户数据目录，并记录展示名、题材和自动配乐开关。"""
+    try:
+        content = await audio.read()
+        from services.ingestion.bgm_library import save_upload
+
+        item = save_upload(
+            audio.filename or "upload.mp3",
+            content,
+            name=name,
+            topic=topic,
+            enabled=str(enabled).strip().lower() not in {"0", "false", "off", "no"},
+        )
+        return {"success": True, "message": "BGM 添加成功", "item": item}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error(f"上传 BGM 失败：{exc}")
+        raise HTTPException(status_code=500, detail="上传 BGM 失败") from exc
 
 
 @router.get("/api/list-background-images")
@@ -522,59 +572,177 @@ async def upload_local_image(image: UploadFile = File(...)):
 _LOCAL_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".avi", ".mkv"}
 _LOCAL_VIDEO_MAX_BYTES = 200 * 1024 * 1024
 
+
 def _local_video_stream_upload_enabled() -> bool:
     value = os.getenv("AINEWS_LOCAL_VIDEO_STREAM_UPLOAD", "1").strip().lower()
     return value not in {"0", "false", "off", "no"}
 
-def _persist_local_upload_video(*, content: bytes, original_name: str, ext: str) -> dict[str, object]:
+
+def _persist_local_upload_video(
+    *,
+    content: bytes | None = None,
+    source: Path | None = None,
+    original_name: str,
+    ext: str,
+) -> dict[str, object]:
+    import shutil
     import uuid
+
     from src.utils.paths import path_relative_to_data, to_data_url_path
-    suffix = (ext or "").lower() if (ext or "").lower() in _LOCAL_VIDEO_EXTS else ".mp4"
+
+    suffix = (ext or "").lower()
+    if suffix not in _LOCAL_VIDEO_EXTS:
+        suffix = ".mp4"
     upload_dir = Config.DATA_DIR / "local_uploads" / datetime.now().strftime("%Y%m%d")
     upload_dir.mkdir(parents=True, exist_ok=True)
     file_path = upload_dir / f"{uuid.uuid4()}{suffix}"
-    file_path.write_bytes(content)
+    if source is not None:
+        shutil.copy2(source, file_path)
+    elif content is not None:
+        file_path.write_bytes(content)
+    else:
+        raise ValueError("content or source required")
     video_url_path = to_data_url_path(path_relative_to_data(file_path.resolve()))
-    return {"success": True, "message": "视频上传成功", "video_path": video_url_path, "image_path": video_url_path, "filename": original_name, "size": len(content)}
+    size = file_path.stat().st_size
+    return {
+        "success": True,
+        "message": "视频上传成功",
+        "video_path": video_url_path,
+        "image_path": video_url_path,
+        "filename": original_name,
+        "size": size,
+    }
 
-def _persist_local_upload_stream(*, source: BinaryIO, original_name: str, ext: str) -> dict[str, object]:
-    import os as _os
+
+def _persist_local_upload_stream(
+    *,
+    source: BinaryIO,
+    original_name: str,
+    ext: str,
+) -> dict[str, object]:
+    import os
     import uuid
+
     from src.utils.paths import path_relative_to_data, to_data_url_path
-    suffix = (ext or "").lower() if (ext or "").lower() in _LOCAL_VIDEO_EXTS else ".mp4"
+
+    suffix = (ext or "").lower()
+    if suffix not in _LOCAL_VIDEO_EXTS:
+        suffix = ".mp4"
     upload_dir = Config.DATA_DIR / "local_uploads" / datetime.now().strftime("%Y%m%d")
     upload_dir.mkdir(parents=True, exist_ok=True)
-    token = str(uuid.uuid4()); file_path = upload_dir / f"{token}{suffix}"; temp_path = upload_dir / f".{token}.part"; size = 0
+    token = str(uuid.uuid4())
+    file_path = upload_dir / f"{token}{suffix}"
+    temp_path = upload_dir / f".{token}.part"
+    size = 0
     try:
         with temp_path.open("xb") as destination:
             while True:
                 chunk = source.read(1024 * 1024)
-                if not chunk: break
+                if not chunk:
+                    break
                 size += len(chunk)
-                if size > _LOCAL_VIDEO_MAX_BYTES: raise HTTPException(status_code=400, detail="文件大小超过200MB限制")
+                if size > _LOCAL_VIDEO_MAX_BYTES:
+                    raise HTTPException(status_code=400, detail="文件大小超过200MB限制")
                 destination.write(chunk)
-        _os.replace(temp_path, file_path)
+        os.replace(temp_path, file_path)
         video_url_path = to_data_url_path(path_relative_to_data(file_path.resolve()))
-        return {"success": True, "message": "视频上传成功", "video_path": video_url_path, "image_path": video_url_path, "filename": original_name, "size": size}
+        return {
+            "success": True,
+            "message": "视频上传成功",
+            "video_path": video_url_path,
+            "image_path": video_url_path,
+            "filename": original_name,
+            "size": size,
+        }
     finally:
-        try: temp_path.unlink(missing_ok=True)
-        except OSError as exc: logger.warning("本地视频临时文件清理失败: {}", exc)
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("本地视频临时文件清理失败: {}", exc)
+
+
+def _store_local_upload_video(*, source: Path, original_name: str) -> dict[str, object]:
+    return _persist_local_upload_video(
+        source=source,
+        original_name=original_name or source.name,
+        ext=source.suffix,
+    )
+
+
+@router.post("/api/import-local-video-path")
+async def import_local_video_path(payload: dict):
+    """桌面壳选文件后按绝对路径复制到 data/local_uploads（Web 选文件仍走 multipart 上传）。"""
+    source_path = str(payload.get("source_path") or "").strip()
+    if not source_path:
+        raise HTTPException(status_code=400, detail="缺少 source_path")
+    source = Path(source_path).expanduser().resolve()
+    if not source.is_file():
+        raise HTTPException(status_code=400, detail=f"文件不存在: {source_path}")
+    if source.suffix.lower() not in _LOCAL_VIDEO_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="不支持的视频格式，请使用 MP4、WebM、MOV、AVI 或 MKV",
+        )
+    size = source.stat().st_size
+    if size > _LOCAL_VIDEO_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="文件大小超过200MB限制")
+    try:
+        result = await asyncio.to_thread(
+            _store_local_upload_video,
+            source=source,
+            original_name=source.name,
+        )
+        logger.info(f"本地视频路径导入成功: {source} -> {result.get('video_path')}")
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(f"本地视频路径导入失败: {exc}")
+        raise HTTPException(status_code=500, detail=f"导入失败: {exc}") from exc
+
 
 @router.post("/upload-local-video")
-async def upload_local_video(video: UploadFile = File(...)):
+def upload_local_video(video: UploadFile = File(...)):
     """上传单个本地视频文件（与主页本地上传共用目录）"""
     try:
-        allowed_types = {"video/mp4", "video/webm", "video/quicktime", "video/x-msvideo", "video/x-matroska"}
-        ext = Path(video.filename or "").suffix.lower()
+        allowed_types = {
+            "video/mp4",
+            "video/webm",
+            "video/quicktime",
+            "video/x-msvideo",
+            "video/x-matroska",
+        }
+        video_exts = _LOCAL_VIDEO_EXTS
         ct = (video.content_type or "").split(";")[0].strip().lower()
-        if ct not in allowed_types and not (ct in ("", "application/octet-stream") and ext in _LOCAL_VIDEO_EXTS):
-            raise HTTPException(status_code=400, detail="不支持的视频格式，请使用 MP4、WebM、MOV、AVI 或 MKV")
+        ext_ok = Path(video.filename or "").suffix.lower() in video_exts
+        if ct not in allowed_types and not (ct in ("", "application/octet-stream") and ext_ok):
+            raise HTTPException(
+                status_code=400,
+                detail="不支持的视频格式，请使用 MP4、WebM、MOV、AVI 或 MKV",
+            )
+
+        ext = Path(video.filename or "").suffix.lower()
+        original_name = video.filename or "video.mp4"
         if _local_video_stream_upload_enabled():
-            return await asyncio.to_thread(_persist_local_upload_stream, source=video.file, original_name=video.filename or "video.mp4", ext=ext)
-        content = await video.read()
-        if len(content) > _LOCAL_VIDEO_MAX_BYTES: raise HTTPException(status_code=400, detail="文件大小超过200MB限制")
-        return _persist_local_upload_video(content=content, original_name=video.filename or "video.mp4", ext=ext)
-    except HTTPException: raise
+            result = _persist_local_upload_stream(
+                source=video.file,
+                original_name=original_name,
+                ext=ext,
+            )
+        else:
+            content = video.file.read()
+            if len(content) > _LOCAL_VIDEO_MAX_BYTES:
+                raise HTTPException(status_code=400, detail="文件大小超过200MB限制")
+            result = _persist_local_upload_video(
+                content=content,
+                original_name=original_name,
+                ext=ext,
+            )
+        logger.info(f"本地视频上传成功: {video.filename} -> {result.get('video_path')}")
+        return result
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"本地视频上传失败: {e}")
         raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}") from e

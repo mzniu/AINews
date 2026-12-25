@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
+from services.wechat_channels_download.keystream import KeystreamUnavailableError
 from services.wechat_channels_download.resolver import normalize_share_url
 from services.wechat_channels_download.service import (
     WechatChannelsDownloadError,
@@ -63,7 +64,9 @@ async def resolve_wechat_channels_video(
     需要配置：
     - `WECHAT_CHANNELS_DOWNLOAD_API_KEY`：调用本接口的密钥
     - `TIKHUB_API_KEY`：上游视频号详情解析
-    - `WECHAT_CHANNELS_KEYSTREAM_API_URL`（推荐）：微信 WASM 密钥流服务，如 http://127.0.0.1:3000
+    - `WECHAT_CHANNELS_KEYSTREAM_MODE`（默认 `auto`）：`auto` 在配置了
+      `WECHAT_CHANNELS_KEYSTREAM_API_URL` 时走 sidecar，否则首次下载官方 WASM 到
+      `DATA_DIR/wechat-decrypt/` 并在本机无头 Chromium 生成密钥流
     """
     _require_service_api_key(key, x_api_key, authorization)
     try:
@@ -74,6 +77,8 @@ async def resolve_wechat_channels_video(
     base_url = str(request.base_url).rstrip("/")
     try:
         result = await asyncio.to_thread(resolve_to_download_link, share_url, request_base_url=base_url)
+    except KeystreamUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except WechatChannelsDownloadError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

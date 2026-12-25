@@ -1,0 +1,16 @@
+enabled: false
+schedule_cron: "0 8,14,20 * * *"
+request_timeout_sec: 30
+max_targets: 15
+retention_days: 30
+providers:
+  tikhub:
+    enabled: false
+    max_daily_calls: 60
+    max_daily_spend_usd: 1.0
+    estimated_unit_cost_usd: 0.01
+  anydata:
+    enabled: false
+    max_daily_calls: 60
+    max_daily_spend_usd: 1.0
+    estimated_unit_cost_usd: 0.02

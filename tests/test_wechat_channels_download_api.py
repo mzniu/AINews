@@ -62,6 +62,97 @@ def test_xor_decrypt_prefix():
     assert is_likely_mp4(out)
 
 
+def test_channel_radar_detail_download_uses_fresh_media_and_caches_only_safe_metadata(
+    monkeypatch, tmp_path
+):
+    from services.wechat_channels_download import service
+    from services.wechat_channels_download.tokens import DownloadToken
+
+    cache_dir = tmp_path / "radar-cache"
+    monkeypatch.setattr(service, "get_cache_dir", lambda: cache_dir)
+    monkeypatch.setattr(service, "_download_media", lambda url, **kwargs: b"encrypted-payload")
+    monkeypatch.setattr(
+        service,
+        "decrypt_wechat_channels_video",
+        lambda encrypted, decode_key: b"\x00\x00\x00\x18ftypmp42-decrypted",
+    )
+
+    path, meta = service.prepare_download_for_detail(
+        {
+            "id": "14941130915890399732",
+            "title": "sample clip",
+            "media": {
+                "full_url": "https://finder.video.qq.com/123/media.mp4?token=temporary",
+                "decode_key": "temporary-decode-key",
+                "cover_url": "https://mmvideo.qpic.cn/cover/1.jpg",
+            },
+        },
+        source_key="observation-123",
+    )
+
+    assert path.is_file()
+    assert path.read_bytes().startswith(b"\x00\x00\x00\x18ftypmp42")
+    assert meta["title"] == "sample clip"
+    assert meta["object_id"] == "14941130915890399732"
+    assert "decode_key" not in str(meta)
+    assert "temporary" not in str(meta)
+
+    cached = service.cached_download_link_for_source("observation-123")
+    assert cached is not None
+    assert cached["cached"] is True
+    assert cached["download_url"].startswith("/api/wechat-channels/files/")
+    token = cached["download_url"].rsplit("/", 1)[-1]
+    assert DownloadToken.decode(token).file_id == path.stem
+
+
+def test_channel_radar_detail_download_rejects_untrusted_media_host(monkeypatch, tmp_path):
+    from services.wechat_channels_download import service
+
+    monkeypatch.setattr(service, "get_cache_dir", lambda: tmp_path / "cache")
+    with pytest.raises(service.WechatChannelsDownloadError, match="受信任"):
+        service.prepare_download_for_detail(
+            {
+                "title": "sample clip",
+                "media": {
+                    "full_url": "https://127.0.0.1/metadata",
+                    "decode_key": "key",
+                },
+            },
+            source_key="observation-unsafe",
+        )
+
+
+def test_channel_radar_detail_download_upgrades_trusted_http_media_url(monkeypatch, tmp_path):
+    from services.wechat_channels_download import service
+
+    seen = {}
+    monkeypatch.setattr(service, "get_cache_dir", lambda: tmp_path / "cache")
+    monkeypatch.setattr(
+        service,
+        "_download_media",
+        lambda url, **kwargs: seen.update(url=url, validator=kwargs["url_validator"]) or b"encrypted",
+    )
+    monkeypatch.setattr(
+        service,
+        "decrypt_wechat_channels_video",
+        lambda encrypted, decode_key: b"\x00\x00\x00\x18ftypmp42-decrypted",
+    )
+
+    service.prepare_download_for_detail(
+        {
+            "title": "sample clip",
+            "media": {
+                "full_url": "http://finder.video.qq.com/123/media.mp4?token=temporary",
+                "decode_key": "temporary-decode-key",
+            },
+        },
+        source_key="observation-http-cdn",
+    )
+
+    assert seen["url"] == "https://finder.video.qq.com/123/media.mp4?token=temporary"
+    assert seen["validator"](seen["url"])
+
+
 def test_resolve_success_returns_download_url(client, monkeypatch, tmp_path):
     monkeypatch.setenv("TIKHUB_API_KEY", "tikhub-test")
 

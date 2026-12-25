@@ -16,7 +16,7 @@ from services.ingestion.db_retry import run_with_sqlite_retry, serialized_sqlite
 from services.ingestion.job_recovery import recover_stale_jobs
 from services.ingestion.orchestrator import IngestionOrchestrator
 from services.ingestion.registry import sync_sources_to_db
-from services.ingestion.settings import load_merged_ingestion_config
+from services.ingestion.settings import crawl_concurrency_limit, load_merged_ingestion_config
 from src.db.engine import get_session_factory, init_db
 from src.db.models.ingestion import IngestionJob, IngestionSource
 from src.utils.config import Config
@@ -67,6 +67,8 @@ def build_ingestion_worker_status(
     embedded_worker: "IngestionWorker | None",
     media_pending_count: int | None = None,
     media_running_count: int | None = None,
+    crawl_pending_count: int | None = None,
+    crawl_running_count: int | None = None,
 ) -> dict:
     mode = get_ingestion_worker_mode()
     heartbeat_age_sec = read_heartbeat_age_seconds()
@@ -95,11 +97,16 @@ def build_ingestion_worker_status(
         "heartbeat_age_sec": heartbeat_age_sec,
         "poll_interval_sec": poll_interval_sec,
         "restart_supported": mode == "embedded",
+        "crawl_concurrency": crawl_concurrency_limit(load_merged_ingestion_config()),
     }
     if media_pending_count is not None:
         payload["media_pending_count"] = media_pending_count
     if media_running_count is not None:
         payload["media_running_count"] = media_running_count
+    if crawl_pending_count is not None:
+        payload["crawl_pending_count"] = crawl_pending_count
+    if crawl_running_count is not None:
+        payload["crawl_running_count"] = crawl_running_count
     return payload
 
 
@@ -131,7 +138,7 @@ def restart_embedded_ingestion_worker(app) -> dict:
     return {
         "success": True,
         "restarted": True,
-        "message": "出片 Worker 已重启",
+        "message": "抓取与出片 Worker 已重启",
         **status,
     }
 
@@ -142,7 +149,11 @@ class IngestionWorker:
         if not embedded:
             init_db()
         self.session_factory = get_session_factory()
-        self._poll_lock = threading.Lock()
+        self._media_lock = threading.Lock()
+        self._crawl_slots_lock = threading.Lock()
+        self._crawl_slots: set[object] = set()
+        self._crawl_threads: set[threading.Thread] = set()
+        self._next_slot = 0
         self._last_stale_recover_at = 0.0
         scheduler_cls = BackgroundScheduler if embedded else BlockingScheduler
         self.scheduler = scheduler_cls(timezone="Asia/Shanghai")
@@ -197,6 +208,32 @@ class IngestionWorker:
         )
         logger.info(f"Registered hot radar refresh: {cron}")
 
+    def _register_image_intake_backfill(self) -> None:
+        from apscheduler.triggers.interval import IntervalTrigger
+
+        self.scheduler.add_job(
+            self._backfill_image_intake,
+            IntervalTrigger(seconds=10),
+            id="image_intake_backfill",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Registered image intake backfill: 10s")
+
+    def _backfill_image_intake(self) -> None:
+        from services.ingestion.image_intake_backfill import backfill_unscored_images
+
+        try:
+            with self.session_factory() as session:
+                screened = backfill_unscored_images(session, limit=40)
+                if not screened:
+                    return
+                session.commit()
+                logger.info(f"Image intake backfill screened {screened} image(s)")
+        except Exception as exc:
+            logger.warning(f"Image intake backfill failed: {exc}")
+
     def _register_knowledge_graph_schedule(self) -> None:
         from apscheduler.triggers.interval import IntervalTrigger
 
@@ -208,6 +245,60 @@ class IngestionWorker:
             max_instances=1,
         )
         logger.info("Registered knowledge graph tick: 30s")
+
+    def _register_channel_radar_jobs(self) -> None:
+        from apscheduler.triggers.cron import CronTrigger
+        from apscheduler.triggers.interval import IntervalTrigger
+
+        from services.channel_radar.settings import load_config
+
+        cfg = load_config()
+        if cfg.get("enabled"):
+            cron = str(cfg.get("schedule_cron") or "0 8,14,20 * * *")
+            self.scheduler.add_job(
+                self._schedule_channel_radar,
+                CronTrigger.from_crontab(cron, timezone="Asia/Shanghai"),
+                id="channel_radar_schedule",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+        self.scheduler.add_job(
+            self._process_channel_radar_queue,
+            IntervalTrigger(seconds=5),
+            id="channel_radar_queue",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+
+    def _schedule_channel_radar(self) -> None:
+        from services.channel_radar.service import enqueue_scheduled_runs
+
+        try:
+            with self.session_factory() as session:
+                result = enqueue_scheduled_runs(session)
+                session.commit()
+            logger.info("Channel radar scheduled {} probe(s)", result.get("queued_count", 0))
+        except Exception as exc:
+            logger.warning("Channel radar schedule failed: {}", exc)
+
+    def _process_channel_radar_queue(self) -> None:
+        from services.channel_radar.service import process_one_pending_run, purge_expired
+
+        try:
+            processed = process_one_pending_run(self.session_factory)
+            if processed:
+                logger.info("Processed one channel radar probe")
+            now = time.monotonic()
+            if now - getattr(self, "_last_channel_radar_cleanup_at", 0.0) >= 86400:
+                with self.session_factory() as session:
+                    removed = purge_expired(session)
+                self._last_channel_radar_cleanup_at = now
+                if removed:
+                    logger.info("Removed {} expired channel radar run(s)", removed)
+        except Exception as exc:
+            logger.warning("Channel radar queue processing failed: {}", exc)
 
     def _tick_knowledge_graph(self) -> None:
         from services.knowledge_graph.jobs import process_one_extraction, production_extract_complete
@@ -244,13 +335,19 @@ class IngestionWorker:
         if not self.scheduler.running:
             return
         for job in list(self.scheduler.get_jobs()):
-            if job.id.startswith("schedule_") or job.id in {"hot_radar_refresh", "knowledge_graph_tick"}:
+            if job.id.startswith("schedule_") or job.id in {
+                "hot_radar_refresh",
+                "knowledge_graph_tick",
+                "image_intake_backfill",
+            } or job.id.startswith("channel_radar_"):
                 self.scheduler.remove_job(job.id)
         with self.session_factory() as session:
             sync_sources_to_db(session)
             self._register_schedules(session)
         self._register_hot_radar_schedule()
         self._register_knowledge_graph_schedule()
+        self._register_image_intake_backfill()
+        self._register_channel_radar_jobs()
         self._register_poll_job()
         self._touch_heartbeat()
         logger.info("Ingestion worker schedules refreshed")
@@ -267,6 +364,8 @@ class IngestionWorker:
             self._register_schedules(session)
         self._register_hot_radar_schedule()
         self._register_knowledge_graph_schedule()
+        self._register_image_intake_backfill()
+        self._register_channel_radar_jobs()
         self._register_poll_job()
         self.scheduler.start()
         _embedded_instance = self
@@ -292,6 +391,8 @@ class IngestionWorker:
             self._register_schedules(session)
         self._register_hot_radar_schedule()
         self._register_knowledge_graph_schedule()
+        self._register_image_intake_backfill()
+        self._register_channel_radar_jobs()
         self._register_poll_job()
         logger.info("Ingestion worker started (separate process)")
         try:
@@ -361,21 +462,61 @@ class IngestionWorker:
             logger.warning(f"Scheduled enqueue failed for {source_id}: {exc}")
 
     def poll_jobs(self) -> None:
-        """Fast scheduler tick: heartbeat + kick off background work if idle."""
+        """Scheduler tick: enqueue due sources, then top up media and crawl pumps."""
         self._touch_heartbeat()
         self._consume_schedule_reload_flag()
         self._enqueue_due_sources()
-        if not self._poll_lock.acquire(blocking=False):
+        self._ensure_media_pump()
+        self._ensure_crawl_pumps()
+
+    def _crawl_limit(self) -> int:
+        return crawl_concurrency_limit(load_merged_ingestion_config())
+
+    def _pending_crawl_count(self) -> int:
+        with self.session_factory() as session:
+            return int(session.query(IngestionJob).filter(IngestionJob.status == "pending").count())
+
+    def _ensure_media_pump(self) -> None:
+        if not self._media_lock.acquire(blocking=False):
             return
 
         def _run() -> None:
             try:
                 self._poll_media_jobs()
+            finally:
+                self._media_lock.release()
+
+        threading.Thread(target=_run, daemon=True, name="ingestion-media").start()
+
+    def _ensure_crawl_pumps(self) -> None:
+        pending = self._pending_crawl_count()
+        limit = self._crawl_limit()
+        with self._crawl_slots_lock:
+            room = max(0, limit - len(self._crawl_slots))
+        to_start = min(room, pending)
+        for _ in range(to_start):
+            self._start_crawl_slot()
+
+    def _start_crawl_slot(self) -> None:
+        with self._crawl_slots_lock:
+            if len(self._crawl_slots) >= self._crawl_limit():
+                return
+            self._next_slot += 1
+            slot = self._next_slot
+            self._crawl_slots.add(slot)
+
+        def _run() -> None:
+            try:
                 self._process_next_ingestion_job()
             finally:
-                self._poll_lock.release()
+                with self._crawl_slots_lock:
+                    self._crawl_slots.discard(slot)
+                    self._crawl_threads.discard(threading.current_thread())
 
-        threading.Thread(target=_run, daemon=True, name="ingestion-poll").start()
+        thread = threading.Thread(target=_run, daemon=True, name=f"ingestion-crawl-{slot}")
+        with self._crawl_slots_lock:
+            self._crawl_threads.add(thread)
+        thread.start()
 
     def _maybe_recover_stale_jobs(self, session: Session) -> None:
         """Avoid stale recovery writes on every poll tick (reduces SQLite lock storms)."""
@@ -435,6 +576,8 @@ class IngestionWorker:
                         )
                         job.status = "failed" if failed else "succeeded"
                         job.finished_at = datetime.utcnow()
+                        if not failed:
+                            job.error_message = None
                         if failed:
                             errors = stats.get("errors") or []
                             if errors and isinstance(errors[0], dict):

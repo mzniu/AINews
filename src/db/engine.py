@@ -53,8 +53,8 @@ def _engine_kwargs(url: str | URL) -> dict[str, Any]:
         "pool_pre_ping": True,
     }
     if not is_sqlite_url(parsed):
-        kwargs["pool_size"] = int(os.getenv("DATABASE_POOL_SIZE", "5"))
-        kwargs["max_overflow"] = int(os.getenv("DATABASE_MAX_OVERFLOW", "10"))
+        kwargs["pool_size"] = int(os.getenv("DATABASE_POOL_SIZE", "20"))
+        kwargs["max_overflow"] = int(os.getenv("DATABASE_MAX_OVERFLOW", "20"))
     return kwargs
 
 
@@ -104,6 +104,7 @@ def _ensure_sqlite_columns(engine) -> None:
             "view_count": "INTEGER",
             "score_total": "REAL",
             "score_grade": "VARCHAR(8)",
+            "editorial_score_total": "REAL",
             "score_breakdown_json": "TEXT",
             "score_comment": "TEXT",
             "scored_at": "DATETIME",
@@ -313,11 +314,18 @@ def init_db(database_url: str | None = None) -> None:
     import src.db.models.knowledge_graph  # noqa: F401 — register ORM tables
     import src.db.models.premium_video  # noqa: F401 — register ORM tables
     import src.db.models.media_agent  # noqa: F401 — register ORM tables
+    import src.db.models.channel_radar  # noqa: F401 — register ORM tables
 
     _engine = create_app_engine(database_url)
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False)
     Base.metadata.create_all(_engine)
     _ensure_sqlite_columns(_engine)
+    if not is_sqlite_url(_engine.url):
+        with _engine.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE ingested_articles "
+                "ADD COLUMN IF NOT EXISTS editorial_score_total DOUBLE PRECISION"
+            ))
     from src.db.article_image_schema import ensure_article_image_hash_columns
     from src.db.crawl_heartbeat_schema import ensure_crawl_heartbeat_columns
     from src.db.image_search_schema import ensure_image_search_columns
@@ -334,6 +342,9 @@ def init_db(database_url: str | None = None) -> None:
     from src.db.channels_schema import ensure_channels_columns
 
     ensure_channels_columns(_engine)
+    from src.db.channel_radar_schema import ensure_channel_radar_columns
+
+    ensure_channel_radar_columns(_engine)
     if is_sqlite_url(_engine.url):
         from src.db.performance_indexes import ensure_sqlite_performance_indexes
         from loguru import logger

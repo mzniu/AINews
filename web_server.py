@@ -47,9 +47,13 @@ load_runtime_dotenv()
 ensure_runtime_dirs()
 
 # 统一日志配置（须在路由导入前，避免多 handler / 多进程抢同一日志文件）
-from src.utils.logger import configure_logging, logger
+from src.utils.logger import configure_logging, logger, uvicorn_log_config
 
 configure_logging()
+
+from src.utils.playwright_driver import install_playwright_windows_path_fix
+
+install_playwright_windows_path_fix()
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -88,6 +92,7 @@ from api.routes.viral_ref_routes import router as viral_ref_router
 from api.routes.knowledge_graph_routes import router as knowledge_graph_router
 from api.routes.premium_video_routes import router as premium_video_router
 from api.routes.media_agent_routes import router as media_agent_router
+from api.routes.channel_radar_routes import router as channel_radar_router
 from src.utils.config import Config
 from src.utils.uvicorn_workers import effective_uvicorn_workers
 from src.utils.performance_metrics import PerformanceMetricsMiddleware
@@ -177,6 +182,7 @@ app.include_router(viral_ref_router)
 app.include_router(knowledge_graph_router)
 app.include_router(premium_video_router)
 app.include_router(media_agent_router)
+app.include_router(channel_radar_router)
 # main_routes 放在最后，避免被其他路由覆盖，并添加 API 前缀
 logger.info("main_router: {}", main_router)
 app.include_router(main_router)
@@ -259,6 +265,18 @@ def on_startup():
     else:
         logger.info("Ingestion worker 未内嵌，请运行 python -m services.ingestion.worker")
 
+    import threading
+
+    def _warm_lama() -> None:
+        try:
+            from services.watermark_inpaint import warm_resident_lama
+
+            warm_resident_lama()
+        except Exception:
+            logger.exception("LaMa 启动预加载失败")
+
+    threading.Thread(target=_warm_lama, name="lama-resident", daemon=True).start()
+
 
 @app.on_event("shutdown")
 def on_shutdown():
@@ -306,6 +324,7 @@ if __name__ == "__main__":
             port=port,
             workers=workers,
             log_level="info",
+            log_config=uvicorn_log_config(),
         )
     else:
-        uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")
+        uvicorn.run(app, host="0.0.0.0", port=port, log_level="info", log_config=uvicorn_log_config())

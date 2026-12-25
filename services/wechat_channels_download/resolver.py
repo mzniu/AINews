@@ -99,7 +99,21 @@ def _extract_media(payload: dict[str, Any]) -> ResolvedMedia:
     if not decode_key:
         raise WechatChannelsResolveError("解析结果缺少 decode_key，无法解密视频")
 
-    cover_url = _pick_str(media.get("cover_url"), media.get("thumb_url"), media.get("full_cover_url")) or None
+    cover_url = _pick_str(
+        media.get("cover_url"),
+        media.get("coverUrl"),
+        media.get("cover_img_url"),
+        media.get("coverImgUrl"),
+        media.get("thumb_url"),
+        media.get("full_cover_url"),
+        media.get("fullCoverUrl"),
+        data.get("cover_url"),
+        data.get("cover_img_url"),
+        data.get("thumb_url"),
+        (data.get("object_desc") or {}).get("cover_url") if isinstance(data.get("object_desc"), dict) else "",
+        (data.get("object_desc") or {}).get("cover_img_url") if isinstance(data.get("object_desc"), dict) else "",
+        (data.get("object_desc") or {}).get("thumb_url") if isinstance(data.get("object_desc"), dict) else "",
+    ) or None
     object_id = _pick_str(data.get("id"), data.get("object_id"), payload.get("object_id")) or None
 
     return ResolvedMedia(
