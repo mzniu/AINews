@@ -1,7 +1,5 @@
 (function (global) {
     const API_BASE = '/api/publishing';
-    const cache = new Map();
-    const CACHE_MS = 60000;
 
     let modalEl = null;
     let previousFocus = null;
@@ -19,10 +17,6 @@
         const p = String(path || '').trim();
         if (!p) return '';
         return p.startsWith('/') ? p : `/${p}`;
-    }
-
-    function cacheKey(kind, id) {
-        return `${kind}:${id}`;
     }
 
     function ensureModal() {
@@ -284,21 +278,12 @@
     }
 
     async function fetchPreview(kind, id) {
-        if (kind === 'candidate') {
-            cache.delete(cacheKey(kind, id));
-        }
-        const key = cacheKey(kind, id);
-        const hit = cache.get(key);
-        if (hit && Date.now() - hit.ts < CACHE_MS) {
-            return hit.data;
-        }
         const path = kind === 'candidate' ? `preview/candidate/${id}` : `preview/job/${id}`;
         const res = await fetch(`${API_BASE}/${path}`);
         const data = await res.json();
         if (!res.ok || !data.success) {
             throw new Error(data.detail || '加载失败');
         }
-        cache.set(key, { ts: Date.now(), data: data.preview });
         return data.preview;
     }
 

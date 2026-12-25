@@ -28,13 +28,17 @@
     }
 
     async function checkHealth() {
-        const resp = await fetch('/api/publishing/health');
-        const data = await resp.json();
         const banner = document.getElementById('workerBanner');
         if (!banner) return;
-        banner.hidden = !!data.worker_reachable;
-        if (!data.worker_reachable && data.worker_mode === 'embedded') {
-            banner.textContent = '⚠️ 内嵌发布 worker 未就绪，请重启 web_server 或查看日志。';
+        try {
+            const resp = await fetch('/api/publishing/health');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            banner.hidden = !!data.worker_reachable;
+            if (!data.worker_reachable && data.worker_mode === 'embedded') {
+                banner.textContent = '⚠️ 内嵌发布 worker 未就绪，请重启 web_server 或查看日志。';
+            }
+        } catch (_err) {
         }
     }
 
@@ -71,6 +75,7 @@
             const badge = a.can_publish
                 ? '<span class="badge badge-publish">可发布</span>'
                 : '<span class="badge badge-account">仅账号</span>';
+            const commentHref = `/api/publishing/accounts/${encodeURIComponent(a.id)}/comments/open`;
             return `
                 <div class="account-card" id="account-card-${a.id}">
                     <div><strong>${esc(a.nickname || platformName(a.platform))}</strong>${badge}</div>
@@ -81,6 +86,7 @@
                     <div class="account-actions">
                         <button type="button" class="btn-secondary btn" data-action="check" data-id="${a.id}">检查状态</button>
                         <button type="button" class="btn-secondary btn" data-action="refresh" data-id="${a.id}" data-platform="${esc(a.platform)}">重新登录</button>
+                        <a class="btn-secondary btn" href="${esc(commentHref)}" target="_blank" rel="noopener">打开评论管理</a>
                         <button type="button" class="btn-secondary btn" data-action="delete" data-id="${a.id}">删除</button>
                     </div>
                 </div>`;

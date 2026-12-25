@@ -15,7 +15,9 @@ from services.publishing.browser_lock import break_stale_browser_lock
 from services.publishing.job_recovery import (
     has_active_publish_job,
     has_pending_qr_login,
+    has_publish_job_due_within,
     recover_interrupted_publish_jobs,
+    recover_stale_comment_reply_runs,
     recover_stale_publish_jobs,
     recover_stale_qr_sessions,
 )
@@ -27,6 +29,7 @@ from src.utils.config import Config
 
 HEARTBEAT_PATH = Config.DATA_DIR / "publish" / "worker_heartbeat"
 ACTIVE_QR = ("pending", "processing")
+COMMENT_REPLY_PUBLISH_PRIORITY_MINUTES = 20
 
 # Set by web_server when PUBLISH_WORKER_MODE=embedded
 _embedded_instance: "PublishWorker | None" = None
@@ -174,6 +177,12 @@ class PublishWorker:
     def _recover_on_worker_start(self) -> None:
         with self.session_factory() as session:
             n = recover_interrupted_publish_jobs(session)
+            stale_scans = recover_stale_comment_reply_runs(session)
+            if stale_scans:
+                logger.warning(
+                    "Marked {} interrupted comment reply scan(s) failed after worker restart",
+                    stale_scans,
+                )
             if n:
                 logger.warning(
                     "Recovered {} interrupted publish job(s) (uploading → pending after restart)",
@@ -314,12 +323,20 @@ class PublishWorker:
 
         def _run() -> None:
             try:
-                from services.publishing.job_recovery import has_active_publish_job
                 from services.publishing.comment_reply.orchestrator import CommentReplyOrchestrator
 
                 with self.session_factory() as session:
                     if has_active_publish_job(session):
                         logger.info("Skip comment reply scan: publish job in progress")
+                        return
+                    if has_publish_job_due_within(
+                        session,
+                        minutes=COMMENT_REPLY_PUBLISH_PRIORITY_MINUTES,
+                    ):
+                        logger.info(
+                            "Skip comment reply scan: publish job due within {} minutes",
+                            COMMENT_REPLY_PUBLISH_PRIORITY_MINUTES,
+                        )
                         return
                 result = CommentReplyOrchestrator(self.session_factory).run_scheduled_cycle()
                 if result is None:

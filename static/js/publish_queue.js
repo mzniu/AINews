@@ -259,6 +259,7 @@
         if (!banner) return;
         try {
             const resp = await fetch('/api/publishing/health');
+            if (!resp.ok) return;
             const data = await resp.json();
             banner.hidden = !!data.worker_reachable;
         } catch (_err) {

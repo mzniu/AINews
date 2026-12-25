@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from services.publishing.registry import load_publishing_yaml
-from src.db.models.publishing import PublishJob, QrLoginSession
+from src.db.models.publishing import CommentReplyRun, PublishJob, QrLoginSession
 
 ACTIVE_QR_STATUSES = ("pending", "processing", "waiting_scan", "scanned")
 
@@ -56,6 +57,23 @@ def has_active_publish_job(session: Session) -> bool:
     )
 
 
+def has_publish_job_due_within(session: Session, *, minutes: int = 20) -> bool:
+    """Return whether a pending job is due now or inside the priority window."""
+    due_before = datetime.utcnow() + timedelta(minutes=minutes)
+    return (
+        session.query(PublishJob.id)
+        .filter_by(status="pending")
+        .filter(
+            or_(
+                PublishJob.scheduled_at.is_(None),
+                PublishJob.scheduled_at <= due_before,
+            )
+        )
+        .first()
+        is not None
+    )
+
+
 def recover_interrupted_publish_jobs(session: Session) -> int:
     """Worker startup: prior process died mid-upload; re-queue instead of blocking the serial queue."""
     updated = 0
@@ -67,6 +85,32 @@ def recover_interrupted_publish_jobs(session: Session) -> int:
     if updated:
         session.commit()
     return updated
+
+
+def recover_stale_comment_reply_runs(
+    session: Session,
+    *,
+    stale_minutes: int = 60,
+) -> int:
+    """Mark comment scans left running by a stopped worker as interrupted."""
+    now = datetime.utcnow()
+    cutoff = now - timedelta(minutes=stale_minutes)
+    runs = (
+        session.query(CommentReplyRun)
+        .filter(CommentReplyRun.status == "running")
+        .filter(
+            (CommentReplyRun.started_at.is_(None))
+            | (CommentReplyRun.started_at <= cutoff)
+        )
+        .all()
+    )
+    for run in runs:
+        run.status = "failed"
+        run.finished_at = now
+        run.error_summary = run.error_summary or "评论扫描在工作进程重启前未完成"
+    if runs:
+        session.commit()
+    return len(runs)
 
 
 def recover_stale_publish_jobs(

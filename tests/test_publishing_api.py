@@ -35,6 +35,73 @@ def test_list_platforms(client):
     assert wechat["capabilities"]["video_publish"] is True
 
 
+def test_comment_inbox_can_filter_by_publisher_account(client):
+    from src.db.engine import get_session_factory
+    from src.db.models.publishing import CommentInbox, PublisherAccount
+
+    with get_session_factory()() as session:
+        session.add_all(
+            [
+                PublisherAccount(
+                    id="comment-acc1",
+                    platform="douyin",
+                    nickname="抖音账号",
+                    platform_uid="comment-uid1",
+                    session_path="data/publish/sessions/comment-acc1.enc",
+                ),
+                PublisherAccount(
+                    id="comment-acc2",
+                    platform="kuaishou",
+                    nickname="快手账号",
+                    platform_uid="comment-uid2",
+                    session_path="data/publish/sessions/comment-acc2.enc",
+                ),
+            ]
+        )
+        session.flush()
+        session.add_all(
+            [
+                CommentInbox(
+                    id="comment-row-1",
+                    account_id="comment-acc1",
+                    platform="douyin",
+                    platform_post_id="post-1",
+                    platform_comment_id="platform-comment-1",
+                    content="账号一待审核评论",
+                    status="pending_approval",
+                ),
+                CommentInbox(
+                    id="comment-row-2",
+                    account_id="comment-acc1",
+                    platform="douyin",
+                    platform_post_id="post-2",
+                    platform_comment_id="platform-comment-2",
+                    content="账号一已回复评论",
+                    status="replied",
+                ),
+                CommentInbox(
+                    id="comment-row-3",
+                    account_id="comment-acc2",
+                    platform="kuaishou",
+                    platform_post_id="post-3",
+                    platform_comment_id="platform-comment-3",
+                    content="账号二待审核评论",
+                    status="pending_approval",
+                ),
+            ]
+        )
+        session.commit()
+
+    response = client.get(
+        "/api/publishing/comment-inbox?account_id=comment-acc1&limit=10"
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 2
+    assert {item["account_id"] for item in data["items"]} == {"comment-acc1"}
+
+
 def test_qr_start_rejects_unknown_platform(client):
     resp = client.post(
         "/api/publishing/accounts/qr-start",

@@ -1,6 +1,7 @@
-"""Map AI summary draft fields to publish payload."""
+"""Map generated video and poster copy fields to publishing payloads."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +18,7 @@ class PublishDraftMetadata:
     tags: list[str] = field(default_factory=list)
     tags_text: str = ""
     first_comment: str = ""
+    publish_caption: str = ""
 
 
 def normalize_wechat_title(main_line1: str, *, max_title_length: int = 16) -> str:
@@ -47,6 +49,14 @@ def _tags_description_line(draft: PublishDraftMetadata) -> str:
 
 
 def build_wechat_description(draft: PublishDraftMetadata) -> str:
+    if draft.publish_caption.strip():
+        caption = re.sub(
+            r"(?:\s*#[^\s#，。！？!?]+)+\s*$",
+            "",
+            draft.publish_caption.strip(),
+        ).strip()
+        tags = _tags_description_line(draft)
+        return "\n".join(part for part in (caption, tags) if part)
     parts = [
         (draft.sub_title or "").strip(),
         (draft.main_line2 or "").strip(),
@@ -102,7 +112,15 @@ def draft_from_video_draft(data: dict[str, Any]) -> PublishDraftMetadata:
         tags=tags_list,
         tags_text=tags_text,
         first_comment=str(data.get("first_comment") or "").strip(),
+        publish_caption=_poster_publish_caption(data),
     )
+
+
+def _poster_publish_caption(data: dict[str, Any]) -> str:
+    poster_copy = data.get("poster_copy")
+    if not isinstance(poster_copy, dict) or poster_copy.get("manual_edit"):
+        return ""
+    return str(poster_copy.get("publish_caption") or "").strip()
 
 
 def draft_to_publish_fields(

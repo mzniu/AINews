@@ -1,5 +1,31 @@
 /** 评论管理：观众评论扫描、回复与收件箱 */
 (function () {
+    function getAccountFilter() {
+        return new URLSearchParams(window.location.search).get('account_id') || '';
+    }
+
+    async function loadCommentAccountContext() {
+        const accountId = getAccountFilter();
+        const context = document.getElementById('commentAccountContext');
+        const name = document.getElementById('commentAccountName');
+        if (!accountId || !context || !name) return;
+
+        context.hidden = false;
+        name.textContent = '当前账号评论：加载中';
+        try {
+            const resp = await fetch('/api/publishing/accounts');
+            const data = await resp.json();
+            const account = (data.accounts || []).find((item) => item.id === accountId);
+            const displayName = account?.nickname || account?.platform_display_name || account?.platform || accountId;
+            const platformName = account?.platform_display_name || account?.platform;
+            name.textContent = platformName && platformName !== displayName
+                ? `当前账号评论：${displayName}（${platformName}）`
+                : `当前账号评论：${displayName}`;
+        } catch (_err) {
+            name.textContent = `当前账号评论：${accountId}`;
+        }
+    }
+
     function esc(text) {
         return String(text ?? '')
             .replace(/&/g, '&amp;')
@@ -76,10 +102,14 @@
     async function loadCommentInbox() {
         const tbody = document.getElementById('commentInboxTable');
         if (!tbody) return;
-        const status = document.getElementById('commentInboxStatus')?.value || 'replied';
-        const query = status ? `?status=${encodeURIComponent(status)}&limit=50` : '?limit=50';
+        const statusSelect = document.getElementById('commentInboxStatus');
+        const status = statusSelect ? statusSelect.value : 'replied';
+        const params = new URLSearchParams({ limit: '50' });
+        const accountId = getAccountFilter();
+        if (status) params.set('status', status);
+        if (accountId) params.set('account_id', accountId);
         try {
-            const resp = await fetch(`/api/publishing/comment-inbox${query}`);
+            const resp = await fetch(`/api/publishing/comment-inbox?${params.toString()}`);
             const raw = await resp.text();
             let data;
             try {
@@ -220,6 +250,12 @@
     function initCommentInboxPage() {
         if (!document.getElementById('commentInboxTable')) return;
 
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('account_id') && !params.has('status')) {
+            const statusSelect = document.getElementById('commentInboxStatus');
+            if (statusSelect) statusSelect.value = '';
+        }
+
         document.getElementById('commentReplyEnabled')?.addEventListener('change', async (event) => {
             const enabled = event.target.checked;
             try {
@@ -273,6 +309,7 @@
 
         loadCommentReplySettings();
         loadCommentReplyRuns();
+        loadCommentAccountContext();
         loadCommentInbox();
     }
 

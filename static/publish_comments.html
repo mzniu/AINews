@@ -12,7 +12,7 @@
     <script src="/static/js/shared/desktop_window.js?v=20260911c" defer></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
-    <script src="/static/js/publish_comments.js?v=20260914b" defer></script>
+    <script src="/static/js/publish_comments.js?v=20261224-account-filter" defer></script>
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -22,6 +22,10 @@
             <div>
                 <h1>评论管理</h1>
                 <p class="comments-lead">扫描各平台观众评论，生成并发送回复。</p>
+                <p id="commentAccountContext" class="hint" hidden>
+                    <span id="commentAccountName"></span>
+                    <a class="btn btn-soft btn-sm" href="/publish-comments">查看全部账号</a>
+                </p>
             </div>
             <div class="comments-header-actions">
                 <a class="btn btn-soft" href="/publish-center">发布中心</a>

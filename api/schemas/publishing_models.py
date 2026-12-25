@@ -254,6 +254,11 @@ class CandidateListItem(BaseModel):
     action: str
     recommended_action: str
     priority: float = 0.0
+    editorial_priority: Optional[float] = None
+    industry_total: Optional[float] = None
+    viral_total: Optional[float] = None
+    editorial_total: Optional[float] = None
+    editorial_fit: Optional[dict] = None
     reasons: List[str] = Field(default_factory=list)
     status: str
     evaluated_at: Optional[datetime] = None

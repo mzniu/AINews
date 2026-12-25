@@ -12,7 +12,8 @@ import cv2
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loguru import logger
 from fastapi.responses import Response
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import func
+from sqlalchemy.exc import OperationalError, TimeoutError as SATimeoutError
 from sqlalchemy.orm import Session
 
 from services.ingestion.db_retry import is_sqlite_locked, serialized_sqlite_write
@@ -61,7 +62,9 @@ from services.publishing.registry import (
     PlatformNotFoundError,
     get_platform_config,
     list_platforms,
+    platform_configs_by_id,
 )
+from services.publishing import registry as publishing_registry
 from src.db.engine import get_session_factory
 from src.db.models.ingestion import IngestedArticle
 from src.db.models.publishing import (
@@ -75,14 +78,6 @@ from src.db.models.publishing import (
 )
 from src.utils.config import Config
 from src.utils.paths import resolve_data_path
-from services.publishing.registry import (
-    PlatformDisabledError,
-    PlatformNotFoundError,
-    get_platform_config,
-    list_platforms,
-    platform_configs_by_id,
-)
-from services.publishing import registry as publishing_registry
 
 router = APIRouter(prefix="/api/publishing", tags=["publishing"])
 
@@ -709,10 +704,13 @@ async def regenerate_comment_replies_route():
 @router.get("/comment-inbox", response_model=CommentInboxListResponse)
 def list_comment_inbox(
     status: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
 ):
     query = db.query(CommentInbox).order_by(CommentInbox.created_at.desc())
+    if account_id:
+        query = query.filter(CommentInbox.account_id == account_id)
     if status:
         query = query.filter(CommentInbox.status == status)
     total = query.count()
@@ -747,6 +745,24 @@ def list_comment_inbox(
         for row in rows
     ]
     return CommentInboxListResponse(items=items, total=total)
+
+
+@router.get("/accounts/{account_id}/comments/open")
+def open_account_comments(account_id: str, db: Session = Depends(get_db)):
+    """Redirect Chrome to the platform comment page using this account session."""
+    from fastapi.responses import RedirectResponse
+
+    account = db.get(PublisherAccount, account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    destinations = {
+        "wechat_channels": "https://channels.weixin.qq.com/platform/interaction/comment",
+        "kuaishou": "https://cp.kuaishou.com/article/comment",
+    }
+    destination = destinations.get(account.platform)
+    if not destination:
+        raise HTTPException(status_code=400, detail="该平台暂不支持直接打开评论管理页")
+    return RedirectResponse(destination)
 
 
 @router.post("/comment-inbox/{inbox_id}/approve")
@@ -1073,32 +1089,64 @@ async def trigger_metrics_sync():
     }
 
 
+def _worker_reachable(request: Request, mode: str) -> bool:
+    embedded_worker = getattr(request.app.state, "publish_worker", None)
+    if mode == "embedded" and embedded_worker is not None and embedded_worker.scheduler.running:
+        return True
+    if HEARTBEAT_PATH.exists():
+        age = time.time() - HEARTBEAT_PATH.stat().st_mtime
+        return age < 90
+    return False
+
+
+def _pool_is_saturated() -> bool:
+    from src.db.engine import get_engine
+
+    pool = get_engine().pool
+    checked = getattr(pool, "checkedout", None)
+    size = getattr(pool, "size", None)
+    if not callable(checked) or not callable(size):
+        return False
+    max_overflow = int(getattr(pool, "_max_overflow", 0) or 0)
+    return checked() >= size() + max_overflow
+
+
+def _pending_publish_stats(db: Session) -> tuple[int, float | None]:
+    pending_count, oldest = (
+        db.query(func.count(PublishJob.id), func.min(PublishJob.created_at))
+        .filter(PublishJob.status == "pending")
+        .one()
+    )
+    oldest_seconds = None
+    if oldest is not None:
+        now = datetime.now(oldest.tzinfo) if getattr(oldest, "tzinfo", None) else datetime.utcnow()
+        oldest_seconds = max(0.0, (now - oldest).total_seconds())
+    return int(pending_count or 0), oldest_seconds
+
+
 @router.get("/health", response_model=PublishingHealthResponse)
-async def publishing_health(request: Request, db: Session = Depends(get_db)):
+def publishing_health(request: Request, db: Session = Depends(get_db)):
     from services.publishing.worker import get_publish_worker_mode
 
     mode = get_publish_worker_mode()
-    worker_reachable = False
-    embedded_worker = getattr(request.app.state, "publish_worker", None)
-    if mode == "embedded":
-        if embedded_worker is not None and embedded_worker.scheduler.running:
-            worker_reachable = True
-        elif HEARTBEAT_PATH.exists():
-            age = time.time() - HEARTBEAT_PATH.stat().st_mtime
-            worker_reachable = age < 90
-    elif HEARTBEAT_PATH.exists():
-        age = time.time() - HEARTBEAT_PATH.stat().st_mtime
-        worker_reachable = age < 90
-    pending = db.query(PublishJob).filter_by(status="pending").order_by(PublishJob.created_at.asc()).all()
-    oldest_seconds = None
-    if pending:
-        oldest = pending[0].created_at
-        if oldest:
-            oldest_seconds = (datetime.utcnow() - oldest).total_seconds()
+    reachable = _worker_reachable(request, mode)
+    if _pool_is_saturated():
+        logger.warning("publishing health skipped DB query: connection pool is full")
+        return PublishingHealthResponse(
+            worker_mode=mode,
+            worker_reachable=reachable,
+            pending_jobs_count=0,
+            oldest_pending_seconds=None,
+        )
+    try:
+        pending_count, oldest_seconds = _pending_publish_stats(db)
+    except (SATimeoutError, OperationalError):
+        logger.warning("publishing health DB query failed; returning worker status only")
+        pending_count, oldest_seconds = 0, None
     return PublishingHealthResponse(
         worker_mode=mode,
-        worker_reachable=worker_reachable,
-        pending_jobs_count=len(pending),
+        worker_reachable=reachable,
+        pending_jobs_count=pending_count,
         oldest_pending_seconds=oldest_seconds,
     )
 
@@ -1143,7 +1191,8 @@ def list_candidates_route(
     sort_by: Optional[str] = Query("priority"),
     db: Session = Depends(get_db),
 ):
-    from sqlalchemy import desc as sa_desc, asc as sa_asc
+    from services.ingestion.editorial_scorer import EDITORIAL_EXCERPT_LIMIT
+    from services.publishing.candidate_review import candidate_article_review
 
     query = apply_active_industry_filter(db.query(AutoPublishCandidate), AutoPublishCandidate)
     if platform:
@@ -1154,26 +1203,36 @@ def list_candidates_route(
         query = query.filter(AutoPublishCandidate.recommended_action == recommended_action)
 
     total = query.count()
-
-    sort_column_map = {
-        "priority": AutoPublishCandidate.priority,
-        "evaluated_at": AutoPublishCandidate.evaluated_at,
-        "created_at": AutoPublishCandidate.created_at,
-    }
-    sort_column = sort_column_map.get(sort_by or "priority", AutoPublishCandidate.priority)
-    if sort_by == "priority":
-        query = query.order_by(sa_desc(sort_column), AutoPublishCandidate.evaluated_at.asc())
-    else:
-        query = query.order_by(sa_desc(sort_column))
-
-    rows = query.offset((page - 1) * per_page).limit(per_page).all()
-
-    def _candidate_title(row: AutoPublishCandidate) -> str:
-        article = db.query(IngestedArticle).filter(IngestedArticle.id == row.article_id).first()
-        return (article.title or "未命名") if article else "未命名"
+    query = query.outerjoin(
+        IngestedArticle, IngestedArticle.id == AutoPublishCandidate.article_id
+    ).add_columns(
+        IngestedArticle.title,
+        IngestedArticle.summary,
+        func.substr(IngestedArticle.content_text, 1, EDITORIAL_EXCERPT_LIMIT),
+        IngestedArticle.score_total,
+        IngestedArticle.score_breakdown_json,
+    )
+    first = (page - 1) * per_page
+    if sort_by != "editorial":
+        order = {
+            "evaluated_at": (AutoPublishCandidate.evaluated_at.desc(),),
+            "created_at": (AutoPublishCandidate.created_at.desc(),),
+        }.get(sort_by, (AutoPublishCandidate.priority.desc(), AutoPublishCandidate.evaluated_at.asc()))
+        query = query.order_by(*order, AutoPublishCandidate.id.asc()).offset(first).limit(per_page)
 
     items = []
-    for row in rows:
+    reviews = {}
+    for row, title, summary, excerpt, score_total, breakdown in query.yield_per(200):
+        review = reviews.get(row.article_id)
+        if review is None:
+            review = candidate_article_review(
+                title=title,
+                summary=summary,
+                content_text=excerpt,
+                score_total=score_total,
+                score_breakdown_json=breakdown,
+            ) if title is not None else {}
+            reviews[row.article_id] = review
         try:
             reasons = json.loads(row.reasons_json or "[]")
         except (TypeError, json.JSONDecodeError):
@@ -1182,17 +1241,25 @@ def list_candidates_route(
             CandidateListItem(
                 id=row.id,
                 article_id=row.article_id,
-                title=_candidate_title(row),
+                title=title or "未命名",
                 platform=row.platform,
                 action=row.action,
                 recommended_action=row.recommended_action,
                 priority=row.priority,
-                reasons=reasons,
+                **review,
+                reasons=[reason for reason in reasons if isinstance(reason, str)] if isinstance(reasons, list) else [],
                 status=row.status,
                 evaluated_at=row.evaluated_at,
                 created_at=row.created_at,
             )
         )
+    if sort_by == "editorial":
+        items.sort(key=lambda item: (
+            -(item.editorial_priority if item.editorial_priority is not None else -1),
+            item.evaluated_at or datetime.max,
+            item.id,
+        ))
+        items = items[first : first + per_page]
     return CandidateListResponse(
         success=True,
         items=items,

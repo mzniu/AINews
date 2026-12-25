@@ -83,7 +83,7 @@
         if (REASON_LABELS[code]) return REASON_LABELS[code];
         if (code.startsWith('priority.combined_topic:')) {
             const score = code.split(':')[1] || '0';
-            return `行业与传播综合分 ${score}`;
+            return `发布优先级 ${score}`;
         }
         if (code.startsWith('priority.recent_story_penalty:')) {
             const count = code.split(':')[1] || '0';
@@ -124,19 +124,50 @@
         return row.status === 'pending' || row.status === 'deferred';
     }
 
+    function renderEditorialReview(row) {
+        const review = row.editorial_fit;
+        if (!review) return `<div class="candidate-score-detail">${esc(renderReasons(row.reasons))}</div>`;
+        const risks = review.verification_risks || [];
+        const dimensions = (review.dimensions || []).map((item) => `
+            <li>${esc(item.label)} ${esc(item.score)}/10
+                ${item.signals?.length ? ` · ${esc(item.signals.join('、'))}` : ''}
+                ${item.excerpt ? `<div class="candidate-score-detail">${esc(item.excerpt)}</div>` : ''}
+            </li>`).join('');
+        const angle = review.angle_label || '素材看点不足';
+        const material = review.confidence === 'low' ? ' · 仅有标题线索' : '';
+        return `
+            <details class="candidate-review-details">
+                <summary>${esc(angle + material)}</summary>
+                <ul>${dimensions}</ul>
+                <div class="candidate-score-detail">${esc(renderReasons(row.reasons))}</div>
+                <a href="/ingestion-library?article_id=${encodeURIComponent(row.article_id)}">查看原始素材</a>
+            </details>
+            ${risks.map((risk) => `<div class="candidate-score-risk">${esc(risk)}</div>`).join('')}
+        `;
+    }
+
     function renderRow(row) {
         const tr = document.createElement('tr');
         const actions = canOperate(row)
             ? `<button type="button" class="btn btn-small action-enqueue" data-action="enqueue" data-id="${esc(row.id)}">立即入队</button>
                 <button type="button" class="btn btn-small action-skip" data-action="skip" data-id="${esc(row.id)}">跳过</button>`
             : '<span class="text-muted">—</span>';
+        const scores = [
+            `行业 ${row.industry_total ?? '—'} · 传播 ${row.viral_total ?? '—'}`,
+            `内容 ${row.editorial_total ?? '—'}`,
+        ];
+        const editorialPriority = row.editorial_priority == null ? '—' : Number(row.editorial_priority).toFixed(2);
         tr.innerHTML = `
             <td><button type="button" class="link-title" data-preview-kind="candidate" data-preview-id="${esc(row.id)}" title="${esc(row.title)}">${esc(row.title)}</button></td>
             <td><span class="platform-chip">${esc(platformName(row.platform))}</span></td>
             <td><span class="${actionClass(row.recommended_action)}">${esc(row.recommended_action)}</span></td>
             <td><span class="${statusClass(row.status)}">${esc(row.status)}</span></td>
-            <td>${Number(row.priority || 0).toFixed(2)}</td>
-            <td class="reasons" title="${esc(renderReasons(row.reasons))}">${esc(renderReasons(row.reasons))}</td>
+            <td>
+                <strong title="行业 35%、传播 35%、内容价值 30%">${editorialPriority}</strong>
+                ${scores.map((score) => `<div class="candidate-score-detail">${esc(score)}</div>`).join('')}
+                <div class="candidate-score-detail">发布优先级 ${Number(row.priority || 0).toFixed(2)}</div>
+            </td>
+            <td class="reasons">${renderEditorialReview(row)}</td>
             <td>${formatDate(row.evaluated_at)}</td>
             <td class="actions">${actions}</td>
         `;

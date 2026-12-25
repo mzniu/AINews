@@ -21,6 +21,7 @@ from src.db.models.publishing import PublishJob, PublisherAccount
 
 SOURCE_TYPE = "ingestion"
 _ACTIVE_JOB_STATUSES = ("pending", "uploading", "published")
+_COVER_REFRESH_STATUSES = ("pending", "uploading", "processing")
 
 
 def load_auto_publish_config(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -114,6 +115,46 @@ def parse_video_draft_dict(article: IngestedArticle) -> dict[str, Any]:
 
 def resolve_ingestion_media_relative_paths(article: IngestedArticle) -> tuple[str, str | None]:
     return _resolve_media_paths(article)
+
+
+def sync_pending_publish_covers(session: Session, article: IngestedArticle) -> int:
+    """Point not-yet-published jobs at the article's current cover file.
+
+    Douyin jobs stay without a static cover. Already published jobs are left alone.
+    Title and description snapshots are not rewritten.
+    """
+    raw = (article.generated_cover_path or "").strip()
+    if not raw:
+        return 0
+    try:
+        resolved = resolve_cover_path(raw)
+    except PathGuardError as exc:
+        logger.warning(f"skip pending cover sync article={article.id}: {exc}")
+        return 0
+    if resolved is None:
+        return 0
+    cover_rel = to_relative_posix(resolved)
+    rows = (
+        session.query(PublishJob, PublisherAccount)
+        .join(PublisherAccount, PublishJob.account_id == PublisherAccount.id)
+        .filter(
+            PublishJob.source_type == SOURCE_TYPE,
+            PublishJob.source_id == article.id,
+            PublishJob.status.in_(_COVER_REFRESH_STATUSES),
+        )
+        .all()
+    )
+    updated = 0
+    for job, account in rows:
+        if (account.platform or "") == "douyin":
+            continue
+        if job.cover_path == cover_rel:
+            continue
+        job.cover_path = cover_rel
+        updated += 1
+    if updated:
+        session.flush()
+    return updated
 
 
 def _resolve_media_paths(article: IngestedArticle) -> tuple[str, str | None]:
@@ -385,6 +426,15 @@ def _enqueue_legacy_jobs(
                     "account_id": account.id,
                     "platform": account.platform,
                     "reason": exc.reason,
+                }
+            )
+            continue
+        except ValueError as exc:
+            skipped.append(
+                {
+                    "account_id": account.id,
+                    "platform": account.platform,
+                    "reason": str(exc),
                 }
             )
             continue

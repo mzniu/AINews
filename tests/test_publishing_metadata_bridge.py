@@ -71,3 +71,36 @@ def test_draft_from_video_draft_with_tags_string():
         "摘要内容",
         "#AI #小牛说",
     ]
+
+
+def test_poster_publish_caption_is_used_as_description():
+    draft = draft_from_video_draft(
+        {
+            "main_line1": "旧的兼容标题",
+            "summary": "旧摘要",
+            "tags": "#旧标签",
+            "poster_copy": {
+                "publish_caption": "Anthropic发布Managed Agent教程，开发者可按步骤接入工作流。#AI #旧标签",
+            },
+        }
+    )
+    out = draft_to_publish_fields(draft, platform_id="wechat_channels")
+    assert out["description"] == "Anthropic发布Managed Agent教程，开发者可按步骤接入工作流。\n#旧标签"
+    assert out["tags"] == ["旧标签"]
+
+
+def test_manual_poster_edit_uses_edited_video_draft_fields_for_description():
+    draft = draft_from_video_draft(
+        {
+            "main_line1": "人工改过的标题",
+            "main_line2": "人工改过的第二行",
+            "summary": "人工改过的正文",
+            "tags": "#AI",
+            "poster_copy": {
+                "manual_edit": True,
+                "publish_caption": "旧的自动发布文案",
+            },
+        }
+    )
+    out = draft_to_publish_fields(draft, platform_id="wechat_channels")
+    assert out["description"] == "人工改过的第二行\n人工改过的正文\n#AI"

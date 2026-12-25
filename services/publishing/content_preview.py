@@ -9,7 +9,12 @@ from sqlalchemy.orm import Session
 from services.industry.query_filter import apply_active_industry_filter
 from services.ingestion.media_paths import restore_generated_media_paths
 from services.publishing.auto_publish import parse_video_draft_dict, plan_ingestion_publish_job
-from services.publishing.path_guard import PathGuardError, resolve_cover_path, resolve_video_path
+from services.publishing.path_guard import (
+    PathGuardError,
+    cover_display_revision,
+    resolve_cover_path,
+    resolve_video_path,
+)
 from services.publishing.registry import PlatformNotFoundError, get_platform_config
 from src.db.models.ingestion import IngestedArticle
 from src.db.models.publishing import AutoPublishCandidate, PublishJob, PublisherAccount
@@ -59,6 +64,18 @@ def _posix_web_path(relative: str | None) -> str | None:
     return text if text.startswith("/") else f"/{text}"
 
 
+def cover_web_url(cover_rel: str | None) -> str | None:
+    """Browser URL for a cover, with a revision so a rewritten file is not cached."""
+    url = _posix_web_path(cover_rel)
+    if not url:
+        return None
+    revision = cover_display_revision(cover_rel)
+    if not revision:
+        return url
+    joiner = "&" if "?" in url else "?"
+    return f"{url}{joiner}v={revision}"
+
+
 def _resolve_candidate_media(article: IngestedArticle) -> tuple[str, str | None, str | None]:
     """Resolve video (required) and cover (optional) for preview."""
     from services.publishing.path_guard import to_relative_posix
@@ -86,7 +103,7 @@ def _resolve_web_media(*, video_rel: str, cover_rel: str | None) -> dict[str, An
     if cover_rel:
         try:
             if resolve_cover_path(cover_rel):
-                cover_url = _posix_web_path(cover_rel)
+                cover_url = cover_web_url(cover_rel)
         except PathGuardError:
             cover_url = None
     return {"video_url": video_url, "cover_url": cover_url, "cover_note": None}
@@ -282,7 +299,7 @@ def preview_for_job(session: Session, job_id: str) -> dict[str, Any]:
     if cover_rel:
         try:
             if resolve_cover_path(cover_rel):
-                media["cover_url"] = _posix_web_path(cover_rel)
+                media["cover_url"] = cover_web_url(cover_rel)
         except PathGuardError:
             pass
 

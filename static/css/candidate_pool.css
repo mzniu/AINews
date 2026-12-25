@@ -84,6 +84,7 @@
 
 .candidate-table {
     width: 100%;
+    min-width: 960px;
     border-collapse: collapse;
     font-size: 14px;
     table-layout: fixed;
@@ -91,13 +92,18 @@
 
 .candidate-table th:nth-child(1),
 .candidate-table td:nth-child(1) {
-    width: 32%;
+    width: 22%;
     min-width: 140px;
+}
+
+.candidate-table th:nth-child(5),
+.candidate-table td:nth-child(5) {
+    width: 12%;
 }
 
 .candidate-table th:nth-child(6),
 .candidate-table td:nth-child(6) {
-    width: 18%;
+    width: 25%;
 }
 
 .candidate-table .link-title {
@@ -135,11 +141,34 @@
     color: var(--app-text);
 }
 
+.candidate-score-detail {
+    color: var(--app-muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.candidate-score-risk {
+    color: var(--app-text);
+    border-left: 2px solid #e0a536;
+    padding-left: 6px;
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
 .candidate-table .reasons {
-    max-width: 220px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+}
+
+.candidate-review-details summary {
+    cursor: pointer;
+}
+
+.candidate-review-details ul {
+    padding-left: 16px;
+    margin: 4px 0;
+    font-size: 12px;
+    line-height: 1.5;
 }
 
 .candidate-table .actions {

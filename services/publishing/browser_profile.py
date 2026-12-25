@@ -166,6 +166,9 @@ def apply_publish_stealth_scripts(context: BrowserContext, profile_key: str | No
         return
     persona = load_persona(profile_key) if profile_key else {}
     context.add_init_script(build_combined_stealth_init_script(persona))
+    from services.publishing.human_interaction import attach_publish_dialog_guard
+
+    attach_publish_dialog_guard(context)
 
 
 def launch_persistent_publish_context(

@@ -5,17 +5,36 @@ _TRACKED = {"playbook", "edited"}
 _FALLBACK = {"fact_gate_fallback", "generation_fallback", "regenerated"}
 
 
-def playbook_source_from_draft(data: dict | None) -> dict:
-    data = data or {}
+def _nonempty_id(value: object) -> str | None:
+    text = str(value or "").strip()
+    return text or None
+
+
+def sanitize_playbook_source(source: dict | None) -> dict:
+    """Drop or downgrade incomplete playbook/edited lineage (manual edits, stale drafts)."""
+    source = source or {}
+    attr = source.get("playbook_attribution") or None
+    version = _nonempty_id(source.get("playbook_version_id"))
+    draft = _nonempty_id(source.get("copy_draft_id"))
+    if attr in _TRACKED and (not version or not draft):
+        return {
+            "playbook_attribution": "regenerated",
+            "playbook_version_id": None,
+            "copy_draft_id": None,
+        }
     return {
-        "playbook_version_id": data.get("playbook_version_id"),
-        "copy_draft_id": data.get("copy_draft_id"),
-        "playbook_attribution": data.get("playbook_attribution"),
+        "playbook_attribution": attr,
+        "playbook_version_id": version,
+        "copy_draft_id": draft,
     }
 
 
+def playbook_source_from_draft(data: dict | None) -> dict:
+    return sanitize_playbook_source(data)
+
+
 def stamp_playbook(job, source: dict | None) -> None:
-    source = source or {}
+    source = sanitize_playbook_source(source)
     if source.get("playbook_version_id") == "constitution":
         raise ValueError("constitution is not a playbook id")
     attr = source.get("playbook_attribution") or None

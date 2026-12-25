@@ -89,6 +89,7 @@ def create_publish_browser_context(
         color_scheme="light",
     )
     context.add_init_script(build_combined_stealth_init_script(persona))
+    attach_publish_dialog_guard(context)
     return context
 
 
@@ -107,6 +108,35 @@ def open_stealth_browser(
         account_id=account_id,
     )
     return browser, context
+
+
+def should_auto_dismiss_publish_dialog(message: str | None, dialog_type: str | None) -> bool:
+    """True for WeChat comment-hub alerts about broken inline emoji/data:image PNG loads."""
+    if str(dialog_type or "").lower() != "alert":
+        return False
+    text = str(message or "")
+    if "Resource error" not in text:
+        return False
+    if "Failed to load:" not in text or "data:image" not in text:
+        return False
+    return True
+
+
+def attach_publish_dialog_guard(context: BrowserContext) -> None:
+    """Dismiss known non-fatal site alerts so comment/publish automation is not blocked."""
+
+    def _on_dialog(dialog) -> None:
+        try:
+            if should_auto_dismiss_publish_dialog(dialog.message, dialog.type):
+                logger.debug("Auto-dismissed publish browser alert: {}", (dialog.message or "")[:240])
+                dialog.accept()
+        except Exception as exc:
+            logger.debug("publish dialog guard: {}", exc)
+
+    try:
+        context.on("dialog", _on_dialog)
+    except Exception as exc:
+        logger.debug("Failed to attach publish dialog guard: {}", exc)
 
 
 def human_idle_on_page(page: Page, *, moves: int | None = None) -> None:

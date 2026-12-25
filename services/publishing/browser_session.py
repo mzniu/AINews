@@ -1,10 +1,13 @@
 """Unified browser session entry for publish automation."""
 from __future__ import annotations
 
+import subprocess
+import sys
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Literal
+from typing import Any, Iterator, Literal
 
 from loguru import logger
 
@@ -23,6 +26,26 @@ from services.publishing.session_store import load_encrypted
 from src.utils.config import Config
 
 PublishSessionMode = Literal["login", "publish", "keepalive", "metrics"]
+BROWSER_SESSION_CLEANUP_TIMEOUT_SEC = 30
+
+
+def _terminate_playwright_driver_process(process: Any | None) -> None:
+    if process is None or process.returncode is not None:
+        return
+    if sys.platform == "win32" and getattr(process, "pid", None):
+        try:
+            result = subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                check=False,
+                capture_output=True,
+                timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if result.returncode == 0:
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    process.kill()
 
 
 @dataclass
@@ -42,25 +65,57 @@ class PublishBrowserSession:
             self.network_capture.mark(label, **extra)
 
     def close(self) -> None:
-        cfg = load_browser_profile_config()
-        try:
-            if cfg["backup_storage_state"] and self.session_enc_path is not None:
-                backup_context_to_enc(self.context, self.session_enc_path)
-        except Exception as exc:
-            logger.warning("Failed to backup storage_state for {}: {}", self.profile_key, exc)
-        try:
-            self.context.close()
-        except Exception:
-            pass
-        if self._browser is not None:
+        cleanup_completed = threading.Event()
+
+        def stop_stuck_driver() -> None:
+            if cleanup_completed.is_set():
+                return
             try:
-                self._browser.close()
-            except Exception:
-                pass
+                process = self.playwright._impl_obj._connection._transport._proc
+                if process is None or process.returncode is not None:
+                    return
+                logger.error(
+                    "Browser cleanup for {} exceeded {}s; stopping its Playwright driver",
+                    self.profile_key,
+                    BROWSER_SESSION_CLEANUP_TIMEOUT_SEC,
+                )
+                _terminate_playwright_driver_process(process)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to stop stuck Playwright driver for {}: {}",
+                    self.profile_key,
+                    exc,
+                )
+
+        watchdog = threading.Timer(
+            BROWSER_SESSION_CLEANUP_TIMEOUT_SEC,
+            stop_stuck_driver,
+        )
+        watchdog.daemon = True
+        watchdog.start()
         try:
-            self.playwright.stop()
-        except Exception:
-            pass
+            cfg = load_browser_profile_config()
+            try:
+                if cfg["backup_storage_state"] and self.session_enc_path is not None:
+                    backup_context_to_enc(self.context, self.session_enc_path)
+            except Exception as exc:
+                logger.warning("Failed to backup storage_state for {}: {}", self.profile_key, exc)
+            try:
+                self.context.close()
+            except Exception as exc:
+                logger.warning("Failed to close browser context for {}: {}", self.profile_key, exc)
+            if self._browser is not None:
+                try:
+                    self._browser.close()
+                except Exception as exc:
+                    logger.warning("Failed to close browser for {}: {}", self.profile_key, exc)
+            try:
+                self.playwright.stop()
+            except Exception as exc:
+                logger.warning("Failed to stop Playwright for {}: {}", self.profile_key, exc)
+        finally:
+            cleanup_completed.set()
+            watchdog.cancel()
 
 
 def _default_headless(mode: PublishSessionMode, override: bool | None) -> bool:

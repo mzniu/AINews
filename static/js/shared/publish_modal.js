@@ -199,6 +199,22 @@
     function buildDraftFields(draft) {
         const d = draft || {};
         const title = wechatTitleFromDraft(d);
+        const posterCaption = d.poster_copy && !d.poster_copy.manual_edit
+            && String(d.poster_copy.publish_caption || '').trim();
+        if (posterCaption) {
+            const posterTags = parseTagsField(
+                (d.praise_tags && d.praise_tags.length ? d.praise_tags : d.tags) || []
+            );
+            const caption = posterCaption
+                .replace(/(?:\s*#[^\s#，。！？!?]+)+\s*$/u, '')
+                .trim();
+            const tagsLine = formatTagsForDescription(d);
+            return {
+                title,
+                description: [caption, tagsLine].filter(Boolean).join('\n'),
+                tags: posterTags,
+            };
+        }
         const descParts = [
             d.main_line2,
             d.sub_title,

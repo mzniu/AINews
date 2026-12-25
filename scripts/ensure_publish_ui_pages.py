@@ -191,7 +191,16 @@ PUBLISH_CENTER_HTML = """<!DOCTYPE html>
         <div class="soft-card">
             <h2>快速发布</h2>
             <label>选择视频</label>
-            <select id="quickVideo" class="form-control"></select>
+            <div class="quick-video-row" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+                <button type="button" class="btn btn-secondary" id="quickPickVideoBtn">选择本地视频…</button>
+                <input type="file" id="quickVideoFile" accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.mov,.webm,.mkv" hidden />
+                <span id="quickVideoLabel" class="hint">未选择文件</span>
+            </div>
+            <input type="hidden" id="quickVideo" value="" />
+            <label class="hint">或从本机已生成视频</label>
+            <select id="quickVideoLibrary" class="form-control">
+                <option value="">— 可选 —</option>
+            </select>
             <label>标题</label>
             <input id="quickTitle" class="form-control" />
             <label>描述</label>
@@ -218,13 +227,17 @@ PUBLISH_CENTER_HTML = """<!DOCTYPE html>
         }
 
         async function checkHealth() {
-            const resp = await fetch('/api/publishing/health');
-            const data = await resp.json();
             const banner = document.getElementById('workerBanner');
             if (!banner) return;
-            banner.hidden = !!data.worker_reachable;
-            if (!data.worker_reachable && data.worker_mode === 'embedded') {
-                banner.textContent = '⚠️ 内嵌发布 worker 未就绪，请重启 web_server 或查看日志。';
+            try {
+                const resp = await fetch('/api/publishing/health');
+                if (!resp.ok) return;
+                const data = await resp.json();
+                banner.hidden = !!data.worker_reachable;
+                if (!data.worker_reachable && data.worker_mode === 'embedded') {
+                    banner.textContent = '⚠️ 内嵌发布 worker 未就绪，请重启 web_server 或查看日志。';
+                }
+            } catch (_err) {
             }
         }
 
@@ -352,18 +365,80 @@ PUBLISH_CENTER_HTML = """<!DOCTYPE html>
                 : '<option value="">暂无可发布账号</option>';
         }
 
+        function setQuickVideoPath(path, label) {
+            const hidden = document.getElementById('quickVideo');
+            const hint = document.getElementById('quickVideoLabel');
+            const library = document.getElementById('quickVideoLibrary');
+            if (hidden) hidden.value = path || '';
+            if (hint) hint.textContent = label || path || '未选择文件';
+            if (library && path) library.value = '';
+        }
+
         async function loadVideos() {
             const resp = await fetch('/api/list-videos');
             const data = await resp.json();
-            const sel = document.getElementById('quickVideo');
-            const files = (data.videos || []).map(v => v.path || v.filename);
-            sel.innerHTML = files.map(p => `<option value="${p.startsWith('/') ? p : '/' + p}">${p}</option>`).join('');
+            const sel = document.getElementById('quickVideoLibrary');
+            if (!sel) return;
+            const videos = data.videos || [];
+            const options = videos.map((v) => {
+                const path = v.local_path || v.path || (v.filename ? `/data/videos/${v.filename}` : '');
+                const label = v.filename || path.split('/').pop() || path;
+                if (!path) return '';
+                const value = path.startsWith('/') ? path : `/${path}`;
+                return `<option value="${value}">${label}</option>`;
+            }).filter(Boolean);
+            sel.innerHTML = options.length
+                ? `<option value="">— 可选 —</option>${options.join('')}`
+                : '<option value="">暂无已生成视频</option>';
         }
 
+        document.getElementById('quickPickVideoBtn')?.addEventListener('click', () => {
+            document.getElementById('quickVideoFile')?.click();
+        });
+
+        document.getElementById('quickVideoFile')?.addEventListener('change', async (event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            if (file.size > 200 * 1024 * 1024) {
+                alert('视频不能超过 200MB');
+                event.target.value = '';
+                return;
+            }
+            const label = document.getElementById('quickVideoLabel');
+            if (label) label.textContent = `上传中：${file.name}…`;
+            const formData = new FormData();
+            formData.append('video', file);
+            try {
+                const resp = await fetch('/upload-local-video', { method: 'POST', body: formData });
+                const result = await resp.json();
+                if (!resp.ok || !result.success) {
+                    throw new Error(result.detail || result.message || '上传失败');
+                }
+                const videoPath = result.video_path || result.image_path;
+                setQuickVideoPath(videoPath, file.name);
+            } catch (err) {
+                alert('视频上传失败: ' + (err.message || err));
+                setQuickVideoPath('', '未选择文件');
+            } finally {
+                event.target.value = '';
+            }
+        });
+
+        document.getElementById('quickVideoLibrary')?.addEventListener('change', (event) => {
+            const path = event.target.value;
+            if (!path) return;
+            setQuickVideoPath(path, path.split('/').pop() || path);
+        });
+
         document.getElementById('quickPublishBtn')?.addEventListener('click', async () => {
+            const videoPath = document.getElementById('quickVideo')?.value?.trim();
+            if (!videoPath) {
+                alert('请先选择本地视频，或从已生成视频中选择');
+                return;
+            }
             const body = {
                 account_id: document.getElementById('quickAccount').value,
-                video_path: document.getElementById('quickVideo').value,
+                video_path: videoPath,
                 title: document.getElementById('quickTitle').value.trim(),
                 description: document.getElementById('quickDescription').value.trim(),
                 tags: document.getElementById('quickTags').value.split(/[,，]/).map(s => s.trim()).filter(Boolean),

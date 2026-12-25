@@ -6,7 +6,7 @@
     <title>AINews · 候选池</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
-    <link rel="stylesheet" href="/static/css/candidate_pool.css?v=20261002a">
+    <link rel="stylesheet" href="/static/css/candidate_pool.css?v=20261217">
     <link rel="stylesheet" href="/static/css/publish_content_preview.css?v=20260930c">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/publish_content_preview.js?v=20260930c"></script>
@@ -14,7 +14,7 @@
     <script src="/static/js/shared/desktop_window.js?v=20260911c" defer></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
-    <script src="/static/js/candidate_pool.js?v=20260930c" defer></script>
+    <script src="/static/js/candidate_pool.js?v=20261217" defer></script>
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -60,7 +60,8 @@
                     <option value="skip">skip</option>
                 </select>
                 <select id="filterSort" class="form-control" aria-label="排序">
-                    <option value="priority" selected>按优先级</option>
+                    <option value="editorial" selected>按选题分</option>
+                    <option value="priority">按发布优先级</option>
                     <option value="evaluated_at">按评估时间</option>
                     <option value="created_at">按创建时间</option>
                 </select>
@@ -74,8 +75,8 @@
                             <th>平台</th>
                             <th>推荐动作</th>
                             <th>状态</th>
-                            <th>优先级</th>
-                            <th>原因</th>
+                            <th>选题分</th>
+                            <th>选题依据</th>
                             <th>评估时间</th>
                             <th>操作</th>
                         </tr>

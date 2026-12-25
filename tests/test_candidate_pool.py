@@ -99,10 +99,86 @@ def test_skip_and_list_candidate(client):
     payload = listed.json()
     assert payload["total"] == 1
     assert payload["items"][0]["title"] == "candidate-pool-test"
+    assert payload["items"][0]["editorial_fit"]["schema"] == "editorial-fit-v1"
+    assert payload["items"][0]["editorial_total"] < 50
+    assert payload["items"][0]["priority"] == 88
 
     skipped = client.post(f"/api/publishing/candidates/{candidate_id}/skip")
     assert skipped.status_code == 200
     assert skipped.json()["status"] == "skipped"
+
+
+def test_candidate_priority_orders_by_current_content_instead_of_stored_priority(client):
+    from src.db.engine import session_scope
+    from src.db.models.ingestion import IngestedArticle, IngestionSource
+    from src.db.models.publishing import AutoPublishCandidate
+
+    with session_scope() as session:
+        session.add(
+            IngestionSource(
+                id="src-rank",
+                slug="src-rank",
+                display_name="Rank",
+                adapter_class="aitnt_news",
+                enabled=True,
+                schedule_cron="0 * * * *",
+            )
+        )
+        session.flush()
+        articles = [
+            IngestedArticle(
+                source_id="src-rank",
+                canonical_url=f"https://example.com/editorial-{index}",
+                title=title,
+                summary=summary,
+                score_total=80,
+                score_grade="A",
+                score_breakdown_json='{"industry":{"total":84},"final":{"industry_total":80,"viral_total":70}}',
+            )
+            for index, (title, summary) in enumerate(
+                [
+                    (
+                        "普通模型更新",
+                        "产品进行了常规版本更新，没有提供基准或可操作信息。",
+                    ),
+                    (
+                        "Anthropic 官方教程手把手搭建 Agent",
+                        "Claude 团队提供教程步骤，使用 6 个函数即可完成部署。",
+                    ),
+                ]
+            )
+        ]
+        session.add_all(articles)
+        session.flush()
+        for article in articles:
+            session.add(
+                AutoPublishCandidate(
+                    article_id=article.id,
+                    platform="douyin",
+                    policy_version="1",
+                    action="publish",
+                    recommended_action="publish",
+                    priority=99.0 if article is articles[0] else 1.0,
+                    reasons_json="[]",
+                    status="pending",
+                )
+            )
+
+    base_url = "/api/publishing/candidates?status=pending&per_page=1"
+    first = client.get(f"{base_url}&sort_by=editorial").json()
+    second = client.get(f"{base_url}&sort_by=editorial&page=2").json()
+    assert first["total"] == second["total"] == 2
+
+    tutorial, ordinary = first["items"][0], second["items"][0]
+    assert tutorial["title"] == "Anthropic 官方教程手把手搭建 Agent"
+    assert tutorial["editorial_priority"] > ordinary["editorial_priority"]
+    assert tutorial["editorial_fit"]["score"] > ordinary["editorial_fit"]["score"]
+    assert tutorial["industry_total"] == 80
+    assert tutorial["viral_total"] == 70
+    assert tutorial["priority"] == 1
+    legacy = client.get(f"{base_url}&sort_by=priority").json()
+    assert legacy["items"][0]["id"] == ordinary["id"]
+    assert legacy["items"][0]["priority"] == 99
 
 
 def test_purge_removes_stale_candidates_by_article_age(client):
