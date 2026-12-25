@@ -1,8 +1,10 @@
 """End-to-end: share URL -> cached decrypted MP4 + signed download URL."""
 from __future__ import annotations
 
+import os
 import re
 import time
+import uuid
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -85,6 +87,73 @@ def _download_media(
         raise WechatChannelsDownloadError(f"下载视频失败（{detail}）") from exc
 
 
+def _remove_cache_entry(video_path: Path, meta_path: Path) -> None:
+    for path in (video_path, meta_path):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Failed to remove stale cache file {}: {}", path.name, exc)
+
+
+def _load_valid_cache(video_path: Path, meta_path: Path) -> tuple[Path, dict] | None:
+    """Return a cached video only when metadata, size and TTL all agree."""
+    meta = read_cache_meta(meta_path)
+    if not meta or not video_path.is_file():
+        return None
+    try:
+        cached_at = int(meta.get("cached_at") or 0)
+        expected_size = int(meta.get("file_size") or 0)
+    except (TypeError, ValueError):
+        logger.warning("Discarding cached video {} with malformed metadata", video_path.name)
+        _remove_cache_entry(video_path, meta_path)
+        return None
+    if cached_at and int(time.time()) - cached_at > get_cache_ttl_seconds():
+        return None
+    try:
+        actual_size = video_path.stat().st_size
+    except OSError:
+        return None
+    if expected_size != actual_size:
+        logger.warning(
+            "Discarding inconsistent cached video {} (meta file_size={} actual={})",
+            video_path.name,
+            expected_size,
+            actual_size,
+        )
+        _remove_cache_entry(video_path, meta_path)
+        return None
+    return video_path, meta
+
+
+def _store_cached_video(video_path: Path, meta_path: Path, data: bytes, meta: dict) -> None:
+    """Persist video then metadata atomically; never leave a half-written entry."""
+    video_tmp = video_path.with_name(
+        f"{video_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    )
+    try:
+        video_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(video_tmp, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(video_tmp, video_path)
+        write_cache_meta(meta_path, meta)
+    except Exception as exc:
+        try:
+            video_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        logger.warning(
+            "Failed to persist cached video {}: {}",
+            video_path.name,
+            type(exc).__name__,
+        )
+        raise WechatChannelsDownloadError(
+            "写入本地视频缓存失败，请检查磁盘空间和目录权限",
+            code="cache_write_failed",
+        ) from exc
+
+
 def _cache_paths(share_url: str) -> tuple[Path, Path, Path]:
     cache_dir = get_cache_dir()
     key = cache_key_for_share_url(share_url)
@@ -94,13 +163,7 @@ def _cache_paths(share_url: str) -> tuple[Path, Path, Path]:
 
 def _load_cached_file(share_url: str) -> tuple[Path, dict] | None:
     _, meta_path, video_path = _cache_paths(share_url)
-    meta = read_cache_meta(meta_path)
-    if not meta or not video_path.is_file():
-        return None
-    cached_at = int(meta.get("cached_at") or 0)
-    if cached_at and int(time.time()) - cached_at > get_cache_ttl_seconds():
-        return None
-    return video_path, meta
+    return _load_valid_cache(video_path, meta_path)
 
 
 def _source_cache_paths(source_key: str) -> tuple[Path, Path, Path]:
@@ -111,13 +174,74 @@ def _source_cache_paths(source_key: str) -> tuple[Path, Path, Path]:
 
 def _load_cached_source(source_key: str) -> tuple[Path, dict] | None:
     _cache_dir, meta_path, video_path = _source_cache_paths(source_key)
-    meta = read_cache_meta(meta_path)
-    if not meta or not video_path.is_file():
-        return None
-    cached_at = int(meta.get("cached_at") or 0)
-    if cached_at and int(time.time()) - cached_at > get_cache_ttl_seconds():
-        return None
-    return video_path, meta
+    return _load_valid_cache(video_path, meta_path)
+
+
+def purge_expired_cache_files(now: float | None = None) -> int:
+    """Delete expired cache entries and stale .tmp files; return removed file count."""
+    cache_dir = get_cache_dir()
+    current = time.time() if now is None else float(now)
+    ttl = get_cache_ttl_seconds()
+    tmp_cutoff = current - 3600
+    removed = 0
+    try:
+        entries = list(cache_dir.iterdir())
+    except OSError as exc:
+        logger.warning("Failed to scan WeChat Channels cache directory: {}", exc)
+        return 0
+    files = [path for path in entries if path.is_file()]
+
+    def _expired(path: Path, meta: dict | None) -> bool:
+        cached_at = 0
+        if meta:
+            try:
+                cached_at = int(meta.get("cached_at") or 0)
+            except (TypeError, ValueError):
+                cached_at = 0
+        if cached_at:
+            return current - cached_at > ttl
+        try:
+            return current - path.stat().st_mtime > ttl
+        except OSError:
+            return False
+
+    for path in files:
+        if path.name.endswith(".tmp"):
+            try:
+                if path.stat().st_mtime < tmp_cutoff:
+                    path.unlink()
+                    removed += 1
+            except OSError as exc:
+                logger.warning("Failed to remove stale cache temp file {}: {}", path.name, exc)
+            continue
+        if path.suffix != ".mp4":
+            continue
+        meta_path = path.with_suffix(".json")
+        meta = read_cache_meta(meta_path)
+        if not _expired(path, meta):
+            continue
+        for target in (path, meta_path):
+            try:
+                if target.is_file():
+                    target.unlink()
+                    removed += 1
+            except OSError as exc:
+                logger.warning("Failed to remove expired cache file {}: {}", target.name, exc)
+
+    for path in files:
+        if path.suffix != ".json" or not path.is_file():
+            continue
+        if path.with_suffix(".mp4").exists():
+            continue
+        meta = read_cache_meta(path)
+        if not _expired(path, meta):
+            continue
+        try:
+            path.unlink()
+            removed += 1
+        except OSError as exc:
+            logger.warning("Failed to remove orphan cache metadata {}: {}", path.name, exc)
+    return removed
 
 
 def _safe_tencent_media_url(url: str) -> bool:
@@ -197,9 +321,7 @@ def prepare_download_for_detail(detail_item: dict, *, source_key: str) -> tuple[
     except WechatChannelsDecryptError as exc:
         raise WechatChannelsDownloadError(str(exc), code="decrypt_failed") from exc
 
-    cache_dir, meta_path, video_path = _source_cache_paths(source_key)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    video_path.write_bytes(decrypted)
+    _cache_dir, meta_path, video_path = _source_cache_paths(source_key)
     meta = {
         "source": "channel_radar",
         "title": resolved.title,
@@ -209,7 +331,7 @@ def prepare_download_for_detail(detail_item: dict, *, source_key: str) -> tuple[
         "cached_at": int(time.time()),
         "filename": f"{_safe_filename(resolved.title)}.mp4",
     }
-    write_cache_meta(meta_path, meta)
+    _store_cached_video(video_path, meta_path, decrypted, meta)
     logger.info("Cached decrypted Channel Radar video: {} ({} bytes)", video_path.name, len(decrypted))
     return video_path, meta
 
@@ -249,10 +371,7 @@ def prepare_download_for_share_url(share_url: str) -> tuple[Path, dict]:
     except WechatChannelsDecryptError as exc:
         raise WechatChannelsDownloadError(str(exc), code="decrypt_failed") from exc
 
-    cache_dir, meta_path, video_path = _cache_paths(share_url)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    video_path.write_bytes(decrypted)
-
+    _cache_dir, meta_path, video_path = _cache_paths(share_url)
     meta = {
         "share_url": share_url,
         "title": resolved.title,
@@ -262,7 +381,7 @@ def prepare_download_for_share_url(share_url: str) -> tuple[Path, dict]:
         "cached_at": int(time.time()),
         "filename": f"{_safe_filename(resolved.title)}.mp4",
     }
-    write_cache_meta(meta_path, meta)
+    _store_cached_video(video_path, meta_path, decrypted, meta)
     logger.info("Cached WeChat Channels video: {} ({} bytes)", video_path.name, len(decrypted))
     return video_path, meta
 
@@ -295,7 +414,4 @@ def get_cached_video_by_file_id(file_id: str) -> tuple[Path, dict] | None:
     cache_dir = get_cache_dir()
     video_path = cache_dir / f"{file_id}.mp4"
     meta_path = cache_dir / f"{file_id}.json"
-    meta = read_cache_meta(meta_path)
-    if not video_path.is_file() or not meta:
-        return None
-    return video_path, meta
+    return _load_valid_cache(video_path, meta_path)

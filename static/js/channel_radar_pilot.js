@@ -1,7 +1,7 @@
 (function () {
     'use strict';
     const $ = (id) => document.getElementById(id);
-    const state = { settings: null, providers: [], targets: [], runs: [], activePanel: 'overview', shellActive: true, pollTimer: null, statusTimer: null };
+    const state = { settings: null, providers: [], targets: [], runs: [], keystream: null, activePanel: 'overview', shellActive: true, pollTimer: null, statusTimer: null };
     const PROVIDERS = { anydata: 'AnyData', tikhub: 'TikHub' };
     const STATUSES = { pending: '排队中', running: '运行中', succeeded: '完成', failed: '失败', budget_blocked: '限额阻止', cancelled: '已取消' };
     const KINDS = { account: '账号跟踪', keyword: '关键词搜索', account_resolve: '账号查询', video_detail: '单条作品详情' };
@@ -166,8 +166,10 @@
                 (r.sort_mode === 'likes_desc_returned_page' ? '<div class="small text-muted">账号作品：本页按点赞降序</div>' : '');
             var runAction = r.kind === 'video_download' && r.download_url
                 ? '<button class="btn btn-soft btn-sm" data-download-run="' + esc(r.download_url) + '" data-download-filename="' + esc(r.download_filename || '') + '" type="button">再次下载</button>'
-                : ((r.status === 'failed' || r.status === 'budget_blocked')
-                    ? '<button class="btn btn-soft btn-sm" data-retry-run="' + esc(r.id) + '" type="button">重试</button>' : '—');
+                : (r.kind === 'video_download' && r.status === 'succeeded' && r.observation_id
+                    ? '<button class="btn btn-soft btn-sm" data-redownload-observation="' + esc(r.observation_id) + '" type="button" title="缓存已过期或被清理，重新下载会调用一次 TikHub 详情（计费）">重新下载</button>'
+                    : ((r.status === 'failed' || r.status === 'budget_blocked')
+                        ? '<button class="btn btn-soft btn-sm" data-retry-run="' + esc(r.id) + '" type="button">重试</button>' : '—'));
             return '<tr><td>' + status(STATUSES[r.status] || r.status, tone) + '</td><td>' + esc(r.target_label || KINDS[r.kind] || '账号查询') +
                 searchInfo + sortInfo +
                 '</td><td>' + esc(PROVIDERS[r.provider_id] || r.provider_id) + '</td><td>' + Number(r.result_count || 0) +
@@ -238,7 +240,7 @@
                 (missingText ? '<div class="observation-field-note">未提供字段 · ' + esc(missingText) + '</div>' : '') +
                 (item.detail_fetched_at ? '<div class="observation-field-note">TikHub 详情补充时间 ' + esc(time(item.detail_fetched_at)) + '</div>' : '') +
                 (excluded.length ? '<div class="observation-field-note">命中排除词 · ' + esc(excluded.join('、')) + '</div>' : '') +
-                (detailButton ? '<div class="observation-detail-actions">' + detailButton + downloadButton + '<span class="small text-muted">详情或首次下载会调用 TikHub，缓存下载不再计费；新鲜媒体地址和解密密钥只在内存中使用</span></div>' : '') +
+                (detailButton ? '<div class="observation-detail-actions">' + detailButton + downloadButton + '<span class="small text-muted">下载会调用一次 TikHub 详情（计费），缓存有效期内重下免费；新鲜媒体地址和解密密钥只在内存中使用</span></div>' : '') +
                 '<div class="observation-labels">' +
                 renderLabels('account_match', '账号身份', [['matched', '匹配'], ['not_matched', '不匹配'], ['uncertain', '无法判断']], labels.account_match && labels.account_match.value) +
                 renderLabels('relevance', '关键词相关性', [['relevant', '相关'], ['irrelevant', '不相关'], ['uncertain', '无法判断']], labels.relevance && labels.relevance.value) +
@@ -318,6 +320,31 @@
                 (providerRows ? '<div class="report-provider-list"><h4>按来源</h4>' + providerRows + '</div>' : '<p class="small text-muted">尚无来源运行记录。</p>') + '</article>';
         }).join('');
     }
+    function keystreamStatusInfo(status) {
+        if (!status) return ['解密组件状态未知：无法读取密钥流诊断信息', true];
+        if (status.mode_valid === false) return ['解密未就绪：WECHAT_CHANNELS_KEYSTREAM_MODE 取值无效', true];
+        var effective = status.effective_mode || status.mode || '';
+        if (effective === 'local_wasm') {
+            if (!status.worker_html_ready) return ['解密未就绪：缺少 static/wechat-decrypt/worker.html', true];
+            if (!status.wasm_assets_ready) return ['解密未就绪：缺少本地 WASM 资产（首次下载需要联网并校验 sha256）', true];
+            if (!status.playwright_importable) return ['解密未就绪：未安装 Playwright（可配置 sidecar 作为替代）', true];
+            return ['解密：本地官方 WASM（就绪）', false];
+        }
+        if (effective === 'sidecar') {
+            return status.sidecar_configured
+                ? ['解密：外部 sidecar（已配置 WECHAT_CHANNELS_KEYSTREAM_API_URL）', false]
+                : ['解密未就绪：选择了 sidecar 模式但未配置 WECHAT_CHANNELS_KEYSTREAM_API_URL', true];
+        }
+        if (effective === 'python') return ['解密：纯 Python 实验模式（可能无法解密官方视频）', true];
+        return ['解密组件状态：' + effective, false];
+    }
+    function renderKeystreamStatus() {
+        var node = $('keystreamStatus');
+        if (!node) return;
+        var info = keystreamStatusInfo(state.keystream);
+        node.textContent = info[0];
+        node.className = 'credential-hint' + (info[1] ? ' missing' : '');
+    }
     function renderSettingsForm() {
         var settings = state.settings || {};
         $('pilotEnabled').checked = Boolean(settings.enabled);
@@ -340,6 +367,7 @@
                     (p.credential_source === 'secure_store' ? '密钥已在本机加密保存（' + esc(p.credential_storage || '系统加密存储') + '）。页面不会回显密钥。' : '尚未配置密钥。保存时使用 ' + esc(p.credential_storage || '系统加密存储') + '，不会写入普通设置或返回浏览器。')) +
                 '</p></article>';
         }).join('');
+        renderKeystreamStatus();
     }
     function showModal(id) {
         $(id).hidden = false;
@@ -680,11 +708,11 @@
             if (typeof unlisten === 'function') unlisten();
         }
     }
-    async function downloadObservationVideo(button) {
-        var observationId = button.dataset.downloadVideo;
+    async function downloadObservationVideo(button, observationIdOverride) {
+        var observationId = observationIdOverride || button.dataset.downloadVideo;
         var provider = state.providers.find(function (item) { return item.id === 'tikhub'; });
         var estimate = Number(provider && provider.estimated_unit_cost_usd || 0.01);
-        if (!window.confirm('将获取 TikHub 新鲜详情、下载加密媒体并在本机解密。预计 TikHub 费用约 $' + estimate.toFixed(3) + '，实际以账单为准。已缓存的视频无需再次调用 TikHub。继续吗？')) return;
+        if (!window.confirm('将获取 TikHub 新鲜详情、下载加密媒体并在本机解密。首次下载或缓存过期后的重新下载会调用一次 TikHub 详情（计费），预计费用约 $' + estimate.toFixed(3) + '，实际以账单为准；缓存有效期内再次下载免费。继续吗？')) return;
         button.disabled = true;
         var originalText = button.textContent;
         button.textContent = '正在准备下载…';
@@ -715,6 +743,10 @@
             } else if (detail && (detail.status === 'pending' || detail.status === 'running')) {
                 setDownloadProgress('任务仍在后台运行，视频尚未保存到下载文件夹。', null, '', '稍后可在运行记录中重试下载');
                 toast('后台仍在处理下载任务，可在运行记录查看进度');
+            } else if (detail && detail.status === 'succeeded') {
+                var cacheMessage = '下载任务已完成，但缓存文件已失效或被清理，请重新下载';
+                setDownloadProgress(cacheMessage, null, '', '缓存不可用');
+                toast(cacheMessage, true);
             } else if (detail) {
                 var failure = detail.error_message || (detail.status === 'budget_blocked' ? '下载任务被今日费用或调用上限阻止' : '视频下载失败');
                 setDownloadProgress(failure, null, '', '下载任务未完成');
@@ -774,9 +806,11 @@
         ]);
         state.settings = values[0];
         state.providers = values[1].providers || [];
+        state.keystream = values[1].keystream || null;
         state.targets = values[2].items || [];
         state.maxTargets = values[2].max_targets;
         state.runs = values[3].items || [];
+        renderKeystreamStatus();
         renderProviderFilter();
         renderReviewTargetFilter();
         renderTargets();
@@ -826,6 +860,11 @@
             var download = event.target.closest('[data-download-run]');
             if (download) {
                 triggerVideoDownload({ download_url: download.dataset.downloadRun, filename: download.dataset.downloadFilename });
+                return;
+            }
+            var redownload = event.target.closest('[data-redownload-observation]');
+            if (redownload) {
+                downloadObservationVideo(redownload, redownload.dataset.redownloadObservation);
                 return;
             }
             var button = event.target.closest('[data-retry-run]');

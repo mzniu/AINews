@@ -294,9 +294,18 @@ class IngestionWorker:
             if now - getattr(self, "_last_channel_radar_cleanup_at", 0.0) >= 86400:
                 with self.session_factory() as session:
                     removed = purge_expired(session)
+                removed_files = 0
+                try:
+                    from services.wechat_channels_download.service import purge_expired_cache_files
+
+                    removed_files = purge_expired_cache_files()
+                except Exception as exc:
+                    logger.warning("WeChat Channels cache cleanup failed: {}", exc)
                 self._last_channel_radar_cleanup_at = now
                 if removed:
                     logger.info("Removed {} expired channel radar run(s)", removed)
+                if removed_files:
+                    logger.info("Removed {} expired WeChat Channels cache file(s)", removed_files)
         except Exception as exc:
             logger.warning("Channel radar queue processing failed: {}", exc)
 

@@ -309,10 +309,10 @@ def get_keystream_mode() -> str:
 - [x] 官方样本集成测试在 `AINEWS_REQUIRE_WASM_TESTS=1` 下通过（`local_wasm`，不配置 sidecar）。
 - [ ] 雷达页面在未配置 sidecar 时点击「下载视频」能得到可播放 MP4（真实 TikHub 详情数据）。
 - [ ] `WECHAT_CHANNELS_KEYSTREAM_MODE=sidecar` 时仍通过上游 `/api/keystream` 成功解密。
-- [ ] 失败场景给出对应 `error_code` 与中文提示；不存在静默使用纯 Python 兜底的路径；长度不符不静默截断/补齐。
-- [ ] 缓存、日志、DB、观测与 run 记录中不出现 `decode_key` 与媒体 URL。
+- [x] 失败场景给出对应 `error_code` 与中文提示；不存在静默使用纯 Python 兜底的路径；长度不符不静默截断/补齐。
+- [x] 缓存、日志、DB、观测与 run 记录中不出现 `decode_key` 与媒体 URL。
 - [ ] 桌面打包产物包含所需资产（或首次获取流程验证通过）；`pytest` 新增/相关测试通过。
-- [ ] `.env.example` 与 `docs/wechat-channels-download.md` 更新。
+- [x] `.env.example` 与 `docs/wechat-channels-download.md` 更新。
 
 ## 实施分解
 
@@ -320,7 +320,7 @@ def get_keystream_mode() -> str:
 | --- | --- | --- |
 | M0 前置（✅ 部分完成，2026-12-25） | 确认资产来源=方案 B；Playwright route fulfill + `WxIsaac64` 接口 spike（`scripts/spike_wasm_keystream.py`，全部通过）；固化 keystream 基线 sha256；工作区提交策略待确认 | 资产/线程/route fulfill 阻塞项清零；仅剩提交策略待确认 |
 | M1 核心可用（✅ 完成，2026-12-25） | 落地 `static/wechat-decrypt/worker.html` + README；实现 `keystream.py`（首次 CDN 下载 + sha256 钉死、专属线程执行器/代际隔离、模式分发、严格长度、JS/总超时、catch-all 路由 abort、状态诊断）+ `errors.py`；改造 `decrypt.py`/`service.py`/路由；新增 28 单测 + 2 真实集成测试（`AINEWS_REQUIRE_WASM_TESTS=1` 通过）、fixture 与 README | 官方样本真实解密通过；code review P0/P1 已修复 |
-| M2 雷达闭环 | 错误分类映射到 run；原子缓存写入与一致性校验；缓存清理；`keystream` 状态暴露到 `/providers` 与设置弹窗；前端文案；配置/文档 | 下载/重下/错误提示完整 |
+| M2 雷达闭环（✅ 完成，2026-12-25） | 错误分类映射到 run；原子缓存写入与一致性校验；缓存清理；`keystream` 状态暴露到 `/providers` 与设置弹窗；前端文案；配置/文档 | 下载/重下/错误提示完整 |
 | M3 验证加固 | 端到端与缓存/清理测试；桌面构建产物核对；日志脱敏复查；code review | 达到 DoD |
 
 ## 风险与待确认
@@ -365,3 +365,14 @@ def get_keystream_mode() -> str:
 - P0：超时后跨线程破坏状态/泄漏线程 → 改为“执行器代际 + `_WasmSession`”模型，旧代对象只由旧线程持有；`_abandon_generation` 丢弃整代；`shutdown` 有界回收；`generate` 锁获取带超时；新增超时→恢复测试。
 - P1：路由改 `**/*` catch-all + `urlsplit` 精确同源校验，非本地请求一律 abort；`worker.html` 加 20s JS 级超时，内部超时之和小于外层 90s，重试按剩余预算判断；异常抽到 `errors.py` 且 `KeystreamUnavailableError(WechatChannelsDecryptError)`，`service.py` 先原样透传，包装异常带 `code`；资产写盘 `OSError` 统一转 `KeystreamUnavailableError`；sidecar 错误不回显响应体/URL 细节；临时文件名唯一化 + 流式限大小读取。
 - P2/P3：状态诊断校验 sha256；测试补超时恢复、`_decode_result` 负例、python 告警、sidecar 脱敏、路由 503、磁盘/体积异常；集成夹具优先复用已有缓存；`worker.html` delete 失败 `console.warn`；spike 报告不再明文输出 decode_key。
+
+### M2 执行结果（2026-12-25）
+
+实现：
+- 缓存加固（`services/wechat_channels_download/{service.py,tokens.py}`）：`_store_cached_video` 原子写视频+meta（`.tmp` + `fsync` + `os.replace`，失败清理并抛 `WechatChannelsDownloadError(code="cache_write_failed")`）；`_load_valid_cache` 统一校验 TTL 与 `meta.file_size == 实际大小`，不一致视为未命中并删除；`purge_expired_cache_files()` 清理过期 `.mp4/.json`、过期孤立 `.json` 与超过 1 小时的 `.tmp`，接入 ingestion worker 每日清理分支（同线程串行调用）。
+- 错误分类：`prepare_download_for_detail` 的分类异常（`keystream_unavailable` / `decrypt_failed` / `media_url_rejected` / `invalid_detail` / `download_failed` / `cache_write_failed`）经 `_finish_error` 写入 run 的 `error_code`；`charge_state` 保持已计费状态。
+- 可观测性：`GET /api/channel-radar/pilot/providers` 返回 `keystream` 诊断块（不启动浏览器）；设置弹窗新增只读状态行（就绪 / 缺少资产 / 未安装 Playwright / sidecar 已配置等）。
+- 前端：`list_runs` 为 `video_download` run 暴露 `observation_id`；缓存已过期（无 `download_url`）的成功下载 run 展示「重新下载」并重新入队；下载提示明确计费与缓存有效期内重下免费；`enqueue_video_download` 缺失 `exportId` 的提示补充“短时引用，请重新搜索”。
+- 文档：新增 `docs/wechat-channels-download.md`（两种密钥流形态部署、环境变量、费用/缓存规则、错误码、验证方法、合规与隐私）。
+
+测试：`tests/test_wechat_channels_download_cache.py`（原子写失败无残留、大小不一致丢弃、过期清理、错误分类）、`tests/test_channel_radar_debug.py`（run error_code 映射 5 例、「重新下载」observation_id、过期缓存重新入队）、`tests/test_channel_radar_pilot.py`（`/providers` keystream 诊断、设置弹窗状态、前端文案），与既有 wechat/radar 测试合计 41 个通过。

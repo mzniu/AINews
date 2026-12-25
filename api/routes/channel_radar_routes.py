@@ -90,7 +90,21 @@ def put_settings(payload: dict[str, Any], db: Session = Depends(get_db)):
 
 @router.get("/providers")
 def get_providers(db: Session = Depends(get_db)):
-    return {"providers": service.provider_status(db), "pilot_enabled": bool(load_config().get("enabled"))}
+    from loguru import logger
+
+    keystream_status: dict[str, Any] | None = None
+    try:
+        from services.wechat_channels_download.keystream import get_keystream_status
+
+        # Diagnostics only: never starts a browser or downloads WASM assets.
+        keystream_status = get_keystream_status()
+    except Exception as exc:
+        logger.warning("Channel radar keystream diagnostics unavailable: {}", type(exc).__name__)
+    return {
+        "providers": service.provider_status(db),
+        "pilot_enabled": bool(load_config().get("enabled")),
+        "keystream": keystream_status,
+    }
 
 
 @router.get("/targets")

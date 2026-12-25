@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 import httpx
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -12,6 +13,8 @@ from services.channel_radar.providers.tikhub import TikHubProvider
 from services.channel_radar.contracts import ProviderPage
 from services.channel_radar import service as radar_service
 from services.channel_radar.service import list_observations, run_detail
+from services.wechat_channels_download.errors import KeystreamUnavailableError
+from services.wechat_channels_download.service import WechatChannelsDownloadError
 from src.db.channel_radar_schema import ensure_channel_radar_columns
 from src.db.engine import Base
 from src.db.models.channel_radar import (
@@ -633,3 +636,210 @@ def test_channel_radar_schema_migration_adds_reference_storage() -> None:
     ensure_channel_radar_columns(engine)
     names = {column["name"] for column in inspect(engine).get_columns("channel_radar_observations")}
     assert "source_refs_json" in names
+
+
+def _radar_test_session():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    tables = [
+        ChannelRadarTarget.__table__,
+        ChannelRadarProbeRun.__table__,
+        ChannelRadarObservation.__table__,
+        ChannelRadarLabel.__table__,
+    ]
+    Base.metadata.create_all(engine, tables=tables)
+    return sessionmaker(bind=engine)
+
+
+def _patch_radar_tikhub(monkeypatch, provider_factory) -> None:
+    monkeypatch.setattr(radar_service, "load_config", lambda: {
+        "enabled": True,
+        "providers": {"tikhub": {
+            "enabled": True,
+            "max_daily_calls": 10,
+            "max_daily_spend_usd": 1.0,
+            "estimated_unit_cost_usd": 0.01,
+        }},
+    })
+    monkeypatch.setattr(radar_service, "has_provider_api_key", lambda _provider_id: True)
+    monkeypatch.setattr(radar_service, "_provider", lambda _provider_id, cfg=None: provider_factory())
+    monkeypatch.setattr(radar_service, "provider_usage", lambda _db, _provider_id: {
+        "calls_used": 0,
+        "spend_reserved_usd": 0.0,
+    })
+
+
+def _seed_download_run(Session, observation_id: str = "observation-1") -> tuple[str, str]:
+    with Session() as db:
+        observation = ChannelRadarObservation(
+            id=observation_id,
+            probe_run_id="source-run",
+            first_seen_run_id="source-run",
+            provider_id="tikhub",
+            title="Search result",
+            metrics_json="{}",
+            field_availability_json="{}",
+            filter_flags_json="{}",
+            source_refs_json=(
+                '{"tikhub_export_id":"export/download-ref",'
+                '"tikhub_feed_nonce_id":"1234567890123456789"}'
+            ),
+        )
+        db.add(observation)
+        run = ChannelRadarProbeRun(
+            group_id="download-group",
+            kind="video_download",
+            provider_id="tikhub",
+            status="pending",
+            estimated_amount=0.01,
+            charge_state="pending",
+            input_json=(
+                '{"observation_id":"' + observation_id + '",'
+                '"export_id":"export/download-ref",'
+                '"feed_nonce_id":"1234567890123456789"}'
+            ),
+        )
+        db.add(run)
+        db.commit()
+        return observation_id, run.id
+
+
+@pytest.mark.parametrize(
+    ("error_factory", "expected_code"),
+    [
+        (lambda: KeystreamUnavailableError("本地解密组件不可用"), "keystream_unavailable"),
+        (lambda: WechatChannelsDownloadError("视频解密失败", code="decrypt_failed"), "decrypt_failed"),
+        (lambda: WechatChannelsDownloadError("媒体域名不受信任", code="media_url_rejected"), "media_url_rejected"),
+        (lambda: WechatChannelsDownloadError("缺少 media 信息", code="invalid_detail"), "invalid_detail"),
+        (lambda: WechatChannelsDownloadError("下载视频失败（HTTP 502）"), "download_failed"),
+        (lambda: WechatChannelsDownloadError("写入本地视频缓存失败", code="cache_write_failed"), "cache_write_failed"),
+    ],
+)
+def test_video_download_run_maps_error_codes(monkeypatch, tmp_path, error_factory, expected_code):
+    from services.wechat_channels_download import service as download_service
+
+    monkeypatch.setattr(download_service, "get_cache_dir", lambda: tmp_path / "cache")
+    Session = _radar_test_session()
+    _, run_id = _seed_download_run(Session)
+
+    class FakeProvider:
+        def fetch_video_detail(self, *, export_id, feed_nonce_id):
+            return ProviderPage(items=[{"id": "1", "media": {"decode_key": "transient"}}], http_status=200)
+
+        def close(self):
+            pass
+
+    _patch_radar_tikhub(monkeypatch, FakeProvider)
+    error = error_factory()
+
+    def raise_error(detail, source_key):
+        raise error
+
+    monkeypatch.setattr(download_service, "prepare_download_for_detail", raise_error)
+
+    assert radar_service.process_one_pending_run(Session) is True
+    with Session() as db:
+        run = db.query(ChannelRadarProbeRun).filter_by(id=run_id).one()
+        assert run.status == "failed"
+        assert run.error_code == expected_code
+        assert run.charge_state == "unconfirmed"
+        assert run.billed_amount == pytest.approx(0.01)
+        assert "transient" not in (run.error_message or "")
+
+
+def test_video_download_run_lists_observation_id_for_redownload(monkeypatch, tmp_path):
+    from services.wechat_channels_download import service as download_service
+
+    Session = _radar_test_session()
+    observation_id, run_id = _seed_download_run(Session, observation_id="observation-redownload")
+    video_path = tmp_path / ("a" * 24 + ".mp4")
+    video_path.write_bytes(b"decrypted-video")
+    monkeypatch.setenv("WECHAT_CHANNELS_DOWNLOAD_SIGNING_SECRET", "radar-test-signing-key")
+    monkeypatch.setattr(
+        download_service,
+        "prepare_download_for_detail",
+        lambda detail, source_key: (
+            video_path,
+            {"title": "clip", "file_size": video_path.stat().st_size, "filename": "clip.mp4"},
+        ),
+    )
+    monkeypatch.setattr(
+        download_service,
+        "get_cached_video_by_file_id",
+        lambda file_id: (video_path, {"filename": "clip.mp4"}) if file_id == video_path.stem else None,
+    )
+
+    class FakeProvider:
+        def fetch_video_detail(self, *, export_id, feed_nonce_id):
+            return ProviderPage(items=[{"id": "1"}], http_status=200)
+
+        def close(self):
+            pass
+
+    _patch_radar_tikhub(monkeypatch, FakeProvider)
+    assert radar_service.process_one_pending_run(Session) is True
+    with Session() as db:
+        listed = next(item for item in radar_service.list_runs(db) if item["id"] == run_id)
+        assert listed["observation_id"] == observation_id
+        assert listed["download_url"].startswith("/api/wechat-channels/files/")
+
+
+def test_succeeded_download_run_without_cache_file_has_no_download_url(monkeypatch, tmp_path):
+    Session = _radar_test_session()
+    _, run_id = _seed_download_run(Session, observation_id="observation-missing-cache")
+    with Session() as db:
+        run = db.query(ChannelRadarProbeRun).filter_by(id=run_id).one()
+        run.status = "succeeded"
+        run.result_summary_json = '{"file_id":"aaaaaaaaaaaaaaaaaaaaaaaa","title":"clip","file_size":4}'
+        db.commit()
+        listed = next(item for item in radar_service.list_runs(db) if item["id"] == run_id)
+        assert listed["observation_id"] == "observation-missing-cache"
+        assert "download_url" not in listed
+
+
+def test_expired_cached_video_is_requeued(monkeypatch, tmp_path):
+    import json
+
+    from services.wechat_channels_download import service as download_service
+    from services.wechat_channels_download.tokens import cache_key_for_share_url
+
+    Session = _radar_test_session()
+    observation_id = "observation-expired"
+    with Session() as db:
+        db.add(ChannelRadarObservation(
+            id=observation_id,
+            probe_run_id="source-run",
+            first_seen_run_id="source-run",
+            provider_id="tikhub",
+            title="Search result",
+            metrics_json="{}",
+            field_availability_json="{}",
+            filter_flags_json="{}",
+            source_refs_json=(
+                '{"tikhub_export_id":"export/download-ref",'
+                '"tikhub_feed_nonce_id":"1234567890123456789"}'
+            ),
+        ))
+        db.commit()
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    monkeypatch.setattr(download_service, "get_cache_dir", lambda: cache_dir)
+    key = cache_key_for_share_url(f"ainews-source:{observation_id}")
+    (cache_dir / f"{key}.mp4").write_bytes(b"decrypted")
+    (cache_dir / f"{key}.json").write_text(
+        json.dumps({"cached_at": 1000, "file_size": 9, "title": "expired"}),
+        encoding="utf-8",
+    )
+    _patch_radar_tikhub(monkeypatch, lambda: None)
+
+    with Session() as db:
+        observation = db.query(ChannelRadarObservation).filter_by(id=observation_id).one()
+        result = radar_service.enqueue_video_download(db, observation.id)
+        db.commit()
+        assert "cached" not in result
+        assert result["already_queued"] is False
+        assert result["run_id"]
+

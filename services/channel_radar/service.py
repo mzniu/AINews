@@ -425,7 +425,7 @@ def enqueue_video_download(db: Session, observation_id: str) -> dict[str, Any]:
     export_id = str(refs.get("tikhub_export_id") or "").strip()
     feed_nonce_id = str(refs.get("tikhub_feed_nonce_id") or "").strip()
     if not export_id:
-        raise ValueError("视频下载需要搜索结果中的 exportId，请重新执行搜索")
+        raise ValueError("视频下载需要搜索结果中的 exportId；搜索的 exportId 为短时引用，请重新搜索后再下载")
 
     from services.wechat_channels_download.service import cached_download_link_for_source
 
@@ -979,7 +979,15 @@ def _video_download_run_link(run: ChannelRadarProbeRun) -> dict[str, str]:
     from services.wechat_channels_download.service import build_public_download_path, get_cached_video_by_file_id
     from services.wechat_channels_download.tokens import issue_download_token
 
-    cached = get_cached_video_by_file_id(file_id)
+    try:
+        cached = get_cached_video_by_file_id(file_id)
+    except Exception as exc:
+        logger.warning(
+            "Failed to read cached video for channel radar run {}: {}",
+            run.id,
+            type(exc).__name__,
+        )
+        return {}
     if not cached:
         return {}
     _video_path, meta = cached
@@ -997,18 +1005,20 @@ def list_runs(db: Session, *, limit: int = 100) -> list[dict[str, Any]]:
         .limit(max(1, min(200, int(limit))))
         .all()
     )
-    return [
-        {
+    items: list[dict[str, Any]] = []
+    for run, label in rows:
+        input_data = _json_load(run.input_json, {})
+        items.append({
             "id": run.id,
             "group_id": run.group_id,
             "target_id": run.target_id,
-            "target_label": label or _json_load(run.input_json, {}).get("query", "账号查询"),
+            "target_label": label or input_data.get("query", "账号查询"),
             "kind": run.kind,
             "provider_id": run.provider_id,
-            "expression_index": int(_json_load(run.input_json, {}).get("expression_index") or 0),
-            "search_expression": _json_load(run.input_json, {}).get("query"),
-            "sort_mode": _json_load(run.input_json, {}).get("sort_mode"),
-            "expression_count": len(_json_load(run.input_json, {}).get("expressions") or []),
+            "expression_index": int(input_data.get("expression_index") or 0),
+            "search_expression": input_data.get("query"),
+            "sort_mode": input_data.get("sort_mode"),
+            "expression_count": len(input_data.get("expressions") or []),
             "status": run.status,
             "created_at": run.created_at,
             "started_at": run.started_at,
@@ -1022,10 +1032,12 @@ def list_runs(db: Session, *, limit: int = 100) -> list[dict[str, Any]]:
             "currency": run.currency,
             "error_code": run.error_code,
             "error_message": run.error_message,
+            "observation_id": (
+                input_data.get("observation_id") if run.kind == "video_download" else None
+            ),
             **_video_download_run_link(run),
-        }
-        for run, label in rows
-    ]
+        })
+    return items
 
 
 def run_detail(db: Session, run_id: str) -> dict[str, Any] | None:

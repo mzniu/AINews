@@ -643,21 +643,26 @@ def get_keystream_status() -> dict[str, Any]:
 
     asset_dir: Path | None = None
     override = (os.getenv("WECHAT_CHANNELS_WASM_DIR") or "").strip()
-    candidates: list[Path] = []
     if override:
-        candidates.append(Path(override))
-    candidates.extend([get_wasm_cache_dir(), get_wasm_static_dir()])
-    for candidate in candidates:
-        if _assets_valid(candidate):
-            asset_dir = candidate
-            break
+        # Mirror ensure_wasm_assets(): an explicit override never falls back to
+        # the cache/static directories.
+        override_dir = Path(override)
+        default_asset_dir = override_dir
+        if _assets_valid(override_dir):
+            asset_dir = override_dir
+    else:
+        default_asset_dir = get_wasm_cache_dir()
+        for candidate in (default_asset_dir, get_wasm_static_dir()):
+            if _assets_valid(candidate):
+                asset_dir = candidate
+                break
     worker_path = get_worker_html_path()
     return {
         "mode": raw_mode,
         "effective_mode": effective_mode,
         "mode_valid": mode_valid,
         "wasm_assets_ready": bool(asset_dir and worker_path.is_file()),
-        "wasm_asset_dir": str(asset_dir or get_wasm_cache_dir()),
+        "wasm_asset_dir": str(asset_dir or default_asset_dir),
         "worker_html_ready": worker_path.is_file(),
         "playwright_importable": _playwright_importable(),
         "sidecar_configured": sidecar_configured,

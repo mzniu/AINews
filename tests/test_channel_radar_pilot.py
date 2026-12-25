@@ -155,6 +155,45 @@ def test_channel_radar_page_route_serves_the_key_settings_ui() -> None:
     response = TestClient(app).get("/channel-radar")
     assert response.status_code == 200
     assert 'id="settingsOpenBtn"' in response.text
-    assert "channel_radar_pilot.js?v=20261224-download-progress3" in response.text
+    assert "channel_radar_pilot.js?v=20261225-m2-download" in response.text
     assert 'id="downloadProgress"' in response.text
     assert 'id="downloadProgressBar"' in response.text
+    assert 'id="keystreamStatus"' in response.text
+
+
+def test_providers_api_exposes_keystream_diagnostics(
+    radar_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WECHAT_CHANNELS_KEYSTREAM_MODE", raising=False)
+    monkeypatch.delenv("WECHAT_CHANNELS_KEYSTREAM_API_URL", raising=False)
+    monkeypatch.delenv("WECHAT_CHANNELS_WASM_DIR", raising=False)
+    response = radar_client.get("/api/channel-radar/pilot/providers")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    keystream = body["keystream"]
+    assert isinstance(keystream, dict)
+    assert keystream["mode"] in {"auto", "local_wasm", "sidecar", "python"}
+    assert "effective_mode" in keystream
+    assert isinstance(keystream["wasm_assets_ready"], bool)
+    assert isinstance(keystream["playwright_importable"], bool)
+    assert "sidecar_configured" in keystream
+
+
+def test_settings_ui_renders_readonly_keystream_status() -> None:
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "static/js/channel_radar_pilot.js").read_text(encoding="utf-8")
+    assert "renderKeystreamStatus" in script
+    assert "state.keystream = values[1].keystream" in script
+    assert "解密：本地官方 WASM（就绪）" in script
+    assert "解密未就绪" in script
+    assert "status.sidecar_configured" in script
+    assert "缓存文件已失效或被清理" in script
+
+
+def test_download_ui_mentions_billing_and_offers_redownload_when_cache_missing() -> None:
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "static/js/channel_radar_pilot.js").read_text(encoding="utf-8")
+    assert "下载会调用一次 TikHub 详情（计费），缓存有效期内重下免费" in script
+    assert "data-redownload-observation" in script
+    assert "重新下载" in script
+
