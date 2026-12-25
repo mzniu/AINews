@@ -13,7 +13,7 @@ defaults:
   stop_after_existing: 5
   ingest_performance:
     auto_llm_for_sa_on_ingest: false
-    story_cluster_llm_on_ingest: true
+    story_cluster_llm_on_ingest: false
   story_cluster:
     enabled: true
     title_threshold: 0.70
@@ -120,6 +120,60 @@ sources:
     schedule_cron: "5 * * * *"
     requires_playwright: false
     max_list_pages: 2
+
+  - id: yicai_brief
+    slug: yicai_brief
+    display_name: 第一财经·快讯
+    enabled: false
+    adapter: yicai_news
+    base_url: https://www.yicai.com
+    list_url: https://www.yicai.com/api/ajax/getbrieflist?pagesize=30&lastid=0&category=0
+    list_mode: brief
+    list_theme: 宏观财经
+    list_keywords:
+      - 财经
+      - 第一财经
+      - 快讯
+    list_pagination:
+      type: single_page
+    schedule_cron: "*/20 * * * *"
+    requires_playwright: false
+    max_list_pages: 1
+
+  - id: yicai_articles
+    slug: yicai_articles
+    display_name: 第一财经·资讯
+    enabled: false
+    adapter: yicai_news
+    base_url: https://www.yicai.com
+    list_url: https://www.yicai.com/api/ajax/getlatest?page=1&pagesize=30
+    list_theme: 宏观财经
+    list_keywords:
+      - 财经
+      - 第一财经
+      - 宏观
+    list_pagination:
+      type: query_index
+      param: page
+      start: 1
+    schedule_cron: "20 */2 * * *"
+    requires_playwright: false
+    max_list_pages: 2
+
+  - id: wallstreetcn_articles
+    slug: wallstreetcn_articles
+    display_name: 华尔街见闻·要闻
+    enabled: false
+    adapter: wallstreetcn_news
+    base_url: https://wallstreetcn.com
+    api_base_url: https://api-one.wallstcn.com/apiv1
+    list_url: >-
+      https://api-one.wallstcn.com/apiv1/content/information-flow?channel=global-channel&accept=article&limit=30
+    list_pagination:
+      type: single_page
+    schedule_cron: "15 */2 * * *"
+    requires_playwright: false
+    max_list_pages: 1
 
   - id: qq_news_tech
     slug: qq_news_tech

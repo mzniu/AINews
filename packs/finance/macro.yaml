@@ -4,41 +4,89 @@ industry:
   l1: finance
   l2: macro
   display_name: 宏观财经
-  pack_version: "1.0.0"
+  pack_version: "1.4.0"
   extends: finance/_defaults.yaml
 
 ingestion:
   sources:
     add:
       - ref: qq_news_fx
+      - ref: wallstreetcn_articles
+      - ref: yicai_articles
+      - ref: yicai_brief
     remove: []
-    patch: []
+    patch:
+      - ref: qq_news_fx
+        schedule_cron: "10 * * * *"
+      - ref: wallstreetcn_articles
+        schedule_cron: "15 */2 * * *"
+      - ref: yicai_articles
+        schedule_cron: "20 */2 * * *"
+      - ref: yicai_brief
+        schedule_cron: "*/20 * * * *"
 
 hot_radar:
   boards:
     add:
-      - ref: sina_ai
+      - ref: wallstreetcn_daily
+      - ref: sina_finance_7x24
+      - ref: yicai_news_rank
+      - ref: baidu_finance
     remove: []
     patch:
-      - ref: sina_ai
-        display: 宏观舆情
+      - ref: wallstreetcn_daily
+        weight: 1.0
+      - ref: sina_finance_7x24
+        weight: 0.95
+      - ref: baidu_finance
+        weight: 0.88
 
 scoring:
   profile: flash_news
   overrides:
     industry_bonus:
-      max_total_points: 7
+      max_total_points: 8
     keywords:
-      tier_s: ["央行", "GDP", "通胀", "降息"]
-      tier_a: ["PMI", "CPI", "汇率", "国债"]
+      tier_s:
+        - 央行
+        - 美联储
+        - GDP
+        - 通胀
+        - 降息
+        - 加息
+      tier_a:
+        - PMI
+        - CPI
+        - PPI
+        - 汇率
+        - 国债
+        - 降准
+        - 财政政策
+        - 货币政策
+      tier_b:
+        - 社融
+        - M2
+        - 外汇储备
+        - 人民币汇率
     weights:
-      hot_radar: 0.08
+      hot_radar: 0.1
+      timeliness: 0.16
 
 content_methodology:
-  target_audience_template: "关注宏观经济与政策走向的读者"
+  target_audience_template: "关注宏观经济、政策与资产价格的读者"
   praise_tag_candidates:
-    add: ["看得懂政策", "宏观嗅觉准"]
+    add: ["看得懂政策", "宏观嗅觉准", "会抓数据"]
+  industry_examples:
+    - audience: "理财博主"
+      topic_hook: "央行 Unexpected 降准"
+      praise: "总能把政策翻译成普通人听得懂的话"
+    - audience: "二级市场从业者"
+      topic_hook: "美国 CPI 超预期"
+      praise: "宏观判断扎实，不跟风 panic"
+    - audience: "财经科普号"
+      topic_hook: "国债收益率曲线倒挂"
+      praise: "复杂概念讲得清楚又不装"
 
 metadata:
-  updated_at: "2026-09-19T00:00:00Z"
-  content_hash: "bundled-finance-macro-m0d"
+  updated_at: "2026-11-12T00:00:00Z"
+  content_hash: "bundled-finance-macro-1.4.0"

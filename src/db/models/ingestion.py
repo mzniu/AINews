@@ -40,6 +40,7 @@ class IngestionJob(Base):
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -52,6 +53,7 @@ class CrawlRun(Base):
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="running")
     started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     stats_json: Mapped[str] = mapped_column(Text, default="{}")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -79,6 +81,7 @@ class IngestedArticle(Base):
     view_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     score_total: Mapped[float | None] = mapped_column(Float, nullable=True)
     score_grade: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    editorial_score_total: Mapped[float | None] = mapped_column(Float, nullable=True)
     score_breakdown_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     score_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     scored_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -165,6 +168,68 @@ class StoryArticle(Base):
     article_id: Mapped[str] = mapped_column(String(32), ForeignKey("ingested_articles.id"))
     role: Mapped[str] = mapped_column(String(32), default="related")
     similarity_score: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class StoryClusterDecision(Base):
+    """Append-only comparison record for shadow and event-level decisions."""
+
+    __tablename__ = "story_cluster_decisions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    article_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    candidate_article_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    event_label: Mapped[str] = mapped_column(String(24), nullable=False)
+    recommended_action: Mapped[str] = mapped_column(String(24), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    reason_codes_json: Mapped[str] = mapped_column(Text, default="[]")
+    evidence_json: Mapped[str] = mapped_column(Text, default="{}")
+    legacy_should_match: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    legacy_score: Mapped[float] = mapped_column(Float, nullable=False)
+    legacy_method: Mapped[str] = mapped_column(String(64), default="rule")
+    evaluator_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    config_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class StoryClusterCorrection(Base):
+    """Reversible, user-approved changes to Story membership."""
+
+    __tablename__ = "story_cluster_corrections"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    article_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    affected_story_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    before_state_json: Mapped[str] = mapped_column(Text, default="{}")
+    after_members_json: Mapped[str] = mapped_column(Text, default="{}")
+    after_article_story_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class StoryClusterFeedback(Base):
+    """An active manual separation constraint for an article and a Story."""
+
+    __tablename__ = "story_cluster_feedback"
+    __table_args__ = (
+        UniqueConstraint(
+            "correction_id",
+            "separated_article_id",
+            "story_id",
+            name="uq_story_cluster_feedback",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    correction_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("story_cluster_corrections.id"), index=True
+    )
+    separated_article_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    story_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class StoryAsset(Base):

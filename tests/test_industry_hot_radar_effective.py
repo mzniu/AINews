@@ -167,7 +167,12 @@ def test_public_without_selected_shows_pack_add_subset(tmp_path, monkeypatch: py
     public = public_hot_radar_settings()
     assert public["selection_source"] == "pack"
     assert public["active_industry_id"] == "finance/macro"
-    assert {b["id"] for b in public["boards"]} == {"sina_ai"}
+    assert {b["id"] for b in public["boards"]} == {
+        "wallstreetcn_daily",
+        "sina_finance_7x24",
+        "yicai_news_rank",
+        "baidu_finance",
+    }
 
 
 def test_save_roundtrip_maps_hashid_and_sets_selection_source_user(
@@ -201,7 +206,7 @@ def test_save_does_not_drop_other_industry_selected(tmp_path, monkeypatch: pytes
         yaml.dump(
             {
                 "selected_by_industry": {
-                    "finance/macro": [{"id": "sina_ai", "enabled": True}],
+                    "finance/macro": [{"id": "wallstreetcn_daily", "enabled": True}],
                 }
             },
             allow_unicode=True,
@@ -222,7 +227,7 @@ def test_save_does_not_drop_other_industry_selected(tmp_path, monkeypatch: pytes
         }
     )
     saved_local = yaml.safe_load(local_path.read_text(encoding="utf-8"))
-    assert saved_local["selected_by_industry"]["finance/macro"][0]["id"] == "sina_ai"
+    assert saved_local["selected_by_industry"]["finance/macro"][0]["id"] == "wallstreetcn_daily"
     assert saved_local["selected_by_industry"][DEFAULT_INDUSTRY_ID][0]["id"] == "ithome_ai"
 
 

@@ -1,11 +1,11 @@
 """Fresh SQLite init produces ORM-complete schema (P1 gate)."""
 from __future__ import annotations
 
-from sqlalchemy import create_engine, text
-
-from src.db.engine import init_db
-from src.db.schema_parity import compare_schema_to_orm
 import pytest
+from sqlalchemy import create_engine, inspect, text
+
+from src.db.engine import _ensure_sqlite_columns, init_db
+from src.db.schema_parity import compare_schema_to_orm
 
 
 def test_fresh_sqlite_init_matches_orm(tmp_path):
@@ -41,6 +41,37 @@ def test_compare_detects_missing_column_on_legacy_table(tmp_path):
     finally:
         engine.dispose()
 
+
+def test_existing_sqlite_gains_nullable_editorial_score_without_changing_old_rows(tmp_path):
+    url = f"sqlite:///{(tmp_path / 'upgrade.db').as_posix()}"
+    init_db(url)
+    with create_engine(url).begin() as conn:
+        conn.execute(text(
+            "DROP INDEX ix_ingested_articles_industry_editorial_published_id"
+        ))
+        conn.execute(text("ALTER TABLE ingested_articles DROP COLUMN editorial_score_total"))
+        conn.execute(text(
+            "INSERT INTO ingested_articles (id, title, source_id, canonical_url, keywords_json, "
+            "tags_json, status, created_at, playbook_force_current, industry_id) "
+            "VALUES ('old', '旧新闻', 'src', 'https://example.com', '[]', '[]', 'fetched', "
+            "CURRENT_TIMESTAMP, FALSE, 'tech/ai')"
+        ))
+
+    engine = create_engine(url)
+    try:
+        for _ in range(2):
+            _ensure_sqlite_columns(engine)
+        column = next(column for column in inspect(engine).get_columns("ingested_articles")
+                      if column["name"] == "editorial_score_total")
+        assert column["nullable"]
+        with engine.connect() as conn:
+            assert conn.execute(text(
+                "SELECT editorial_score_total FROM ingested_articles WHERE id='old'"
+            )).one() == (None,)
+    finally:
+        engine.dispose()
+
+
 def test_sqlite_performance_indexes_are_created_idempotently(tmp_path):
     from src.db.performance_indexes import ensure_sqlite_performance_indexes
 
@@ -63,6 +94,7 @@ def test_sqlite_performance_indexes_are_created_idempotently(tmp_path):
     finally:
         engine.dispose()
 
+
 def test_sqlite_index_failure_does_not_block_database_initialization(
     tmp_path, monkeypatch
 ):
@@ -81,6 +113,7 @@ def test_sqlite_index_failure_does_not_block_database_initialization(
         assert "ingested_articles" in inspect(get_engine()).get_table_names()
     finally:
         get_engine().dispose()
+
 
 def test_postgres_index_migration_uses_bounded_concurrent_ddl():
     from types import SimpleNamespace

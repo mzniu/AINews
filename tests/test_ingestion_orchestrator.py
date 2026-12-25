@@ -146,3 +146,53 @@ def test_recrawl_article_refreshes_existing_record(db_session, monkeypatch):
     assert article.title == old_title
     assert (ingest_dir / "aitnt_travel" / article_id / "content.txt").exists()
     assert session.query(IngestedArticle).count() == 1
+
+
+def test_crawl_note_writes_task_log(db_session, tmp_path, monkeypatch):
+    monkeypatch.setenv("AINEWS_DATA_DIR", str(tmp_path / "data"))
+    from src.utils.paths import get_data_dir
+
+    get_data_dir.cache_clear()
+    session, _ingest_dir = db_session
+    IngestionOrchestrator(session)._note("job-log", None, "开始抓取 示例")
+    text = (tmp_path / "data" / "logs" / "crawl-jobs" / "job-log.log").read_text(encoding="utf-8")
+    assert "开始抓取 示例" in text
+    get_data_dir.cache_clear()
+
+
+def test_crawl_dedupes_by_sha_without_library_scans(db_session, monkeypatch):
+    session, _ingest_dir = db_session
+    list_html = (FIXTURE_DIR / "list_index1.html").read_text(encoding="utf-8")
+    detail_html = (FIXTURE_DIR / "detail_27818.html").read_text(encoding="utf-8")
+
+    def fake_fetch(url: str) -> str:
+        if "index=" in url or url.endswith("?index=1") or "travel.aitntnews.com/?" in url:
+            return list_html
+        return detail_html
+
+    monkeypatch.setattr(
+        "services.ingestion.adapters.aitnt_news.AitntNewsAdapter.fetch_html",
+        lambda self, url: fake_fetch(url),
+    )
+    monkeypatch.setattr(
+        "services.ingestion.orchestrator.download_image",
+        lambda *args, **kwargs: {"success": False, "error": "stub"},
+    )
+
+    def forbid_near_index(*_args, **_kwargs):
+        raise AssertionError("crawl should not load the near-dhash index")
+
+    def forbid_path_scan(*_args, **_kwargs):
+        raise AssertionError("new article should not resolve every library path")
+
+    monkeypatch.setattr(
+        "services.ingestion.image_content_dedupe.load_near_dhash_index",
+        forbid_near_index,
+    )
+    monkeypatch.setattr(
+        "services.ingestion.image_content_dedupe.referenced_image_paths",
+        forbid_path_scan,
+    )
+    stats = IngestionOrchestrator(session).run_source("aitnt_travel")
+    assert stats["failed"] == 0
+    assert stats["new"] >= 1

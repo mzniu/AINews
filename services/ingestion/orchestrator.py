@@ -56,6 +56,8 @@ def _download_article_images(
     session,
     article_id: str,
     reserved_paths: set[Path] | None = None,
+    near_index=None,
+    on_progress=None,
 ) -> list[dict]:
     from services.ingestion.image_content_dedupe import (
         ImageCandidate,
@@ -65,12 +67,17 @@ def _download_article_images(
     )
 
     max_images = int(cfg.get("max_images_per_article", 20))
+    total = min(len(image_urls), max_images)
     max_bytes = int(cfg.get("max_image_bytes", 10 * 1024 * 1024))
     downloaded: list[dict] = []
     batch: list[ImageCandidate] = []
     if cfg.get("download_images", True):
         for idx, image_url in enumerate(image_urls[:max_images], start=1):
+            if on_progress is not None:
+                on_progress(f"下载配图 {idx}/{total}")
             if batch_has_same_url(image_url, batch):
+                if on_progress is not None:
+                    on_progress(f"配图 {idx}/{total} 与本篇链接重复，已跳过")
                 continue
             result = download_image(
                 image_url,
@@ -87,7 +94,10 @@ def _download_article_images(
                 "download_status": "ok" if result.get("success") else "failed",
                 "local_path": result.get("local_path"),
             }
-            if image_record["download_status"] == "ok":
+            if image_record["download_status"] != "ok":
+                if on_progress is not None:
+                    on_progress(f"配图 {idx}/{total} 下载失败：{result.get('error') or '未知错误'}")
+            else:
                 fields = settle_downloaded_image(
                     session,
                     article_id=article_id,
@@ -96,10 +106,23 @@ def _download_article_images(
                     sha256=result.get("sha256"),
                     download_status="ok",
                     batch=batch,
+                    near_index=near_index,
+                    exact_only=True,
                 )
                 if fields is None:
+                    if on_progress is not None:
+                        on_progress(f"配图 {idx}/{total} 与本篇重复，已跳过")
                     continue
                 image_record.update(fields)
+                if on_progress is not None:
+                    if fields.get("screen_reason") == "linked_duplicate":
+                        on_progress(f"配图 {idx}/{total} 与库内重复，已复用")
+                    elif fields.get("screen_status") != "passed":
+                        on_progress(
+                            f"配图 {idx}/{total} 未通过：{fields.get('screen_reason') or '未通过'}"
+                        )
+                    else:
+                        on_progress(f"配图 {idx}/{total} 已保存")
             downloaded.append(image_record)
             kept = candidate_from_record(article_id, image_record)
             if kept is not None:
@@ -123,6 +146,9 @@ def _download_article_images(
                 article_id=article_id,
                 batch=batch,
                 reserved_paths=reserved_paths,
+                near_index=near_index,
+                on_progress=on_progress,
+                exact_only=True,
             )
         )
     return downloaded
@@ -131,6 +157,34 @@ def _download_article_images(
 class IngestionOrchestrator:
     def __init__(self, session: Session) -> None:
         self.session = session
+
+    def _touch_heartbeat(self, job_id: str | None, run_id: str | None) -> None:
+        from sqlalchemy.orm import Session
+
+        from services.ingestion.job_recovery import touch_crawl_heartbeat
+
+        now_session = self.session
+        if now_session.in_transaction():
+            touch_crawl_heartbeat(now_session, job_id=job_id, run_id=run_id)
+            return
+        side = Session(bind=now_session.get_bind())
+        try:
+            touch_crawl_heartbeat(side, job_id=job_id, run_id=run_id)
+            side.commit()
+        except Exception:
+            side.rollback()
+        finally:
+            side.close()
+
+    def _prepare_crawl(self, job_id: str | None, run_id: str):
+        self._touch_heartbeat(job_id, run_id)
+        return ()
+
+    def _note(self, job_id: str | None, run_id: str | None, message: str) -> None:
+        from services.ingestion.crawl_progress import append_crawl_progress
+
+        self._touch_heartbeat(job_id, run_id)
+        append_crawl_progress(job_id, message)
 
     def _discover_list_with_retry(self, adapter, list_url: str, *, attempts: int = 3):
         last_exc: Exception | None = None
@@ -158,6 +212,8 @@ class IngestionOrchestrator:
         self.session.flush()
         run_id = run.id
         self.session.commit()
+        near_index = self._prepare_crawl(job_id, run_id)
+        self._note(job_id, run_id, f"开始抓取 {source.display_name}")
 
         stats = {"seen": 0, "new": 0, "skipped": 0, "failed": 0, "errors": []}
         consecutive_existing = 0
@@ -179,7 +235,9 @@ class IngestionOrchestrator:
                 if stats["new"] >= max_new:
                     break
                 list_url = build_list_page_url(cfg, page)
+                self._note(job_id, run_id, f"打开列表第 {page} 页")
                 refs = self._discover_list_with_retry(adapter, list_url)
+                self._note(job_id, run_id, f"列表第 {page} 页 {len(refs)} 条")
                 for ref in refs:
                     if stats["new"] >= max_new:
                         break
@@ -188,7 +246,9 @@ class IngestionOrchestrator:
                     if url in existing_urls:
                         stats["skipped"] += 1
                         consecutive_existing += 1
+                        self._note(job_id, run_id, f"跳过已入库 {(ref.title or url)[:80]}")
                         if consecutive_existing >= stop_after:
+                            self._note(job_id, run_id, f"连续 {stop_after} 条已入库，停止翻页")
                             break
                         continue
                     consecutive_existing = 0
@@ -201,6 +261,8 @@ class IngestionOrchestrator:
                             cfg,
                             cluster_options=cluster_options,
                             perf=perf,
+                            near_index=near_index,
+                            job_id=job_id,
                         )
                         existing_urls.add(url)
                         stats["new"] += 1
@@ -216,6 +278,7 @@ class IngestionOrchestrator:
                         self.session.rollback()
                         stats["failed"] += 1
                         stats["errors"].append({"url": url, "error": str(exc)})
+                        self._note(job_id, run_id, f"抓取失败 {(ref.title or url)[:60]}：{exc}")
                     if delay > 0:
                         time.sleep(delay)
                 if consecutive_existing >= stop_after:
@@ -225,6 +288,7 @@ class IngestionOrchestrator:
             source = self.session.get(IngestionSource, source_id)
             if run and source:
                 run.status = "partial" if stats["failed"] else "succeeded"
+                run.error_message = None
                 source.last_run_at = datetime.utcnow()
                 if stats["failed"]:
                     source.last_error = f"{stats['failed']} 篇文章抓取失败"
@@ -248,6 +312,11 @@ class IngestionOrchestrator:
                 run.finished_at = datetime.utcnow()
                 stats["duration_sec"] = round(time.perf_counter() - started, 2)
                 run.stats_json = json.dumps(stats, ensure_ascii=False)
+            self._note(
+                job_id,
+                run_id,
+                f"本轮结束：看到 {stats['seen']}，新增 {stats['new']}，跳过 {stats['skipped']}，失败 {stats['failed']}",
+            )
             self.session.commit()
         return stats
 
@@ -272,6 +341,7 @@ class IngestionOrchestrator:
         self.session.flush()
         run_id = run.id
         self.session.commit()
+        near_index = self._prepare_crawl(job_id, run_id)
 
         stats = {
             "seen": 1,
@@ -336,7 +406,11 @@ class IngestionOrchestrator:
             )
 
             self.session.query(ArticleImage).filter_by(article_id=article_id).delete()
-            referenced = referenced_image_paths(self.session, exclude_article_id=article_id)
+            referenced = referenced_image_paths(
+                self.session,
+                exclude_article_id=article_id,
+                path_prefix=article_id,
+            )
             unlink_unreferenced_files(images_dir, referenced)
             videos_dir = article_dir / "videos"
             if videos_dir.exists():
@@ -361,6 +435,8 @@ class IngestionOrchestrator:
                 session=self.session,
                 article_id=article_id,
                 reserved_paths=referenced,
+                near_index=near_index,
+                on_progress=lambda message=None: self._note(job_id, run_id, message) if message else self._touch_heartbeat(job_id, run_id),
             )
 
             article.title = (detail.title if detail else article.title) or article.title
@@ -427,6 +503,7 @@ class IngestionOrchestrator:
             source = self.session.get(IngestionSource, source.id)
             if run and source:
                 run.status = "succeeded"
+                run.error_message = None
                 source.last_success_at = datetime.utcnow()
                 source.last_error = None
         except Exception as exc:
@@ -467,6 +544,7 @@ class IngestionOrchestrator:
         self.session.flush()
         run_id = run.id
         self.session.commit()
+        near_index = self._prepare_crawl(job_id, run_id)
 
         ref = ArticleRef(url=canonicalize_url(url), title=title or url)
         stats = {"seen": 1, "new": 0, "skipped": 0, "failed": 0, "errors": []}
@@ -479,6 +557,8 @@ class IngestionOrchestrator:
                 cfg,
                 cluster_options=cluster_options,
                 perf=perf,
+                near_index=near_index,
+                job_id=job_id,
             )
             stats["new"] = 1
             stats["article_id"] = article.id
@@ -486,6 +566,7 @@ class IngestionOrchestrator:
             source = self.session.get(IngestionSource, source_id)
             if run and source:
                 run.status = "succeeded"
+                run.error_message = None
                 source.last_success_at = datetime.utcnow()
                 source.last_error = None
         except IntegrityError as exc:
@@ -524,8 +605,18 @@ class IngestionOrchestrator:
         *,
         cluster_options: dict,
         perf: dict,
+        near_index=None,
+        job_id: str | None = None,
     ) -> IngestedArticle:
+        def on_progress(message: str | None = None) -> None:
+            if message:
+                self._note(job_id, run_id, message)
+            else:
+                self._touch_heartbeat(job_id, run_id)
+
         url = canonicalize_url(ref.url)
+        title = ((ref.title or url) or "")[:80]
+        on_progress(f"开始《{title}》")
         detail = None
         content_text = ref.summary or ""
         content_html = None
@@ -569,11 +660,9 @@ class IngestionOrchestrator:
         elif ref.cover_image_url:
             image_urls = [ref.cover_image_url]
         video_urls = list(detail.video_urls) if detail and detail.video_urls else []
+        on_progress(f"正文已获取，配图 {len(image_urls)} 张" + (f"，视频 {len(video_urls)} 个" if video_urls else ""))
 
         images_dir = article_dir / "images"
-        from services.ingestion.image_content_dedupe import referenced_image_paths
-
-        referenced = referenced_image_paths(self.session)
         downloaded_images = _download_article_images(
             image_urls=image_urls,
             video_urls=video_urls,
@@ -582,7 +671,8 @@ class IngestionOrchestrator:
             cfg=cfg,
             session=self.session,
             article_id=article_id,
-            reserved_paths=referenced,
+            near_index=near_index,
+            on_progress=on_progress,
         )
 
         from services.industry.profile import get_active_industry_id
@@ -635,6 +725,7 @@ class IngestionOrchestrator:
             )
         serialized_sqlite_write(lambda: self.session.commit())
 
+        on_progress("正在归类和评分")
         if cluster_options.get("enabled", True):
             assign_article_to_story(
                 self.session,
@@ -642,6 +733,7 @@ class IngestionOrchestrator:
                 threshold=float(cluster_options.get("title_threshold", 0.72)),
                 hours_window=int(cluster_options.get("hours_window", 72)),
                 config=cluster_options,
+                on_progress=on_progress,
             )
         try:
             apply_score_to_article(
@@ -652,4 +744,5 @@ class IngestionOrchestrator:
         except Exception:
             pass
         serialized_sqlite_write(lambda: self.session.commit())
+        on_progress(f"《{(article.title or title)[:40]}》已入库，评分 {article.score_grade or '—'}")
         return article

@@ -114,7 +114,11 @@ def _fetch_image_bytes(
     headers: dict[str, str],
     max_bytes: int,
 ) -> tuple[bytes | None, str | None, str]:
-    response = http.get(
+    from services.ingestion.http_client import _send
+
+    response = _send(
+        http,
+        "GET",
         image_url,
         timeout=Config.CRAWLER_TIMEOUT,
         headers=headers,

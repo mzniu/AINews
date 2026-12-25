@@ -134,6 +134,7 @@ def test_extract_defaults_for_local_persists_story_cluster():
             "auto_llm_for_sa_on_ingest": False,
         },
         "story_cluster": {
+            "event_match": {"mode": "shadow", "version": "event-v1"},
             "enabled": True,
             "title_threshold": 0.68,
             "hours_window": 96,
@@ -160,6 +161,58 @@ def test_extract_defaults_for_local_persists_story_cluster():
     assert extracted["story_cluster"]["story_match"]["max_members"] == 4
     assert extracted["story_cluster"]["embedding"]["refine"]["enabled"] is False
     assert extracted["story_cluster"]["review"]["scan_limit"] == 20
+    assert extracted["story_cluster"]["event_match"] == {
+        "mode": "shadow",
+        "version": "event-v1",
+        "time_window_hours": 96,
+    }
+
+
+def test_event_match_defaults_to_off():
+    from services.ingestion.story_cluster_config import load_story_cluster_config
+
+    assert load_story_cluster_config()["event_match"]["mode"] == "off"
+
+
+def test_partial_story_cluster_update_preserves_existing_event_match():
+    extracted = extract_defaults_for_local({"story_cluster": {"title_threshold": 0.69}})
+
+    assert "event_match" not in extracted["story_cluster"]
+
+
+def test_saved_story_cluster_settings_cannot_enable_event_enforcement():
+    extracted = extract_defaults_for_local(
+        {"story_cluster": {"event_match": {"mode": "enforce"}}}
+    )
+
+    assert extracted["story_cluster"]["event_match"]["mode"] == "shadow"
+
+
+def test_persisted_enforcement_is_downgraded_until_explicit_validation(monkeypatch):
+    from services.ingestion import settings
+    from services.ingestion.story_cluster_config import load_story_cluster_config
+
+    monkeypatch.setattr(
+        settings,
+        "load_merged_ingestion_config",
+        lambda: {"defaults": {"story_cluster": {"event_match": {"mode": "enforce"}}}},
+    )
+
+    assert load_story_cluster_config()["event_match"]["mode"] == "shadow"
+    assert load_story_cluster_config({"event_match": {"mode": "enforce"}})["event_match"]["mode"] == "enforce"
+
+
+def test_story_cluster_event_mode_is_exposed_for_shadow_only():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "static" / "settings.html").read_text(encoding="utf-8")
+    script = (root / "static" / "js" / "settings_ingestion.js").read_text(encoding="utf-8")
+
+    assert 'id="storyClusterEventMode"' in html
+    assert 'value="shadow"' in html
+    assert 'value="enforce" disabled' in html
+    assert "event_match:" in script
 
 
 def test_partial_payload_does_not_reset_story_cluster(tmp_path, monkeypatch):
@@ -258,3 +311,46 @@ sources:
     public = public_ingestion_settings()
     assert public["defaults"]["ingest_performance"]["story_cluster_llm_on_ingest"] is True
     assert public["defaults"]["story_cluster"]["title_threshold"] == 0.68
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, 2),
+        (2, 2),
+        (1, 1),
+        (4, 4),
+        (0, 1),
+        (9, 4),
+        ("3", 3),
+        ("nope", 2),
+    ],
+)
+def test_crawl_concurrency_limit_clamps(raw, expected):
+    from services.ingestion.settings import crawl_concurrency_limit
+
+    cfg = {} if raw is None else {"worker": {"crawl_concurrency": raw}}
+    assert crawl_concurrency_limit(cfg) == expected
+
+
+def test_shipped_story_cluster_llm_defaults_off():
+    from services.ingestion.settings import load_ingestion_base
+
+    perf = load_ingestion_base()["defaults"]["ingest_performance"]
+    assert perf["story_cluster_llm_on_ingest"] is False
+
+
+def test_save_worker_crawl_concurrency_roundtrip(tmp_path, monkeypatch):
+    from services.ingestion import settings as mod
+
+    base_path = tmp_path / "ingestion_sources.yaml"
+    local_path = tmp_path / "ingestion.local.yaml"
+    base_path.write_text("version: 1\ndefaults: {}\nsources: []\n", encoding="utf-8")
+    monkeypatch.setattr(mod, "INGESTION_BASE_PATH", base_path)
+    monkeypatch.setattr(mod, "INGESTION_LOCAL_PATH", local_path)
+    mod.save_ingestion_local(
+        {"version": 1, "worker": {"poll_interval_sec": 8, "crawl_concurrency": 3}, "defaults": {}, "sources": {}}
+    )
+    merged = mod.load_merged_ingestion_config()
+    assert merged["worker"]["crawl_concurrency"] == 3
+    assert mod.crawl_concurrency_limit(merged) == 3

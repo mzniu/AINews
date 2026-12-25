@@ -9,8 +9,6 @@ from src.db.models.ingestion import ArticleImage, IngestedArticle, Story
 from src.utils.paths import to_data_url_path
 
 
-_EDITORIAL_SCORE_TOTAL = getattr(IngestedArticle, "editorial_score_total", None)
-
 ARTICLE_BRIEF_FIELDS = (
     IngestedArticle.id,
     IngestedArticle.source_id,
@@ -24,7 +22,7 @@ ARTICLE_BRIEF_FIELDS = (
     IngestedArticle.view_count,
     IngestedArticle.score_total,
     IngestedArticle.score_grade,
-    *((_EDITORIAL_SCORE_TOTAL,) if _EDITORIAL_SCORE_TOTAL is not None else ()),
+    IngestedArticle.editorial_score_total,
     IngestedArticle.score_breakdown_json,
     IngestedArticle.score_comment,
     IngestedArticle.scored_at,

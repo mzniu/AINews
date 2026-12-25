@@ -3,6 +3,7 @@
     let ingestionDirty = false;
     let ingestionLoaded = false;
     let ingestionLoadSeq = 0;
+    let storyClusterEventTimeWindowHours = 96;
 
     const $ = (id) => document.getElementById(id);
 
@@ -80,8 +81,16 @@
         const refine = embedding.refine || {};
         const storyMatch = cluster.story_match || {};
         const review = cluster.review || {};
+        const eventMatch = cluster.event_match || {};
+        storyClusterEventTimeWindowHours = Number(eventMatch.time_window_hours) || 96;
 
         setBoolSelect('storyClusterEnabled', cluster.enabled, true);
+        if ($('storyClusterEventMode')) {
+            const mode = ['off', 'shadow', 'enforce'].includes(eventMatch.mode)
+                ? eventMatch.mode
+                : 'off';
+            $('storyClusterEventMode').value = mode;
+        }
         setBoolSelect('storyClusterLlmOnIngest', perf.story_cluster_llm_on_ingest, false);
         setBoolSelect('autoLlmForSaOnIngest', perf.auto_llm_for_sa_on_ingest, false);
         setNumber('storyClusterTitleThreshold', cluster.title_threshold, 0.7);
@@ -200,6 +209,13 @@
             },
             story_cluster: {
                 enabled: readBoolSelect('storyClusterEnabled', true),
+                event_match: {
+                    mode: ['off', 'shadow', 'enforce'].includes($('storyClusterEventMode')?.value)
+                        ? $('storyClusterEventMode').value
+                        : 'off',
+                    version: 'event-v1',
+                    time_window_hours: storyClusterEventTimeWindowHours,
+                },
                 title_threshold: Number($('storyClusterTitleThreshold')?.value ?? 0.7),
                 gray_low: Number($('storyClusterGrayLow')?.value ?? 0.52),
                 hours_window: Number($('storyClusterHoursWindow')?.value ?? 72),
@@ -240,6 +256,7 @@
         };
         const worker = {
             poll_interval_sec: Number($('pollIntervalSec').value) || 5,
+            crawl_concurrency: Number($('crawlConcurrency').value) || 2,
         };
         const sources = [];
         document.querySelectorAll('#ingestionSourcesList .profile-card').forEach((card) => {
@@ -266,6 +283,7 @@
         ingestionState = data;
         ingestionDirty = false;
         $('pollIntervalSec').value = (data.worker || {}).poll_interval_sec ?? 5;
+        $('crawlConcurrency').value = (data.worker || {}).crawl_concurrency ?? 2;
         renderDefaults(data.defaults || {});
         renderSources(data.sources || []);
     }

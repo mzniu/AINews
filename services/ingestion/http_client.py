@@ -5,12 +5,14 @@ import time
 from typing import Any
 
 import requests
+from loguru import logger
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from src.utils.config import Config
 
 _SESSION: requests.Session | None = None
+_bypass_system_proxy = False
 
 _RETRYABLE_EXCEPTIONS = (
     requests.exceptions.ConnectionError,
@@ -39,6 +41,40 @@ def get_ingestion_http_session() -> requests.Session:
     return _SESSION
 
 
+def _cert_verify_failed(exc: BaseException) -> bool:
+    text = str(exc)
+    return "CERTIFICATE_VERIFY_FAILED" in text or "certificate verify failed" in text
+
+
+def _without_system_proxy(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Drop the system proxy for one call. Certificate checks stay enabled."""
+    direct = dict(kwargs)
+    proxies = dict(direct.get("proxies") or {})
+    proxies["http"] = None
+    proxies["https"] = None
+    direct["proxies"] = proxies
+    return direct
+
+
+def _send(session: requests.Session, method: str, url: str, **kwargs: Any) -> requests.Response:
+    global _bypass_system_proxy
+    if _bypass_system_proxy:
+        session.trust_env = False
+        kwargs = _without_system_proxy(kwargs)
+    try:
+        return session.request(method, url, **kwargs)
+    except requests.exceptions.SSLError as exc:
+        if _bypass_system_proxy or not _cert_verify_failed(exc):
+            raise
+        _bypass_system_proxy = True
+        session.trust_env = False
+        closer = getattr(session, "close", None)
+        if callable(closer):
+            closer()
+        logger.warning("HTTPS certificate check failed via the system proxy, retrying a direct connection: {}", url)
+        return session.request(method, url, **_without_system_proxy(kwargs))
+
+
 def request_text(
     method: str,
     url: str,
@@ -55,7 +91,7 @@ def request_text(
     attempts = max(extra_attempts, 0) + 1
     for attempt in range(attempts):
         try:
-            response = session.request(method.upper(), url, timeout=timeout, headers=headers, **kwargs)
+            response = _send(session, method.upper(), url, timeout=timeout, headers=headers, **kwargs)
             response.raise_for_status()
             response.encoding = response.apparent_encoding or "utf-8"
             return response.text
@@ -78,7 +114,7 @@ def post_json(url: str, **kwargs: Any) -> requests.Response:
     last_exc: Exception | None = None
     for attempt in range(3):
         try:
-            response = session.post(url, timeout=timeout, **kwargs)
+            response = _send(session, "POST", url, timeout=timeout, **kwargs)
             response.raise_for_status()
             return response
         except _RETRYABLE_EXCEPTIONS as exc:

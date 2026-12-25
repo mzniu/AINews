@@ -18,7 +18,8 @@ l1:
     l2:
       - path: finance/macro
         display_name: 宏观财经
-        pack_version: "1.0.0"
+        description: 央行与宏观数据、政策解读、大类资产热点；适合财经快讯与深度解读号
+        pack_version: "1.4.0"
         status: active
       - path: finance/equities
         display_name: A股权益

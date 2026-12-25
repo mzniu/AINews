@@ -95,6 +95,46 @@ def test_list_articles_optional_industry_id_override(ingestion_client):
     assert ids == {"fin-1"}
 
 
+def test_fill_editorial_scores_and_rank_fetched_material_without_automation(ingestion_client, monkeypatch):
+    def unexpected_scoring(*args, **kwargs):
+        raise AssertionError("Editorial scoring must not invoke the full score/automation flow")
+
+    monkeypatch.setattr("services.ingestion.score_service.apply_score_to_article", unexpected_scoring)
+    with get_session_factory()() as session:
+        article = session.get(IngestedArticle, "ai-1")
+        article.score_total = 82
+        article.score_breakdown_json = '{"final":{"viral_total":72},"llm":{"comment":"保留评语"}}'
+        session.add(IngestedArticle(
+            id="ai-tutorial",
+            source_id="src",
+            canonical_url="https://example.com/tutorial",
+            title="官方教程手把手搭建 AI Agent",
+            summary="团队提供可运行示例和部署步骤。",
+            industry_id="tech/ai",
+        ))
+        session.commit()
+
+    detail = ingestion_client.get("/api/ingestion/articles/ai-tutorial")
+    assert detail.status_code == 200
+    assert detail.json()["editorial_fit"]["angle"] == "practical_tutorial"
+
+    response = ingestion_client.post("/api/ingestion/articles/editorial-score-batch", json={})
+    assert response.status_code == 200
+    assert response.json()["updated"] == 2
+    again = ingestion_client.post("/api/ingestion/articles/editorial-score-batch", json={})
+    assert again.json()["updated"] == 0
+
+    listed = ingestion_client.get("/api/ingestion/articles?sort=editorial_desc&limit=1").json()
+    assert listed["total"] == 2
+    assert listed["articles"][0]["id"] == "ai-tutorial"
+    assert listed["articles"][0]["editorial_score_total"] == detail.json()["editorial_fit"]["score"]
+    with get_session_factory()() as session:
+        article = session.get(IngestedArticle, "ai-1")
+        assert article.score_total == 82
+        assert article.score_breakdown_json == '{"final":{"viral_total":72},"llm":{"comment":"保留评语"}}'
+        assert session.get(IngestedArticle, "fin-1").editorial_score_total is None
+
+
 def _load_publishing_router():
     path = Path(__file__).resolve().parents[1] / "api" / "routes" / "publishing_routes.py"
     spec = importlib.util.spec_from_file_location("publishing_routes_industry", path)

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AINews · 抓取任务</title>
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
+    <link rel="stylesheet" href="/static/css/media_jobs.css?v=20261020a">
+    <script src="/static/js/shared/datetime.js?v=20260813f"></script>
+    <script src="/static/js/shared/theme.js?v=20260917"></script>
+    <script src="/static/js/shared/app_nav.js?v=20261020a" defer></script>
+    <script src="/static/js/crawl_jobs.js?v=20261218b" defer></script>
+</head>
+<body class="app-page">
+    <div id="app-nav-root"></div>
+
+    <div class="media-jobs-shell">
+        <header class="media-jobs-header">
+            <div>
+                <h1>抓取任务</h1>
+                <p class="media-jobs-lead">查看资讯抓取队列。执行中和排队中的任务排在前面。重启 Worker 后，排队任务会重新开始被消费。</p>
+            </div>
+            <div class="media-jobs-header-actions">
+                <label class="small mb-0 d-inline-flex align-items-center gap-1">
+                    <input type="checkbox" id="autoRefreshCheck" checked />
+                    自动刷新
+                </label>
+                <button type="button" class="btn btn-soft" id="refreshJobsBtn">刷新</button>
+                <a class="btn btn-soft" href="/ingestion-library">资讯库</a>
+            </div>
+        </header>
+
+        <section class="soft-card media-jobs-worker" id="workerStatusCard" aria-live="polite">
+            <div class="worker-status-row">
+                <div class="worker-status-main">
+                    <span class="meta-label">抓取 Worker</span>
+                    <span id="workerStatusText" class="worker-status-text">检测中…</span>
+                </div>
+                <div class="worker-status-actions">
+                    <button type="button" class="btn btn-soft btn-sm" id="refreshWorkerBtn" title="刷新 Worker 状态">刷新状态</button>
+                    <button type="button" class="btn btn-soft btn-sm" id="restartWorkerBtn" title="重启内嵌抓取 Worker">重启 Worker</button>
+                </div>
+            </div>
+            <p id="workerStatusHint" class="summary-note small text-muted mb-0"></p>
+        </section>
+
+        <section class="soft-card media-jobs-summary" id="jobsSummary">
+            <div class="summary-grid summary-grid-4">
+                <div><span class="meta-label">执行中</span><span id="runningCount">—</span></div>
+                <div><span class="meta-label">排队中</span><span id="pendingCount">—</span></div>
+                <div><span class="meta-label">符合筛选总数</span><span id="listTotal">—</span></div>
+                <div><span class="meta-label">筛选</span><span id="filterHint">全部</span></div>
+            </div>
+            <p class="summary-note small text-muted mb-0">同一时间只有一条抓取在执行。它没结束时，后面的定时任务会一直停在排队中。</p>
+        </section>
+
+        <div class="media-jobs-layout">
+            <section class="soft-card media-jobs-list-panel">
+                <div class="panel-head">
+                    <h2 class="panel-title">任务列表</h2>
+                    <div class="d-inline-flex gap-1">
+                        <select id="statusFilter" class="form-control form-control-sm" style="max-width:120px;">
+                            <option value="">全部状态</option>
+                            <option value="pending">排队中</option>
+                            <option value="running">执行中</option>
+                            <option value="succeeded">已成功</option>
+                            <option value="failed">失败</option>
+                        </select>
+                        <select id="typeFilter" class="form-control form-control-sm" style="max-width:130px;">
+                            <option value="">全部类型</option>
+                            <option value="scheduled">定时抓取</option>
+                            <option value="manual">手动抓取</option>
+                            <option value="hot_radar_discovery">热榜发现</option>
+                            <option value="article_recrawl">重新抓取</option>
+                        </select>
+                        <select id="sourceFilter" class="form-control form-control-sm" style="max-width:160px;">
+                            <option value="">全部来源</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table class="media-jobs-table">
+                        <thead>
+                            <tr>
+                                <th>状态</th>
+                                <th>类型</th>
+                                <th>来源</th>
+                                <th>摘要</th>
+                                <th>创建</th>
+                            </tr>
+                        </thead>
+                        <tbody id="jobsTableBody">
+                            <tr><td colspan="5" class="empty-cell">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="list-footer">
+                    <button type="button" class="btn btn-soft btn-sm" id="loadMoreJobsBtn" hidden>加载更多</button>
+                </div>
+            </section>
+
+            <section class="soft-card media-jobs-detail-panel" id="jobDetailPanel">
+                <div class="panel-head">
+                    <h2 class="panel-title">任务详情</h2>
+                    <span class="small text-muted" id="detailJobId"></span>
+                </div>
+                <div id="jobDetailBody" class="job-detail-body">
+                    <p class="text-muted small">在左侧选择一条抓取任务。</p>
+                </div>
+            </section>
+        </div>
+    </div>
+</body>
+</html>

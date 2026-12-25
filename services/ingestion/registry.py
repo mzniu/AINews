@@ -20,6 +20,8 @@ from services.ingestion.adapters.qq_news import QqNewsAdapter
 from services.ingestion.adapters.sina_tech_news import SinaTechNewsAdapter
 from services.ingestion.adapters.techcrunch_news import TechcrunchNewsAdapter
 from services.ingestion.adapters.venturebeat_news import VenturebeatNewsAdapter
+from services.ingestion.adapters.wallstreetcn_news import WallstreetcnNewsAdapter
+from services.ingestion.adapters.yicai_news import YicaiNewsAdapter
 from src.db.models.ingestion import IngestionSource
 from src.utils.config import Config
 
@@ -37,6 +39,8 @@ ADAPTER_CLASSES: Dict[str, Type] = {
     "sina_tech_news": SinaTechNewsAdapter,
     "techcrunch_news": TechcrunchNewsAdapter,
     "venturebeat_news": VenturebeatNewsAdapter,
+    "wallstreetcn_news": WallstreetcnNewsAdapter,
+    "yicai_news": YicaiNewsAdapter,
 }
 
 INGESTION_CONFIG_PATH = Config.ROOT_DIR / "config" / "ingestion_sources.yaml"
@@ -104,11 +108,15 @@ def build_adapter(source: IngestionSource):
         "category_id": cfg.get("category_id"),
         "list_referer": cfg.get("list_url"),
     }
-    if adapter_name == "qq_news":
+    if adapter_name in ("qq_news", "yicai_news"):
         if cfg.get("list_theme"):
             kwargs["list_theme"] = cfg.get("list_theme")
         if cfg.get("list_keywords"):
             kwargs["list_keywords"] = cfg.get("list_keywords")
+    if cfg.get("api_base_url"):
+        kwargs["api_base_url"] = cfg.get("api_base_url")
+    if cfg.get("list_mode"):
+        kwargs["list_mode"] = cfg.get("list_mode")
     return cls(**kwargs)
 
 

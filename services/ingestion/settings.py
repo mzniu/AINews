@@ -14,6 +14,7 @@ INGESTION_LOCAL_PATH = Config.CONFIG_DIR / "ingestion.local.yaml"
 
 DEFAULT_WORKER = {
     "poll_interval_sec": 5,
+    "crawl_concurrency": 2,
 }
 
 DEFAULT_DEFAULTS = {
@@ -33,6 +34,11 @@ DEFAULT_DEFAULTS = {
     },
     "story_cluster": {
         "enabled": True,
+        "event_match": {
+            "mode": "off",
+            "version": "event-v1",
+            "time_window_hours": 96,
+        },
         "title_threshold": 0.70,
         "hours_window": 72,
         "gray_low": 0.52,
@@ -238,6 +244,12 @@ def extract_defaults_for_local(payload_defaults: dict[str, Any] | None) -> dict[
         refine = embedding.get("refine") if isinstance(embedding.get("refine"), dict) else {}
         story_match = cluster.get("story_match") if isinstance(cluster.get("story_match"), dict) else {}
         review = cluster.get("review") if isinstance(cluster.get("review"), dict) else {}
+        event_match = cluster.get("event_match") if isinstance(cluster.get("event_match"), dict) else {}
+        event_mode = str(event_match.get("mode", "off")).strip().lower()
+        if event_mode not in {"off", "shadow", "enforce"}:
+            event_mode = "off"
+        if event_mode == "enforce":
+            event_mode = "shadow"
         out["story_cluster"] = {
             "enabled": bool(cluster.get("enabled", True)),
             "title_threshold": float(cluster.get("title_threshold", 0.70)),
@@ -282,6 +294,14 @@ def extract_defaults_for_local(payload_defaults: dict[str, Any] | None) -> dict[
                 ),
             },
         }
+        if "event_match" in cluster and isinstance(cluster.get("event_match"), dict):
+            out["story_cluster"]["event_match"] = {
+                "mode": event_mode,
+                "version": str(event_match.get("version", "event-v1")),
+                "time_window_hours": max(
+                    1, min(720, int(event_match.get("time_window_hours", 96)))
+                ),
+            }
     return out
 
 
@@ -314,3 +334,14 @@ def build_local_from_public(payload: dict[str, Any]) -> dict[str, Any]:
         "defaults": merged_defaults,
         "sources": merged_sources,
     }
+
+
+def crawl_concurrency_limit(cfg: dict[str, Any] | None) -> int:
+    """How many crawl jobs may run at once. Clamped to 1..4, default 2."""
+    worker = (cfg or {}).get("worker") or {}
+    raw = worker.get("crawl_concurrency", DEFAULT_WORKER["crawl_concurrency"])
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = int(DEFAULT_WORKER["crawl_concurrency"])
+    return min(4, max(1, value))

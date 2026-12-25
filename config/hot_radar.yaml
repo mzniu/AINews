@@ -49,6 +49,37 @@ boards:
     display: ASI爆点
     enabled: true
     weight: 1.0
+  # 财经类（catalog 默认关闭，由 finance/macro 等行业包 add 启用）
+  - id: wallstreetcn_daily
+    hashid: G2me3ndwjq
+    name: 华尔街见闻
+    display: 日排行
+    enabled: false
+    weight: 1.0
+  - id: sina_finance_7x24
+    hashid: WmoO9qYd4E
+    name: 新浪财经
+    display: 7x24 财经
+    enabled: false
+    weight: 0.95
+  - id: sina_finance_clicks
+    hashid: rx9ozj7oXb
+    name: 新浪财经
+    display: 点击排行
+    enabled: false
+    weight: 0.9
+  - id: yicai_news_rank
+    hashid: 0MdKam4ow1
+    name: 第一财经
+    display: 新闻排行
+    enabled: false
+    weight: 0.92
+  - id: baidu_finance
+    hashid: ARe1p17d7n
+    name: 百度
+    display: 财经榜
+    enabled: false
+    weight: 0.85
 
 scoring:
   unmatched: 0.0

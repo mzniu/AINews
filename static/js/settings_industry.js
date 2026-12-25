@@ -59,6 +59,10 @@ document.getElementById("industrySwitchBtn")?.addEventListener("click", async ()
         return;
     }
     if (statusBar) statusBar.textContent = body.message || "已切换";
+    const nav = (window.parent && window.parent !== window && window.parent.AppNav) || window.AppNav;
+    if (nav && typeof nav.setIndustryLabel === "function") {
+        nav.setIndustryLabel(body.display_name || "");
+    }
     loadIndustrySettings();
 });
 

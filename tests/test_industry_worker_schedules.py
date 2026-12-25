@@ -87,7 +87,9 @@ def test_refresh_schedules_rebuilds_jobs_after_effective_cache_changes(
             j.id for j in worker.scheduler.get_jobs() if j.id.startswith("schedule_")
         }
         assert schedule_ids == {"schedule_kr36_ai"}
-        assert "poll_ingestion" in {j.id for j in worker.scheduler.get_jobs()}
+        job_ids = {j.id for j in worker.scheduler.get_jobs()}
+        assert "poll_ingestion" in job_ids
+        assert "image_intake_backfill" in job_ids
     finally:
         worker.scheduler.shutdown(wait=False)
 

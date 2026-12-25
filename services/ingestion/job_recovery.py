@@ -12,6 +12,23 @@ DEFAULT_STALE_MINUTES = 30
 DEFAULT_MEDIA_STALE_MINUTES = 120
 
 
+def _last_activity(heartbeat_at: datetime | None, started_at: datetime | None, created_at: datetime | None = None) -> datetime | None:
+    return heartbeat_at or started_at or created_at
+
+
+def touch_crawl_heartbeat(session: Session, *, job_id: str | None, run_id: str | None) -> None:
+    """Record that the crawl thread is still working, so a long run is not recycled."""
+    now = datetime.utcnow()
+    if job_id:
+        job = session.get(IngestionJob, job_id)
+        if job is not None and job.status == "running":
+            job.heartbeat_at = now
+    if run_id:
+        run = session.get(CrawlRun, run_id)
+        if run is not None and run.status == "running":
+            run.heartbeat_at = now
+
+
 def _recover_stale_crawl_runs(session: Session, *, now: datetime, cutoff: datetime) -> int:
     updated = 0
     stuck_runs = (
@@ -21,6 +38,8 @@ def _recover_stale_crawl_runs(session: Session, *, now: datetime, cutoff: dateti
         .all()
     )
     for run in stuck_runs:
+        if (_last_activity(run.heartbeat_at, run.started_at) or now) >= cutoff:
+            continue
         run.status = "failed"
         run.finished_at = now
         run.error_message = run.error_message or "抓取运行超时或 worker 异常退出，已自动回收"
@@ -78,7 +97,7 @@ def recover_stale_jobs(session: Session, *, stale_minutes: int = DEFAULT_STALE_M
             updated += 1
             continue
 
-        anchor = job.started_at or job.created_at
+        anchor = _last_activity(job.heartbeat_at, job.started_at, job.created_at)
         if anchor and anchor < cutoff:
             job.status = "failed"
             job.finished_at = now

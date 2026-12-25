@@ -49,6 +49,9 @@ def test_finance_macro_pack_differs_from_tech_ai(tmp_path, monkeypatch: pytest.M
 
     assert macro["industry_id"] == "finance/macro"
     assert "qq_news_fx" in _enabled_source_ids(macro)
+    assert "wallstreetcn_articles" in _enabled_source_ids(macro)
+    assert "yicai_articles" in _enabled_source_ids(macro)
+    assert "yicai_brief" in _enabled_source_ids(macro)
     assert "qq_news_tech" in _enabled_source_ids(tech)
     assert "qq_news_fx" not in _enabled_source_ids(tech)
     assert "kr36_ai" in _enabled_source_ids(tech)
@@ -57,10 +60,14 @@ def test_finance_macro_pack_differs_from_tech_ai(tmp_path, monkeypatch: pytest.M
     tech_boards = _enabled_board_ids(tech)
     macro_boards = _enabled_board_ids(macro)
     assert macro_boards != tech_boards
+    assert "wallstreetcn_daily" in macro_boards
+    assert "sina_ai" not in macro_boards
     assert macro_boards  # at least one finance hot-radar board
 
     macro_keywords = (macro.get("scoring") or {}).get("ai_relevance_keywords") or []
-    assert any(k in macro_keywords for k in ("央行", "GDP", "通胀"))
+    assert any(k in macro_keywords for k in ("央行", "GDP", "通胀", "美联储"))
+    methodology = macro.get("content_methodology") or {}
+    assert methodology.get("industry_examples")
 
 
 def test_switch_industry_refreshes_effective_cache(client):

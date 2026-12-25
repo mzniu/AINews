@@ -5,9 +5,10 @@ display_name: 财经
 scoring:
   overrides:
     weights:
-      timeliness: 0.14
-      relevance: 0.16
+      timeliness: 0.15
+      relevance: 0.17
+      factual_density: 0.12
 
 content_methodology:
   praise_tag_candidates:
-    add: ["懂宏观", "有判断力"]
+    add: ["懂宏观", "有判断力", "数据敏感"]
