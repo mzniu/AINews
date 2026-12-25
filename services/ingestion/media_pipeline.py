@@ -12,15 +12,24 @@ from services.content_generation_service import generate_video_content
 from services.copy_agent.drafts import draft_selectable, generate_one_draft
 from services.copy_agent.settings_store import get_settings
 from src.db.models.playbook import PlaybookVersion
-from services.ingestion.bgm_picker import pick_random_bgm
+from services.ingestion.bgm_picker import select_bgm
 from services.ingestion.cover_picker import pick_best_cover_image
 from services.ingestion.cover_render_service import render_article_cover
 from services.ingestion.cover_video_utils import prepend_cover_intro_to_video
 from services.ingestion.bridge import prepare_video_metadata
-from services.ingestion.video_image_selection import select_video_flash_images
+from services.ingestion.video_image_selection import poster_visuals, rank_poster_images, select_video_flash_images
 from services.ingestion.image_scorer import load_image_scoring_config
 from services.ingestion.image_score_service import score_article_images
 from services.ingestion.media_pipeline_trigger import load_media_pipeline_config
+from services.ingestion.poster_copy import (
+    EDITORIAL_STRATEGIES,
+    POSTER_COPY_VERSION,
+    generate_poster_copy,
+    is_current_poster_copy,
+    poster_copy_matches_source,
+    poster_copy_to_video_draft,
+    template_uses_poster_copy,
+)
 from services.ingestion.render_image_utils import filter_renderable_image_dicts
 from services.ingestion.video_render_service import render_ingested_video, resolve_ingested_clip_durations
 from services.ingestion.media_paths import restore_generated_media_paths
@@ -151,6 +160,14 @@ def _mark_attribution(
     return draft
 
 
+def _poster_context(session, article, strategy_version: str) -> dict[str, Any]:
+    return {
+        "strategy_version": strategy_version,
+        "source_url": getattr(article, "canonical_url", "") or "",
+        "visuals": poster_visuals(session, getattr(article, "id", "")) if strategy_version in EDITORIAL_STRATEGIES else [],
+    }
+
+
 def _generate_pipeline_draft(
     session: Session,
     article: IngestedArticle,
@@ -163,6 +180,25 @@ def _generate_pipeline_draft(
         "voiceover_min_chars": int(cfg.get("voiceover_min_chars", 40)),
         "voiceover_max_chars": int(cfg.get("voiceover_max_chars", 90)),
     }
+    if template_uses_poster_copy(cfg.get("render_template")):
+        base = _fallback_draft(article)
+        strategy_version = str(
+            (cfg.get("render_template") or {}).get("copy_strategy") or POSTER_COPY_VERSION
+        )
+        poster = generate_poster_copy(
+            title=common["title"],
+            content=content_text,
+            draft=base,
+            **_poster_context(session, article, strategy_version),
+        )
+        return poster_copy_to_video_draft(
+            poster,
+            title=common["title"],
+            content=content_text,
+            base_draft=base,
+            strategy_version=strategy_version,
+        )
+
     version = _current_auto_playbook(session)
     if version is None:
         return generate_video_content(**common)
@@ -211,6 +247,64 @@ def _generate_pipeline_draft(
     return _mark_attribution(fallback, "fact_gate_fallback", extra=gate_extra)
 
 
+def _attach_poster_copy(
+    article: IngestedArticle,
+    draft: dict[str, Any],
+    *,
+    reuse_generated_copy: bool = False,
+    session: Session | None = None,
+    strategy_version: str = POSTER_COPY_VERSION,
+) -> dict[str, Any]:
+    existing = draft.get("poster_copy")
+    source_text = article.content_text or article.summary or ""
+    if isinstance(existing, dict) and existing.get("manual_edit"):
+        return {"skipped": True, "reused": True, "manual_edit": True}
+    if isinstance(existing, dict) and is_current_poster_copy(
+        existing,
+        article.title or "",
+        source_text,
+        strategy_version=strategy_version,
+    ):
+        return {"skipped": True, "reused": True}
+    if (
+        isinstance(existing, dict)
+        and reuse_generated_copy
+        and poster_copy_matches_source(
+            existing,
+            article.title or "",
+            source_text,
+            strategy_version=strategy_version,
+        )
+    ):
+        return {
+            "skipped": True,
+            "reused": True,
+            "fallback": bool(existing.get("fallback")),
+            "violations": list(existing.get("fact_gate_violations") or []),
+            "generation_error": str(existing.get("generation_error") or ""),
+        }
+    base_draft = dict(draft)
+    poster = generate_poster_copy(
+        title=article.title or "", content=source_text, draft=base_draft,
+        **_poster_context(session, article, strategy_version),
+    )
+    draft.clear()
+    draft.update(
+        poster_copy_to_video_draft(
+            poster,
+            title=article.title or "",
+            content=source_text,
+            base_draft=base_draft,
+            strategy_version=strategy_version,
+        )
+    )
+    article.video_draft_json = json.dumps(draft, ensure_ascii=False)
+    return {
+        "fallback": bool(poster.get("fallback")),
+        "violations": list(poster.get("fact_gate_violations") or []),
+    }
+
+
 def resolve_cover_source(session, article_id: str, cfg: dict) -> dict | None:
     forced = str(cfg.get("cover_image_path") or "").strip()
     if forced:
@@ -238,7 +332,6 @@ def run_media_pipeline(
     errors: list[str] = []
     draft: dict[str, Any] | None = None
     selected_images: list[dict[str, Any]] = []
-    bgm_path: str | None = None
     video_path: str | None = None
     cover_path: str | None = None
 
@@ -261,8 +354,15 @@ def run_media_pipeline(
         else:
             _checkpoint(session)
 
-    if cfg.get("generate_content", True):
-        trying_playbook = _current_auto_playbook(session) is not None
+    existing = _parse_existing_draft(article) or {}
+    manual_poster = template_uses_poster_copy(cfg.get("render_template")) and bool(
+        isinstance(existing.get("poster_copy"), dict) and existing["poster_copy"].get("manual_edit")
+    )
+    if cfg.get("generate_content", True) and not manual_poster:
+        trying_playbook = (
+            not template_uses_poster_copy(cfg.get("render_template"))
+            and _current_auto_playbook(session) is not None
+        )
         try:
             content_text = article.content_text or article.summary or ""
             if not content_text.strip():
@@ -298,6 +398,33 @@ def run_media_pipeline(
         if draft:
             steps["generate_content"] = {"skipped": True, "reused_existing_draft": True}
 
+    if draft and template_uses_poster_copy(cfg.get("render_template")):
+        try:
+            steps["poster_copy"] = _attach_poster_copy(
+                article,
+                draft,
+                session=session,
+                reuse_generated_copy=bool(
+                    cfg.get("generate_content", True)
+                    and isinstance(draft.get("poster_copy"), dict)
+                ),
+                strategy_version=str(
+                    (cfg.get("render_template") or {}).get("copy_strategy") or POSTER_COPY_VERSION
+                ),
+            )
+        except Exception as exc:
+            logger.warning(f"media_pipeline poster_copy failed: {exc}")
+            errors.append(f"poster_copy: {exc}")
+            steps["poster_copy"] = {"error": str(exc)}
+        else:
+            _checkpoint(session)
+
+    poster = (draft or {}).get("poster_copy")
+    auto_poster = (
+        (cfg.get("render_template") or {}).get("copy_strategy") in EDITORIAL_STRATEGIES
+        and isinstance(poster, dict) and not poster.get("manual_edit")
+        and not cfg.get("reuse_selected_images") and not (draft or {}).get("viral_ref")
+    )
     image_selection_ok = True
     if cfg.get("prepare_video", True):
         try:
@@ -337,8 +464,13 @@ def run_media_pipeline(
                     max_count=max_n,
                     min_count=min_renderable,
                     include_story_images=bool(cfg.get("include_story_images", True)),
+                    **({"poster_copy": poster} if auto_poster else {}),
                 )
                 selected_images = filter_renderable_image_dicts(selection.images)[:max_n]
+                if auto_poster:
+                    selected_images = rank_poster_images(
+                        selected_images, poster, min_count=min_renderable, max_count=max_n,
+                    )
                 image_selection_ok = selection.ok and bool(selected_images)
                 steps["prepare_video"] = {
                     "auto_selected_count": len(selected_images),
@@ -371,7 +503,10 @@ def run_media_pipeline(
     cover_source = None
     if cfg.get("render_cover", True):
         try:
-            cover_source = resolve_cover_source(session, article.id, cfg)
+            if auto_poster and selected_images and not str(cfg.get("cover_image_path") or "").strip():
+                cover_source = selected_images[0]
+            else:
+                cover_source = resolve_cover_source(session, article.id, cfg)
         except Exception as exc:
             logger.warning(f"media_pipeline pick cover before clean failed: {exc}")
 
@@ -423,6 +558,7 @@ def run_media_pipeline(
 
     seen_render_paths: set[str] = set()
     image_paths: list[str] = []
+    archive_indices: list[int] = []
     for img in selected_images:
         original = _normalize_local_path(img.get("local_path"))
         cleaned = clean_map.get(original)
@@ -430,6 +566,8 @@ def run_media_pipeline(
         if not path or path in seen_render_paths:
             continue
         seen_render_paths.add(path)
+        if img.get("selection_tier") == "library":
+            archive_indices.append(len(image_paths))
         image_paths.append(path)
 
     if not image_selection_ok and cfg.get("render_video", True):
@@ -448,10 +586,16 @@ def run_media_pipeline(
         fresh = reload_article_video_draft(session, article)
         if fresh is not None:
             draft = fresh
-        if cfg.get("random_bgm", True):
-            bgm_path = pick_random_bgm(cfg.get("bgm_dir", "static/music"))
-            article.selected_bgm_path = bgm_path
         try:
+            music = select_bgm(
+                cfg,
+                article_id=str(article.id),
+                title=article.title or "",
+                draft=draft,
+                summary=article.summary or "",
+                theme=article.theme or "",
+            )
+            steps["bgm"] = music
             aligned = False
             try:
                 from services.viral_ref.links import get_link, snapshot_is_aligned
@@ -474,17 +618,21 @@ def run_media_pipeline(
                 draft=draft if isinstance(draft, dict) else None,
                 aligned=aligned,
             )
+            render_spec = cfg.get("render_template")
+            if archive_indices and (render_spec or {}).get("copy_strategy") in EDITORIAL_STRATEGIES:
+                render_spec = {**render_spec, "archive_indices": archive_indices}
             render_result = render_ingested_video(
                 article_id=article.id,
                 draft=draft,
                 image_paths=image_paths,
-                bgm_path=bgm_path or "static/music/background.mp3",
+                bgm_path=music["path"],
                 background_image=str(cfg.get("background_image", "static/imgs/bg.png")),
                 clip_duration_sec=float(cfg.get("clip_duration_sec", 2.5)),
-                template=cfg.get("render_template"),
+                template=render_spec,
                 clip_durations=clip_durations,
             )
             if render_result.get("success"):
+                article.selected_bgm_path = music["path"] or None
                 video_path = render_result.get("video_path")
                 article.generated_video_path = video_path
                 article.generated_video_at = datetime.utcnow()
@@ -531,6 +679,9 @@ def run_media_pipeline(
                     if cleaned_cover is not None
                     else cover_source["local_path"]
                 )
+                cover_template = cfg.get("render_template")
+                if (cover_template or {}).get("copy_strategy") == POSTER_COPY_VERSION and cover_source.get("selection_tier") == "library":
+                    cover_template = {**cover_template, "archive_indices": [0]}
                 cover_result = render_article_cover(
                     article_id=article.id,
                     draft=draft,
@@ -538,7 +689,7 @@ def run_media_pipeline(
                     background_image=str(cfg.get("background_image", "static/imgs/bg.png")),
                     width=int(cfg.get("cover_width", 1080)),
                     height=int(cfg.get("cover_height", 1920)),
-                    template=cfg.get("render_template"),
+                    template=cover_template,
                 )
                 if cover_result.get("success"):
                     cover_path = cover_result.get("cover_path")
@@ -565,6 +716,9 @@ def run_media_pipeline(
             intro_result = prepend_cover_intro_to_video(
                 video_path=video_path,
                 cover_path=cover_path,
+                **({"preserve_body_audio": True} if (
+                    (cfg.get("render_template") or {}).get("copy_strategy") in EDITORIAL_STRATEGIES
+                ) else {}),
                 intro_duration=float(cfg.get("cover_intro_duration_sec", 1.0 / 24)),
             )
             if intro_result.get("success"):
@@ -585,6 +739,12 @@ def run_media_pipeline(
             article.generated_video_at = datetime.utcnow()
     if cover_path:
         article.generated_cover_path = cover_path
+        try:
+            from services.publishing.auto_publish import sync_pending_publish_covers
+
+            sync_pending_publish_covers(session, article)
+        except Exception as exc:
+            logger.warning(f"media_pipeline sync pending covers failed: {exc}")
 
     video_ok = bool(video_path)
     partial_ok = bool(draft) and not video_ok

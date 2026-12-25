@@ -9,6 +9,7 @@ from services.ingestion.media_job_service import (
     claim_next_media_job,
     enqueue_media_job,
     has_active_media_job,
+    mark_media_job_finished,
 )
 from src.db.engine import get_session_factory, init_db
 from src.db.models.ingestion import IngestedArticle, IngestionSource, MediaGenerationJob
@@ -83,3 +84,15 @@ def test_claim_next_media_job(db_session):
     assert claimed is not None
     assert claimed.status == "running"
     assert claimed.started_at is not None
+
+
+def test_mark_media_job_finished_surfaces_pipeline_errors(db_session):
+    enqueue_media_job(db_session, "art1", trigger_reason="x", final_grade="S", final_total=90.0)
+    job = claim_next_media_job(db_session)
+    mark_media_job_finished(
+        db_session,
+        job,
+        success=False,
+        result={"success": False, "errors": ["render_video: numpy.dtype size changed"]},
+    )
+    assert job.error_message == "render_video: numpy.dtype size changed"

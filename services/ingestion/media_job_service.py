@@ -232,6 +232,20 @@ def cancel_media_job(session: Session, job_id: str) -> dict[str, Any]:
     return {"ok": True, "job_id": job_id, "article_id": article_id, "was_running": was_running}
 
 
+def _error_from_pipeline_result(result: dict[str, Any] | None) -> str | None:
+    if not result:
+        return None
+    errors = result.get("errors")
+    if isinstance(errors, list) and errors:
+        first = errors[0]
+        return str(first).strip() or None
+    raw = result.get("error")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
+
+
 def mark_media_job_finished(
     session: Session,
     job: MediaGenerationJob,
@@ -244,6 +258,8 @@ def mark_media_job_finished(
         return
     job.status = "succeeded" if success else "failed"
     job.finished_at = datetime.utcnow()
+    if error is None and not success:
+        error = _error_from_pipeline_result(result)
     job.error_message = error
     if result is not None:
         job.payload_json = json.dumps(result, ensure_ascii=False)

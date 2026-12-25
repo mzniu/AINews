@@ -448,19 +448,39 @@
         }
     }
 
+    function syncPreviewSample(spec) {
+        const portrait = spec.copy_strategy === 'editorial-v3';
+        const samples = {
+            previewCopyMain1: 'LG 给游戏画面加侧栏',
+            previewCopyMain2: '遇到陌生敌人直接问 AI',
+            previewCopySub1: '看攻略不用切换窗口',
+            previewCopySub2: '',
+            previewCopySummary: '游戏在主屏运行，助手留在侧栏。玩家可以直接问下一步该往哪走。助手能结合角色血量和场景给建议。使用前需在电脑上安装配套软件。',
+        };
+        for (const [id, sample] of Object.entries(samples)) {
+            const input = $(id);
+            if (input && (input.value === input.defaultValue || input.value === sample)) {
+                input.value = portrait ? sample : input.defaultValue;
+            }
+        }
+    }
+
     async function fillEditor() {
         const item = selectedTemplate();
         if (!item) return;
         const canvas = item.canvas || {};
         $('renderTemplateMeta').textContent =
             `${item.label || item.id} · ${item.layout_kind} · ${canvas.width}×${canvas.height}` +
-            ' · 封面与视频同尺寸，不写摘要 · layout_kind 只读';
+            (item.copy_strategy === 'editorial-v3'
+                ? ' · 三行标题，末行蓝底，封面与视频共用正文卡片'
+                : ' · 封面与视频同尺寸，不写摘要 · layout_kind 只读');
         const editor = $('renderTemplateYaml');
         try {
             const resp = await fetch(`/api/ingestion/render-templates/${encodeURIComponent(item.id)}`);
             const data = await resp.json();
             if (!resp.ok) throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
             currentSpec = data.template || {};
+            syncPreviewSample(currentSpec);
             currentSchema = data.schema || { groups: [], fields: [] };
             renderForm();
             if (editor) editor.value = data.yaml || currentYaml();
@@ -616,7 +636,11 @@
             video.src = data.video_url;
             video.hidden = false;
             video.play().catch(() => {});
-            if (hint) hint.textContent = '短视频预览约 3 秒；改表单后封面仍会自动刷新。';
+            const bgm = data.bgm || {};
+            const selectedTrack = bgm.name
+                ? `配乐 ${bgm.name}${bgm.reason ? ` · ${bgm.reason}` : ''}${bgm.fallback ? ' · 题材曲缺失，使用综合曲' : ''}`
+                : bgm.reason || '当前没有可用配乐';
+            if (hint) hint.textContent = `短视频预览约 3 秒 · ${selectedTrack}；改表单后封面仍会自动刷新。`;
         } catch (err) {
             if (hint) hint.textContent = err.message || String(err);
             setStatus(err.message || String(err), 'error');

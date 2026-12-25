@@ -1,5 +1,6 @@
 import React from 'react';
 import {AbsoluteFill, Audio, Sequence, staticFile, useVideoConfig} from 'remotion';
+import {BGM_VOLUME} from '../lib/bgmVolume';
 import {ChronicleVideoProps} from '../lib/types';
 import {
   DEFAULT_CARD_MOTION_EFFECTS,
@@ -95,7 +96,7 @@ export const ChronicleVideo: React.FC<ChronicleVideoProps> = ({
           </Sequence>
         );
       })}
-      {resolveAudio(audioPath) ? <Audio src={resolveAudio(audioPath)!} /> : null}
+      {resolveAudio(audioPath) ? <Audio src={resolveAudio(audioPath)!} volume={BGM_VOLUME} /> : null}
     </AbsoluteFill>
   );
 };

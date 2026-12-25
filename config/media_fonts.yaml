@@ -179,3 +179,23 @@ fonts:
       weight: 400
     bundled_files:
       - static/fonts/media/PingFangLaiJiangHuLangTi.ttf
+
+  - id: poster_display
+    label: 阿里妈妈数黑体（海报大标题，免费商用）
+    license: Alibaba free commercial license
+    roles: [title]
+    remotion:
+      family: "Alimama ShuHeiTi"
+      weight: 700
+    bundled_files:
+      - static/fonts/media/AlimamaShuHeiTi-Bold.ttf
+
+  - id: space_grotesk
+    label: Space Grotesk（英文/数字标签，OFL）
+    license: SIL Open Font License
+    roles: [subtitle]
+    remotion:
+      family: "Space Grotesk"
+      weight: 600
+    bundled_files:
+      - static/fonts/media/SpaceGrotesk-Variable.ttf

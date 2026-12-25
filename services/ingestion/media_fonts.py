@@ -123,6 +123,9 @@ def resolve_typography_fonts(typography: dict[str, Any] | None) -> dict[str, Any
     return typo
 
 
+_EXTRA_FONT_KEYS = ("cover_font_id", "label_font_id")
+
+
 def collect_typography_font_ids(typography: dict[str, Any] | None) -> list[str]:
     typo = resolve_typography_fonts(typography)
     seen: set[str] = set()
@@ -132,6 +135,11 @@ def collect_typography_font_ids(typography: dict[str, Any] | None) -> list[str]:
         if not fid:
             fid = resolve_font_id(None, role=key.replace("_font_id", ""))
         if fid not in seen:
+            seen.add(fid)
+            ordered.append(fid)
+    for key in _EXTRA_FONT_KEYS:
+        fid = str(typo.get(key) or "").strip()
+        if fid and get_media_font(fid) and fid not in seen:
             seen.add(fid)
             ordered.append(fid)
     return ordered

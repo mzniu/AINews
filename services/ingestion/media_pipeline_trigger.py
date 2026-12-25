@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from services.ingestion.article_scorer import grade_meets_minimum, load_scoring_config
+from services.ingestion.bgm_picker import MUSIC_DIR
 from services.ingestion.render_templates import get_render_template
 
 _FLAT_OVERRIDE_KEYS = (
@@ -21,6 +22,9 @@ _FLAT_OVERRIDE_KEYS = (
     "max_selected_images",
     "random_bgm",
     "bgm_dir",
+    "topic_bgm",
+    "bgm_path",
+    "news_energy",
     "background_image",
     "clip_duration_sec",
     "cover_intro_frames",
@@ -89,6 +93,13 @@ def load_media_pipeline_config(cfg: dict[str, Any] | None = None) -> dict[str, A
     video = template.get("video") or {}
     cover = template.get("cover") or {}
     canvas = template.get("canvas") or {}
+    bgm_dir = pipeline.get("bgm_dir")
+    if template.get("layout_kind") == "poster_news" and (
+        not bgm_dir or bgm_dir == MUSIC_DIR
+    ):
+        bgm_dir = video.get("bgm_dir") or MUSIC_DIR
+    else:
+        bgm_dir = bgm_dir or video.get("bgm_dir") or MUSIC_DIR
 
     defaults = {
         "enabled": auto.get("enabled", True),
@@ -106,10 +117,27 @@ def load_media_pipeline_config(cfg: dict[str, Any] | None = None) -> dict[str, A
         "include_story_images": pipeline.get(
             "include_story_images", auto.get("include_story_images", True)
         ),
-        "min_selected_images": int(pipeline.get("min_selected_images") or 3),
-        "max_selected_images": int(pipeline.get("max_selected_images") or 5),
-        "random_bgm": pipeline.get("random_bgm", video.get("random_bgm", True)),
-        "bgm_dir": pipeline.get("bgm_dir") or video.get("bgm_dir") or "static/music",
+        "min_selected_images": int(
+            pipeline.get("min_selected_images")
+            or video.get("min_selected_images")
+            or 3
+        ),
+        "max_selected_images": int(
+            pipeline.get("max_selected_images")
+            or video.get("max_selected_images")
+            or 5
+        ),
+        "random_bgm": (
+            pipeline.get("random_bgm", True) and video.get("random_bgm", True)
+            if template.get("layout_kind") == "poster_news"
+            else pipeline.get("random_bgm", video.get("random_bgm", True))
+        ),
+        "bgm_dir": bgm_dir,
+        "topic_bgm": pipeline.get(
+            "topic_bgm", video.get("topic_bgm", template.get("layout_kind") == "poster_news")
+        ),
+        "bgm_path": pipeline.get("bgm_path") or video.get("bgm_path") or "",
+        "news_energy": pipeline.get("news_energy") or video.get("news_energy") or "",
         "background_image": (
             pipeline.get("background_image")
             or template.get("background_image")

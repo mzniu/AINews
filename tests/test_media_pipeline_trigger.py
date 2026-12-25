@@ -12,7 +12,12 @@ from services.ingestion.media_pipeline_trigger import (
 )
 
 
-def test_load_media_pipeline_config_defaults():
+def test_load_media_pipeline_config_defaults(monkeypatch, tmp_path):
+    # Exercise the shipped defaults even when a desktop user has customized a template.
+    monkeypatch.setattr(
+        "services.ingestion.render_templates.RENDER_TEMPLATES_LOCAL_PATH",
+        tmp_path / "render_templates.local.yaml",
+    )
     cfg = load_media_pipeline_config({"post_score_automation": {"media_pipeline": {}}})
     assert cfg["enabled"] is True
     assert cfg["trigger"]["min_grade"] == "S"
@@ -32,6 +37,29 @@ def test_load_media_pipeline_config_defaults():
 def test_auto_remove_watermark_override():
     cfg = load_media_pipeline_config({"auto_remove_watermark": False})
     assert cfg["auto_remove_watermark"] is False
+
+
+def test_poster_music_controls_survive_global_defaults_and_legacy_templates(monkeypatch):
+    template = {"layout_kind": "poster_news", "video": {"random_bgm": False, "bgm_dir": "static/custom"}}
+    monkeypatch.setattr("services.ingestion.media_pipeline_trigger.get_render_template", lambda _id: template)
+    pipeline = {"random_bgm": True, "bgm_dir": "static/music"}
+    settings = {"post_score_automation": {"media_pipeline": pipeline}}
+    cfg = load_media_pipeline_config(settings)
+    assert cfg["topic_bgm"] is True
+    assert cfg["random_bgm"] is False
+    assert cfg["bgm_dir"] == "static/custom"
+    template["video"] = {"random_bgm": True, "bgm_dir": "static/music", "topic_bgm": True}
+    pipeline.update(random_bgm=False, bgm_dir="static/my-music")
+    cfg = load_media_pipeline_config(settings)
+    assert cfg["random_bgm"] is False
+    assert cfg["bgm_dir"] == "static/my-music"
+    assert load_media_pipeline_config({"topic_bgm": False})["topic_bgm"] is False
+    assert load_media_pipeline_config({"bgm_path": "track.mp3"})["bgm_path"] == "track.mp3"
+    pipeline.update(random_bgm=True, bgm_dir="static/music")
+    template.update(layout_kind="classic_overlay", video={"random_bgm": False, "bgm_dir": "static/custom"})
+    cfg = load_media_pipeline_config(settings)
+    assert cfg["random_bgm"] is True
+    assert cfg["bgm_dir"] == "static/music"
 
 
 def test_triggers_on_s_grade():

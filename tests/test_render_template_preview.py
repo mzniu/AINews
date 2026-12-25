@@ -134,3 +134,11 @@ def test_preview_video_from_yaml_uses_python_and_short_min_duration(tmp_path, mo
     assert float(captured["template"]["video"]["min_duration_sec"]) == 3
     assert captured["draft"]["main_line1"] == "大模型又变贵了"
     assert not (tmp_path / "render_templates.local.yaml").exists()
+
+    poster = preview_video_from_yaml(
+        "id: demo\nlayout_kind: poster_news\nvideo:\n  random_bgm: true\n",
+        draft={"main_line1": "官方发布新教程", "main_line2": "", "sub_title": "", "sub_title2": ""},
+    )
+    assert poster["bgm"]["topic"] == "people"
+    assert captured["bgm_path"] == poster["bgm"]["path"]
+    assert captured["bgm_path"].startswith("static/music/AINews-Closeup")

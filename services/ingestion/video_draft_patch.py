@@ -4,17 +4,6 @@ from __future__ import annotations
 from typing import Any
 
 from services.publishing.first_comment import validate_first_comment
-from utils.title_units import (
-    MAIN_LINE1_MAX_UNITS,
-    MAIN_LINE2_MAX_UNITS,
-    SHORT_TITLE_MAX_CHARS,
-    SUBTITLE2_MAX_UNITS,
-    SUBTITLE_MAX_UNITS,
-    han_equiv_len,
-    resolve_short_title,
-    sanitize_short_title,
-    truncate_han_equiv,
-)
 
 _EDITABLE_TEXT_FIELDS = (
     "main_line1",
@@ -34,12 +23,6 @@ def _clean_optional(text: str | None) -> str | None:
     return cleaned if cleaned else ""
 
 
-def _validate_length(label: str, value: str, max_units: float) -> str:
-    if han_equiv_len(value) > max_units + 1e-9:
-        raise ValueError(f"{label}过长（上限约 {int(max_units)} 字）")
-    return value
-
-
 def apply_video_draft_patch(draft: dict[str, Any], updates: dict[str, Any]) -> bool:
     """
     Apply PATCH fields to draft. Returns True if any field changed.
@@ -47,49 +30,44 @@ def apply_video_draft_patch(draft: dict[str, Any], updates: dict[str, Any]) -> b
     """
     changed = False
     content_touched = False
+    poster_text_changed = False
 
     if "main_line1" in updates:
         raw = _clean_optional(updates["main_line1"])
         if not raw:
             raise ValueError("主标题第一行不能为空")
-        val = truncate_han_equiv(raw, MAIN_LINE1_MAX_UNITS)
-        _validate_length("主标题第一行", val, MAIN_LINE1_MAX_UNITS)
+        val = raw
         if draft.get("main_line1") != val:
             changed = True
+            poster_text_changed = True
         draft["main_line1"] = val
         content_touched = True
 
     if "main_line2" in updates:
         raw = _clean_optional(updates["main_line2"]) or ""
-        val = truncate_han_equiv(raw, MAIN_LINE2_MAX_UNITS) if raw else ""
-        if val:
-            _validate_length("主标题第二行", val, MAIN_LINE2_MAX_UNITS)
+        val = raw
         if draft.get("main_line2") != val:
             changed = True
+            poster_text_changed = True
         draft["main_line2"] = val
         content_touched = True
 
     if "short_title" in updates:
         raw = _clean_optional(updates["short_title"]) or ""
-        main1 = str(draft.get("main_line1") or "")
-        val = sanitize_short_title(raw or resolve_short_title("", main1), max_chars=SHORT_TITLE_MAX_CHARS)
+        val = raw
         if draft.get("short_title") != val:
             changed = True
         draft["short_title"] = val
         content_touched = True
 
-    for field, max_units in (
-        ("sub_title", SUBTITLE_MAX_UNITS),
-        ("sub_title2", SUBTITLE2_MAX_UNITS),
-    ):
+    for field in ("sub_title", "sub_title2"):
         if field not in updates:
             continue
         raw = _clean_optional(updates[field]) or ""
-        val = truncate_han_equiv(raw, max_units) if raw else ""
-        if val:
-            _validate_length(field, val, max_units)
+        val = raw
         if draft.get(field) != val:
             changed = True
+            poster_text_changed = True
         draft[field] = val
         content_touched = True
 
@@ -98,6 +76,7 @@ def apply_video_draft_patch(draft: dict[str, Any], updates: dict[str, Any]) -> b
         val = raw[:500]
         if draft.get("summary") != val:
             changed = True
+            poster_text_changed = True
         draft["summary"] = val
         content_touched = True
 
@@ -128,7 +107,21 @@ def apply_video_draft_patch(draft: dict[str, Any], updates: dict[str, Any]) -> b
                 draft.pop("first_comment", None)
 
     if content_touched:
-        draft["playbook_attribution"] = "edited"
-        changed = True
+        version = str(draft.get("playbook_version_id") or "").strip()
+        copy_id = str(draft.get("copy_draft_id") or "").strip()
+        next_attr = "edited" if version and copy_id else "regenerated"
+        if draft.get("playbook_attribution") != next_attr:
+            changed = True
+        draft["playbook_attribution"] = next_attr
+        if next_attr == "regenerated":
+            if draft.pop("playbook_version_id", None) is not None:
+                changed = True
+            if draft.pop("copy_draft_id", None) is not None:
+                changed = True
+    poster_copy = draft.get("poster_copy")
+    if poster_text_changed and isinstance(poster_copy, dict):
+        if not poster_copy.get("manual_edit"):
+            changed = True
+        poster_copy["manual_edit"] = True
 
     return changed

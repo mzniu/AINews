@@ -22,6 +22,11 @@ const DEFAULT_IDS: Record<MediaFontRole, string> = {
 };
 
 /** Built-in ids loaded via @fontsource or system stack */
+const CJK_FALLBACK = ', "Noto Sans SC", "Microsoft YaHei", sans-serif';
+
+/** Latin-only bundled faces: stack CJK fallbacks for mixed source labels. */
+const LATIN_LABEL_FONT_IDS = new Set(['space_grotesk']);
+
 const STYLES: Record<string, {fontFamily: string; fontWeight: number}> = {
   noto_sans_sc: {fontFamily: '"Noto Sans SC", "Microsoft YaHei", sans-serif', fontWeight: 400},
   noto_sans_sc_bold: {fontFamily: '"Noto Sans SC", "Microsoft YaHei", sans-serif', fontWeight: 700},
@@ -29,6 +34,17 @@ const STYLES: Record<string, {fontFamily: string; fontWeight: number}> = {
   msyh: {fontFamily: '"Microsoft YaHei", "PingFang SC", sans-serif', fontWeight: 400},
   msyhbd: {fontFamily: '"Microsoft YaHei", "PingFang SC", sans-serif', fontWeight: 700},
   simhei: {fontFamily: 'SimHei, "Microsoft YaHei", sans-serif', fontWeight: 400},
+  space_grotesk: {
+    fontFamily: `"Space Grotesk"${CJK_FALLBACK}`,
+    fontWeight: 600,
+  },
+};
+
+const withCjkFallback = (fontId: string, style: {fontFamily: string; fontWeight: number}) => {
+  if (!LATIN_LABEL_FONT_IDS.has(fontId) || style.fontFamily.includes('Noto Sans SC')) {
+    return style;
+  }
+  return {...style, fontFamily: `${style.fontFamily}${CJK_FALLBACK}`};
 };
 
 const faceStyle = (face: MediaFontFace) => ({
@@ -44,9 +60,10 @@ export const fontStyleForId = (
   const key = (fontId || '').trim() || DEFAULT_IDS[role];
   const injected = faces?.find((f) => f.id === key);
   if (injected) {
-    return faceStyle(injected);
+    return withCjkFallback(key, faceStyle(injected));
   }
-  return STYLES[key] || STYLES[DEFAULT_IDS[role]];
+  const style = STYLES[key] || STYLES[DEFAULT_IDS[role]];
+  return withCjkFallback(key, style);
 };
 
 export const typographyFontStyles = (

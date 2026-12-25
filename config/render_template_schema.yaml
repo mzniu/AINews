@@ -86,7 +86,7 @@ fields:
     label: 主文字色
     help: 主标题、页脚正文默认颜色
     widget: color
-    layout_kinds: [chronicle_frame]
+    layout_kinds: [chronicle_frame, poster_news]
     affects: [cover, video]
   - path: palette.text_muted
     group: palette
@@ -204,7 +204,7 @@ fields:
     widget: number
     min: 18
     max: 80
-    affects: [video]
+    affects: [cover, video]
   - path: typography.font_preset
     group: typography
     help: 选「思源宋体」或「平方赖江湖琅琊体」等预设；改字体后约 0.5 秒刷新左侧封面预览。
@@ -229,7 +229,7 @@ fields:
     label: 摘要字体
     help: 视频底部摘要或档案框页脚长文
     widget: font_id
-    affects: [video]
+    affects: [cover, video]
   - path: typography.brand_sub_font_size
     group: typography
     label: 品牌副文字号
@@ -420,7 +420,7 @@ fields:
     widget: percent
     min: 0
     max: 80
-    layout_kinds: [chronicle_frame]
+    layout_kinds: [chronicle_frame, poster_news]
     affects: [cover, video]
   - path: layout.card_bottom_percent
     group: layout
@@ -429,7 +429,7 @@ fields:
     widget: percent
     min: 20
     max: 100
-    layout_kinds: [chronicle_frame]
+    layout_kinds: [chronicle_frame, poster_news]
     affects: [cover, video]
   - path: layout.card_left_percent
     group: layout
@@ -438,7 +438,7 @@ fields:
     widget: percent
     min: 0
     max: 40
-    layout_kinds: [chronicle_frame]
+    layout_kinds: [chronicle_frame, poster_news]
     affects: [cover, video]
   - path: layout.card_right_percent
     group: layout
@@ -447,7 +447,7 @@ fields:
     widget: percent
     min: 60
     max: 100
-    layout_kinds: [chronicle_frame]
+    layout_kinds: [chronicle_frame, poster_news]
     affects: [cover, video]
   - path: layout.card_inset_px
     group: layout
@@ -503,12 +503,12 @@ fields:
     affects: [cover, video]
   - path: layout.title_top_percent
     group: layout
-    label: 卡下标题顶边
-    help: title_placement 为 below_card 时，标题块上沿百分比
+    label: 标题顶边
+    help: 竖屏快讯标题区或档案框卡下标题区上沿距顶部的百分比
     widget: percent
-    min: 20
+    min: 0
     max: 90
-    layout_kinds: [chronicle_frame]
+    layout_kinds: [chronicle_frame, poster_news]
     affects: [cover, video]
   - path: layout.title_rule
     group: layout
@@ -579,6 +579,39 @@ fields:
     options: [line_uniform]
     layout_kinds: [classic_overlay]
     affects: [video]
+  - path: video.background_motion.enabled
+    group: video
+    label: 动态背景
+    help: 开启流动光带、标题入场、静态配图缓推和切镜过渡，正文始终固定。封面保持静态。
+    widget: bool
+    layout_kinds: [poster_news]
+    affects: [video]
+  - path: video.background_motion.cycle_sec
+    group: video
+    label: 背景循环时长
+    help: 动态背景完成一个循环的秒数
+    widget: number
+    min: 6
+    max: 60
+    layout_kinds: [poster_news]
+    affects: [video]
+  - path: video.background_motion.strength
+    group: video
+    label: 背景动效强度
+    help: 控制光带与镜头运动幅度，建议 0.4 至 0.8，设为 0 可关闭动效
+    widget: number
+    min: 0
+    max: 1
+    layout_kinds: [poster_news]
+    affects: [video]
+  - path: video.min_selected_images
+    group: video
+    label: 最少配图数
+    help: 自动出片时至少选用几张可渲染配图（与最多配图数一起控制总张数）
+    widget: number
+    min: 1
+    max: 8
+    affects: [cover, video]
   - path: video.max_selected_images
     group: video
     label: 最多配图数
@@ -587,11 +620,48 @@ fields:
     min: 1
     max: 8
     affects: [cover, video]
+  - path: video.target_content_duration_sec
+    group: video
+    label: 配图部分总时长（秒）
+    help: 所有配图片段加起来的目标秒数（不含片头封面定格）。设置后按实际张数均分；若同时设置「每张时长」则以每张为准
+    widget: number
+    min: 3
+    max: 120
+    affects: [video]
+  - path: video.per_image_duration_sec
+    group: video
+    label: 每张配图时长（秒）
+    help: 每张图固定播放秒数，优先级高于「配图部分总时长」和按张数时长表
+    widget: number
+    min: 0.5
+    max: 30
+    affects: [video]
+  - path: video.min_duration_sec
+    group: video
+    label: 成片最短总时长（秒）
+    help: 配图段合计若低于此值会按比例拉长（默认 8）。在设置了总时长/每张时长后一般可忽略
+    widget: number
+    min: 3
+    max: 120
+    affects: [video]
   - path: video.random_bgm
     group: video
-    label: 随机 BGM
-    help: 从 bgm_dir 随机抽一首背景音乐
+    label: 自动配乐
+    help: 启用自动选曲。海报快讯关闭后不添加配乐；其他旧模板会沿用原有的默认配乐。
     widget: bool
+    affects: [video]
+  - path: video.topic_bgm
+    group: video
+    label: 按新闻题材配乐
+    help: 自动配乐开启时，根据标题和文案选择相应题材的器乐曲。同一篇重新出片会复用相同曲目。关闭后从整个目录随机选择。
+    widget: bool
+    affects: [video]
+  - path: video.news_energy
+    group: video
+    label: 新闻配乐强度
+    help: 选择更有推进感的历史新闻曲库，适合短视频口播快讯
+    widget: enum
+    options: [balanced, high]
     affects: [video]
   - path: video.bgm_dir
     group: video
@@ -756,4 +826,168 @@ fields:
     help: 可选 zoom_in / zoom_out / pan_* / zoom_in_* 等
     widget: list
     layout_kinds: [chronicle_frame]
+    affects: [video]
+  - path: copy_profile
+    group: identity
+    label: 文案风格
+    help: poster_editorial 使用海报快讯专属编辑规则生成封面、片内标题、正文和发布文案。poster_hype 为旧配置兼容值。
+    widget: text
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: copy_strategy
+    group: identity
+    label: 文案规则版本
+    help: editorial-v3 使用 9:16 竖屏、三行标题、蓝底末行和常驻正文卡。editorial-v2 保留分镜短句。
+    widget: text
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: palette.ink
+    group: palette
+    label: 底色
+    help: 海报快讯背景底色
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: palette.blue_a
+    group: palette
+    label: 电光蓝（起）
+    help: 蓝色标题条、光带与光晕的起始色
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: palette.blue_b
+    group: palette
+    label: 电光蓝（止）
+    help: 蓝色标题条渐变终点与卡片外发光
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: palette.ice
+    group: palette
+    label: 冰蓝
+    help: 竖屏标题中的产品名称和主体高亮色
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: palette.violet
+    group: palette
+    label: 紫罗兰
+    help: 竖屏海报的媒体圆角边框和背景光晕
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: palette.gold_a
+    group: palette
+    label: 香槟金（起）
+    help: 金色标题条起点；封面数字与尾词颜色
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover]
+  - path: palette.gold_b
+    group: palette
+    label: 香槟金（止）
+    help: 金色标题条渐变终点
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover]
+  - path: palette.title_gold
+    group: palette
+    label: 标题金
+    help: 竖屏标题中的关键数据和结果高亮色
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: typography.highlight_keywords
+    group: typography
+    label: 标题关键词高亮
+    help: 竖屏封面和视频各自匹配前两行的主体与关键事实，每行最多一处，末行保留白字蓝底
+    widget: bool
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: palette.body_text
+    group: palette
+    label: 正文色
+    help: 正文版式下方正文颜色
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: palette.muted
+    group: palette
+    label: 弱化色
+    help: 旧版海报辅助文字颜色
+    widget: color
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: chrome.badge
+    group: chrome
+    label: 顶部标签
+    help: 仅供旧版模板使用，竖屏快讯隐藏顶栏
+    widget: text
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: chrome.issue_label
+    group: chrome
+    label: 封面期号前缀
+    help: 仅供旧版封面使用，竖屏快讯隐藏期号
+    widget: text
+    layout_kinds: [poster_news]
+    affects: [cover]
+  - path: typography.cover_font_id
+    group: typography
+    label: 封面大字字体
+    help: 海报封面 3–4 行大字
+    widget: font_id
+    layout_kinds: [poster_news]
+    affects: [cover]
+  - path: typography.label_font_id
+    group: typography
+    label: 标签字体
+    help: 旧版英文小字和分镜序号
+    widget: font_id
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: typography.title_font_min_size
+    group: typography
+    label: 片内标题最小字号
+    help: 片内标题按行宽从主标题字号向下缩，最小到此值
+    widget: number
+    min: 20
+    max: 120
+    layout_kinds: [poster_news]
+    affects: [video]
+  - path: layout.body_top_percent
+    group: layout
+    label: 正文顶边
+    help: 正文卡片顶边距画布顶部的百分比
+    widget: percent
+    min: 0
+    max: 95
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: layout.body_bottom_percent
+    group: layout
+    label: 正文卡片底边
+    help: 竖屏快讯正文卡片下沿距顶部的百分比，底部为平台信息留白
+    widget: percent
+    min: 30
+    max: 100
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: layout.text_width_percent
+    group: layout
+    label: 文字区宽度
+    help: 标题与正文可用宽度占画布宽度的百分比
+    widget: percent
+    min: 40
+    max: 100
+    layout_kinds: [poster_news]
+    affects: [cover, video]
+  - path: video.long_image_scroll_ratio
+    group: video
+    label: 长图滚动阈值
+    help: 图片高宽比不小于该值时，在媒体窗口内自上而下滚动
+    widget: number
+    min: 1
+    max: 6
+    layout_kinds: [poster_news]
     affects: [video]

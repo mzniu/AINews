@@ -200,10 +200,35 @@ def _story_merged_images(
         .order_by(StoryAsset.sort_order)
         .all()
     )
+    source_article_ids = {
+        asset.source_article_id
+        for asset in assets
+        if asset.source_article_id and asset.source_article_id != exclude_article_id
+    }
+    valid_source_article_ids = set()
+    if source_article_ids:
+        valid_source_article_ids = {
+            row[0]
+            for row in (
+                session.query(StoryArticle.article_id)
+                .join(IngestedArticle, IngestedArticle.id == StoryArticle.article_id)
+                .filter(
+                    StoryArticle.story_id == story_id,
+                    StoryArticle.article_id.in_(source_article_ids),
+                    IngestedArticle.story_id == StoryArticle.story_id,
+                )
+                .all()
+            )
+        }
     merged: list[dict] = []
     seen_urls: set[str] = set()
     for asset in assets:
         if asset.source_article_id == exclude_article_id:
+            continue
+        if (
+            asset.source_article_id
+            and asset.source_article_id not in valid_source_article_ids
+        ):
             continue
         try:
             payload = json.loads(asset.payload_json or "{}")
@@ -288,8 +313,10 @@ def _story_sibling_article_images(
 ) -> list[dict]:
     links = (
         session.query(StoryArticle)
-        .filter_by(story_id=story_id)
+        .join(IngestedArticle, IngestedArticle.id == StoryArticle.article_id)
+        .filter(StoryArticle.story_id == story_id)
         .filter(StoryArticle.article_id != exclude_article_id)
+        .filter(IngestedArticle.story_id == StoryArticle.story_id)
         .all()
     )
     merged: list[dict] = []

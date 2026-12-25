@@ -83,6 +83,26 @@ _FLASH_CLIP_DURATIONS_BY_COUNT: dict[int, list[float]] = {
 }
 
 
+def _split_total_duration(total_sec: float, image_count: int) -> list[float]:
+    if image_count <= 0 or total_sec <= 0:
+        return []
+    per = round(total_sec / image_count, 3)
+    durations = [per] * image_count
+    drift = round(total_sec - sum(durations), 3)
+    if durations and abs(drift) >= 0.001:
+        durations[-1] = round(durations[-1] + drift, 3)
+    return durations
+
+
+def _load_default_template() -> dict[str, Any]:
+    try:
+        from services.ingestion.render_templates import get_render_template
+
+        return get_render_template(None) or {}
+    except Exception:
+        return {}
+
+
 def resolve_ingested_clip_durations(
     image_count: int,
     template: dict[str, Any] | None = None,
@@ -90,21 +110,38 @@ def resolve_ingested_clip_durations(
     """Per-image clip duration for ingested slideshow videos."""
     if image_count <= 0:
         return []
-    standard = _FLASH_CLIP_DURATIONS_BY_COUNT.get(image_count)
-    if standard is not None:
-        return standard
-    spec = template
-    if spec is None:
-        try:
-            from services.ingestion.render_templates import get_render_template
-
-            spec = get_render_template(None)
-        except Exception:
-            spec = {}
+    spec = template if template is not None else _load_default_template()
     video = (spec or {}).get("video") or {}
+    if not isinstance(video, dict):
+        video = {}
+
+    if "per_image_duration_sec" in video:
+        try:
+            per = float(video["per_image_duration_sec"])
+            if per > 0:
+                return [per] * image_count
+        except (TypeError, ValueError):
+            pass
+
+    for key in ("target_content_duration_sec", "target_total_duration_sec"):
+        if key not in video:
+            continue
+        try:
+            total = float(video[key])
+        except (TypeError, ValueError):
+            continue
+        if total > 0:
+            split = _split_total_duration(total, image_count)
+            if split:
+                return split
+
     exact = _duration_table_lookup(video.get("clip_durations_by_count") or {}, image_count)
     if exact is not None:
         return exact
+
+    if template is None and image_count in _FLASH_CLIP_DURATIONS_BY_COUNT:
+        return _FLASH_CLIP_DURATIONS_BY_COUNT[image_count]
+
     gte = video.get("clip_sec_when_at_least") or {}
     try:
         gte_count = int(gte.get("count", 4))
@@ -227,6 +264,19 @@ def render_ingested_video(
                 fallback_from=None,
             )
         fallback_from = "remotion"
+
+    if (template or {}).get("layout_kind") == "poster_news":
+        from services.ingestion import poster_render
+
+        result = poster_render.render_poster_video(
+            article_id=article_id,
+            draft=draft,
+            image_paths=image_paths,
+            bgm_path=bgm_path,
+            template=template or {},
+            durations=durations,
+        )
+        return _attach_renderer_meta(result, renderer="python", fallback_from=fallback_from)
 
     if (template or {}).get("layout_kind") == "chronicle_frame":
         from services.ingestion.chronicle_render import render_chronicle_video

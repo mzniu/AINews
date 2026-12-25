@@ -145,6 +145,9 @@ def intake_embedded_videos(
     article_id: str | None = None,
     batch: list | None = None,
     reserved_paths: set[Path] | None = None,
+    near_index=None,
+    on_progress=None,
+    exact_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Download videos and register extracted frames as image assets."""
     records: list[dict[str, Any]] = []
@@ -170,6 +173,8 @@ def intake_embedded_videos(
             reserved_paths=reserved_paths,
         )
         for fpath in frame_paths:
+            if on_progress is not None:
+                on_progress(f"抽取视频帧 {fpath.name}")
             sort_order += 1
             rel = to_data_url_path(fpath.as_posix())
             record = {
@@ -193,6 +198,8 @@ def intake_embedded_videos(
                     sha256=None,
                     download_status="ok",
                     batch=batch or [],
+                    near_index=near_index,
+                    exact_only=exact_only,
                 )
                 if fields is None:
                     continue

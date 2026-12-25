@@ -138,6 +138,8 @@ def probe_remotion_runtime(timeout_sec: float = 10.0) -> dict[str, Any]:
 def _composition_for_layout(layout_kind: str) -> str:
     if layout_kind == "chronicle_frame":
         return "ChronicleVideo"
+    if layout_kind == "poster_news":
+        return "PosterNewsVideo"
     return "ClassicOverlayVideo"
 
 
@@ -263,6 +265,12 @@ def _resolve_source_file(path: str) -> Path | None:
     raw = str(path or "").strip().replace("\\", "/")
     if not raw:
         return None
+    if raw.lstrip("/").startswith("data/"):
+        from src.utils.paths import resolve_local_asset_path
+
+        resolved = resolve_local_asset_path(raw)
+        if resolved is not None:
+            return resolved
     rooted = (Config.ROOT_DIR / raw.lstrip("/")).resolve()
     if rooted.is_file():
         return rooted
@@ -288,9 +296,23 @@ def _stage_asset(path: str, article_id: str, index: int) -> str:
     try:
         rel_repo = source.relative_to(Config.ROOT_DIR.resolve())
         if rel_repo.as_posix().startswith("static/"):
-            return rel_repo.as_posix()
+            # Windows may check out public/static as a text file instead of a symlink.
+            if source.suffix.lower() != ".mp3" or (public_root / rel_repo).is_file():
+                return rel_repo.as_posix()
     except ValueError:
         pass
+
+    if source.suffix.lower() == ".mp3":
+        # A retry can pick an older MP3 at the same clip index. Cache by content.
+        import hashlib
+
+        payload = source.read_bytes()
+        key = hashlib.sha256(payload).hexdigest()[:20]
+        staged = runtime_public_dir() / "music" / f"{key}.mp3"
+        if not staged.exists() or staged.stat().st_size != len(payload):
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_bytes(payload)
+        return staged.relative_to(public_root).as_posix()
 
     staged_dir = runtime_public_dir() / article_id
     staged_dir.mkdir(parents=True, exist_ok=True)
@@ -389,6 +411,19 @@ def render_with_remotion(
             cover_image_path=cover_path,
         )
         suffix = "chronicle"
+    elif layout_kind == "poster_news":
+        from services.ingestion.poster_render import build_poster_video_props
+
+        props = build_poster_video_props(
+            article_id=article_id,
+            draft=draft,
+            image_paths=image_paths,
+            durations=clip_durations,
+            bgm_path=bgm_path,
+            template=spec,
+            stage=lambda path, index: _rel_asset_path(path, article_id=article_id, index=index),
+        )
+        suffix = "poster"
     else:
         props = _build_classic_props(
             article_id=article_id,
@@ -404,7 +439,13 @@ def render_with_remotion(
 
     _attach_media_font_faces(props, article_id=article_id, template=spec)
 
-    out_dir = Config.ROOT_DIR / "data" / "videos"
+    # Desktop bundles keep the writable media directory outside the application.
+    if layout_kind == "poster_news":
+        from src.utils.paths import get_data_dir
+
+        out_dir = get_data_dir() / "videos"
+    else:
+        out_dir = Config.ROOT_DIR / "data" / "videos"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{article_id}_{suffix}_remotion.mp4"
     props_path = out_dir / f"{article_id}_{suffix}_props.json"
@@ -460,7 +501,10 @@ def render_with_remotion(
 
     intro_sec = float(props.get("coverIntroDurationSec") or 0)
     total_duration = intro_sec + sum(clip_durations[: len(image_paths)])
-    rel = f"/{out_path.relative_to(Config.ROOT_DIR).as_posix()}"
+    rel = (
+        f"/data/videos/{out_path.name}" if layout_kind == "poster_news"
+        else f"/{out_path.relative_to(Config.ROOT_DIR).as_posix()}"
+    )
     return {
         "success": True,
         "video_path": rel,

@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 from PIL import Image
 
+from services.ingestion.bgm_picker import select_bgm
 from services.ingestion.cover_render_service import render_article_cover
 from services.ingestion.render_templates import _require_layout_kind
 from services.ingestion.video_render_service import render_ingested_video
@@ -49,6 +50,20 @@ def merge_preview_draft(overrides: dict[str, Any] | None) -> dict[str, Any]:
             continue
         draft[key] = str(overrides[key])[:limit]
     return draft
+
+
+def _template_draft(template: dict[str, Any], overrides: dict[str, Any] | None) -> dict[str, Any]:
+    if template.get("copy_strategy") == "editorial-v3":
+        overrides = {
+            "main_line1": "LG 给游戏画面加侧栏",
+            "main_line2": "遇到陌生敌人直接问 AI",
+            "sub_title": "看攻略不用切换窗口",
+            "sub_title2": "",
+            "summary": "游戏在主屏运行，助手留在侧栏。玩家可以直接问下一步该往哪走。"
+                       "助手能结合角色血量和场景给建议。使用前需在电脑上安装配套软件。",
+            **(overrides or {}),
+        }
+    return merge_preview_draft(overrides)
 
 
 def parse_preview_yaml(yaml_text: str) -> dict[str, Any]:
@@ -131,7 +146,7 @@ def _preview_chronicle_still(template: dict[str, Any], draft: dict[str, Any], im
 
 def preview_cover_from_yaml(yaml_text: str, draft: dict[str, Any] | None = None) -> dict[str, Any]:
     template = parse_preview_yaml(yaml_text)
-    preview_draft = merge_preview_draft(draft)
+    preview_draft = _template_draft(template, draft)
     image_path = _sample_image(template)
     if str(template.get("layout_kind") or "") == "chronicle_frame":
         _preview_chronicle_still(template, preview_draft, image_path)
@@ -151,7 +166,7 @@ def preview_cover_from_yaml(yaml_text: str, draft: dict[str, Any] | None = None)
 
 def preview_video_from_yaml(yaml_text: str, draft: dict[str, Any] | None = None) -> dict[str, Any]:
     template = parse_preview_yaml(yaml_text)
-    preview_draft = merge_preview_draft(draft)
+    preview_draft = _template_draft(template, draft)
     spec = copy.deepcopy(template)
     video = dict(spec.get("video") or {})
     video["min_duration_sec"] = PREVIEW_VIDEO_SEC
@@ -161,12 +176,18 @@ def preview_video_from_yaml(yaml_text: str, draft: dict[str, Any] | None = None)
     video["clip_durations_by_count"] = table
     spec["video"] = video
     image_path = _sample_image(spec)
-    bgm = str(video.get("bgm_path") or "static/music/background.mp3")
+    bgm_selection = select_bgm(
+        {**video, "layout_kind": spec["layout_kind"]},
+        title=str(preview_draft.get("main_line1") or ""),
+        draft=preview_draft,
+        summary=str(preview_draft.get("summary") or ""),
+        theme=str(preview_draft.get("tags") or ""),
+    )
     result = render_ingested_video(
         article_id=PREVIEW_ARTICLE_ID,
         draft=preview_draft,
         image_paths=[image_path],
-        bgm_path=bgm,
+        bgm_path=bgm_selection["path"],
         background_image=str(spec.get("background_image") or image_path),
         clip_duration_sec=PREVIEW_VIDEO_SEC,
         template=spec,
@@ -175,4 +196,4 @@ def preview_video_from_yaml(yaml_text: str, draft: dict[str, Any] | None = None)
     if not result.get("success"):
         raise ValueError(str(result.get("error") or "preview_video_failed"))
     _copy_into_preview(result.get("video_path") or result.get("output_path"), "clip.mp4")
-    return {"success": True, "video_url": _data_url("clip.mp4")}
+    return {"success": True, "video_url": _data_url("clip.mp4"), "bgm": bgm_selection}

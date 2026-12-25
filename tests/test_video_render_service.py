@@ -7,30 +7,76 @@ from services.ingestion.video_render_service import (
 )
 from services.ingestion.video_renderer_config import save_desktop_runtime_config
 
+_BUILTIN_FLASH_TEMPLATE = {
+    "video": {
+        "clip_durations_by_count": {
+            1: [7.0],
+            2: [3.5, 3.5],
+            3: [3.0, 3.0, 3.0],
+            4: [2.5, 2.5, 2.5, 2.5],
+            5: [2.0, 2.0, 2.0, 2.0, 2.0],
+        },
+        "clip_sec_when_at_least": {"count": 6, "sec": 2.0},
+        "fallback_clip_sec": 2.5,
+    }
+}
+
 
 def test_resolve_ingested_clip_durations_two_images():
-    assert resolve_ingested_clip_durations(2) == [3.5, 3.5]
+    assert resolve_ingested_clip_durations(2, template=_BUILTIN_FLASH_TEMPLATE) == [3.5, 3.5]
 
 
 def test_resolve_ingested_clip_durations_three_images():
-    assert resolve_ingested_clip_durations(3) == [3.0, 3.0, 3.0]
+    assert resolve_ingested_clip_durations(3, template=_BUILTIN_FLASH_TEMPLATE) == [3.0, 3.0, 3.0]
 
 
 def test_resolve_ingested_clip_durations_four_images():
-    assert resolve_ingested_clip_durations(4) == [2.5, 2.5, 2.5, 2.5]
+    assert resolve_ingested_clip_durations(4, template=_BUILTIN_FLASH_TEMPLATE) == [
+        2.5,
+        2.5,
+        2.5,
+        2.5,
+    ]
 
 
 def test_resolve_ingested_clip_durations_five_images_repeats_gte_rule():
-    assert resolve_ingested_clip_durations(5) == [2.0, 2.0, 2.0, 2.0, 2.0]
+    assert resolve_ingested_clip_durations(5, template=_BUILTIN_FLASH_TEMPLATE) == [
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+    ]
 
 
 def test_resolve_ingested_clip_durations_one_image_uses_table_or_fallback():
-    assert resolve_ingested_clip_durations(1) == [7.0]
+    assert resolve_ingested_clip_durations(1, template=_BUILTIN_FLASH_TEMPLATE) == [7.0]
 
 
 def test_resolve_ingested_clip_durations_empty():
     assert resolve_ingested_clip_durations(0) == []
     assert resolve_ingested_clip_durations(-1) == []
+
+
+def test_resolve_ingested_clip_durations_per_image_override():
+    template = {"video": {"per_image_duration_sec": 3.2}}
+    assert resolve_ingested_clip_durations(4, template=template) == [3.2, 3.2, 3.2, 3.2]
+
+
+def test_resolve_ingested_clip_durations_target_content_split():
+    template = {"video": {"target_content_duration_sec": 10.0}}
+    assert resolve_ingested_clip_durations(4, template=template) == [2.5, 2.5, 2.5, 2.5]
+    assert sum(resolve_ingested_clip_durations(3, template=template)) == 10.0
+
+
+def test_resolve_ingested_clip_durations_per_image_beats_target():
+    template = {
+        "video": {
+            "target_content_duration_sec": 12.0,
+            "per_image_duration_sec": 2.0,
+        }
+    }
+    assert resolve_ingested_clip_durations(4, template=template) == [2.0, 2.0, 2.0, 2.0]
 
 
 def test_resolve_ingested_clip_durations_reads_custom_template_table():

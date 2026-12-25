@@ -35,6 +35,10 @@ def test_settings_render_template_preview_hooks():
     assert "previewDraft" in js
     assert "1000" in js
     assert "AbortController" in js
+    assert "data.bgm" in js
+    assert "bgm.name" in js
+    assert "bgm.reason" in js
+    assert "使用综合曲" in js
 
 
 def test_settings_render_template_schema_form():

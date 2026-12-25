@@ -84,6 +84,7 @@ def test_remotion_project_dir_env_override(tmp_path, monkeypatch):
 def test_composition_for_layout():
     assert _composition_for_layout("chronicle_frame") == "ChronicleVideo"
     assert _composition_for_layout("classic_overlay") == "ClassicOverlayVideo"
+    assert _composition_for_layout("poster_news") == "PosterNewsVideo"
 
 
 def test_stage_static_asset_uses_repo_relative_path(tmp_path, monkeypatch):
@@ -102,6 +103,39 @@ def test_stage_static_asset_uses_repo_relative_path(tmp_path, monkeypatch):
     )
     rel = _rel_asset_path("static/imgs/bg.png", article_id="a1", index=0)
     assert rel == "static/imgs/bg.png"
+
+
+def test_stage_music_when_windows_checks_out_public_link_as_text(tmp_path, monkeypatch):
+    public = tmp_path / "remotion" / "public"
+    public.mkdir(parents=True)
+    (public / "static").write_text("../../static")
+    music = tmp_path / "static" / "music"
+    music.mkdir(parents=True)
+    monkeypatch.setenv("REMOTION_PROJECT_DIR", str(public.parent))
+    monkeypatch.setattr("services.ingestion.remotion_render_service.Config.ROOT_DIR", tmp_path)
+    for name in ("Prism", "Daybreak"):
+        filename = f"AINews-{name}.mp3"
+        path = music / filename
+        path.write_bytes(name.encode())
+        # A retry may switch to a track with an older timestamp than the staged file.
+        import os
+
+        os.utime(path, (1000, 1000))
+        rel = _stage_asset(f"static/music/{filename}", article_id="a1", index=2)
+        assert (public / rel).read_bytes() == name.encode()
+
+
+def test_stage_existing_static_directory_without_public_link_to_runtime(tmp_path, monkeypatch):
+    public = tmp_path / "remotion" / "public"
+    public.mkdir(parents=True)
+    music = tmp_path / "static" / "music"
+    music.mkdir(parents=True)
+    (music / "AINews-Prism.mp3").write_bytes(b"prism")
+    monkeypatch.setenv("REMOTION_PROJECT_DIR", str(public.parent))
+    monkeypatch.setattr("services.ingestion.remotion_render_service.Config.ROOT_DIR", tmp_path)
+    rel = _stage_asset("static/music/AINews-Prism.mp3", article_id="article", index=99)
+    assert rel.startswith("runtime/")
+    assert (public / rel).read_bytes() == b"prism"
 
 
 def test_stage_data_asset_copies_to_runtime(tmp_path, monkeypatch):
@@ -174,3 +208,43 @@ def test_render_with_remotion_success(mock_run, mock_avail, tmp_path, monkeypatc
     assert result["success"] is True
     assert result["renderer"] == "remotion"
     assert result["composition"] == "ChronicleVideo"
+
+
+@patch("services.ingestion.remotion_render_service.remotion_available", return_value=True)
+@patch("services.ingestion.remotion_render_service.subprocess.run")
+def test_render_with_remotion_poster_writes_poster_props(mock_run, mock_avail, tmp_path, monkeypatch):
+    from services.ingestion.render_templates import get_render_template
+
+    remotion_dir = tmp_path / "remotion"
+    (remotion_dir / "node_modules").mkdir(parents=True)
+    (remotion_dir / "package.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("services.ingestion.remotion_render_service.Config.ROOT_DIR", tmp_path)
+    monkeypatch.setenv("REMOTION_PROJECT_DIR", str(remotion_dir))
+
+    def _fake_run(cmd, **kwargs):
+        Path(cmd[4]).write_bytes(b"mp4")
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    mock_run.side_effect = _fake_run
+    image = tmp_path / "data" / "hero.png"
+    image.parent.mkdir(parents=True)
+    from PIL import Image
+
+    Image.new("RGB", (800, 450), (10, 10, 10)).save(image)
+    monkeypatch.setattr("src.utils.paths.get_data_dir", lambda: tmp_path / "writable-media")
+    template = get_render_template("tech_news_poster")
+    result = render_with_remotion(
+        article_id="p1",
+        draft={"main_line1": "MiniMax 发布 M4", "summary": "小牛说：总参数 2.74 万亿。"},
+        image_paths=[str(image)],
+        bgm_path="",
+        template=template,
+        durations=[8.0],
+    )
+    assert result["success"] is True
+    assert result["composition"] == "PosterNewsVideo"
+    assert result["cover_image_path"] is None
+    props = json.loads((tmp_path / "writable-media" / "videos" / "p1_poster_props.json").read_text(encoding="utf-8"))
+    assert props["titleLines"][0]["text"] == "MiniMax 发布 M4"
+    assert props["images"][0]["aspect"] == 0.5625
+    assert "mediaFontFaces" in props

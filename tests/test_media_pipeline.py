@@ -1,6 +1,7 @@
 """Tests for async media pipeline execution."""
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from unittest.mock import patch
 
@@ -104,7 +105,64 @@ def _stub_flash_image_selection(monkeypatch):
 
 
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.media_pipeline.prepare_video_metadata", return_value={})
+def test_poster_retry_persists_music_matching_the_rendered_draft(mock_prepare, mock_render, db_session):
+    article = db_session.get(IngestedArticle, "art_pipe")
+    article.title = "今日进展"
+    article.video_draft_json = json.dumps({
+        "main_line1": "技术实测",
+        "poster_copy": {"manual_edit": True, "editorial_angle": "technical_result"},
+    })
+    db_session.commit()
+    mock_render.return_value = {"success": True, "video_path": "/data/videos/test.mp4"}
+    config = {
+        "render_template_id": "tech_news_poster",
+        "generate_content": False,
+        "score_images": False,
+        "render_cover": False,
+        "auto_remove_watermark": False,
+    }
+    result = run_media_pipeline(db_session, article.id, config=config)
+    picked = result["steps"]["bgm"]
+    assert picked["topic"] == "research"
+    assert picked["path"] == article.selected_bgm_path == mock_render.call_args.kwargs["bgm_path"]
+    assert json.loads(article.video_prep_status_json)["steps"]["bgm"] == picked
+    run_media_pipeline(db_session, article.id, config={**config, "random_bgm": False})
+    assert mock_render.call_args.kwargs["bgm_path"] == ""
+    assert not article.selected_bgm_path
+
+
+@patch("services.ingestion.media_pipeline.render_ingested_video")
+def test_failed_poster_retry_keeps_music_for_existing_video(mock_render, db_session):
+    article = db_session.get(IngestedArticle, "art_pipe")
+    article.title = "监管部门处罚平台"
+    article.generated_video_path = "/data/videos/existing.mp4"
+    article.selected_bgm_path = "static/music/AINews-Prism.mp3"
+    article.video_draft_json = json.dumps({
+        "main_line1": "技术实测",
+        "poster_copy": {"manual_edit": True, "editorial_angle": "technical_result"},
+    })
+    existing_music = article.selected_bgm_path
+    db_session.commit()
+    mock_render.return_value = {"success": False, "error": "编码失败"}
+    config = {
+        "render_template_id": "tech_news_poster",
+        "generate_content": False,
+        "score_images": False,
+        "render_cover": False,
+        "auto_remove_watermark": False,
+    }
+
+    result = run_media_pipeline(db_session, article.id, config=config)
+
+    assert result["steps"]["bgm"]["topic"] == "risk"
+    assert result["steps"]["bgm"]["path"] != existing_music
+    assert article.generated_video_path == "/data/videos/existing.mp4"
+    assert article.selected_bgm_path == existing_music
+
+
+@patch("services.ingestion.media_pipeline.render_ingested_video")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
@@ -161,7 +219,7 @@ def test_pipeline_runs_all_steps_and_persists_video(
 
 
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
@@ -199,7 +257,7 @@ def test_pipeline_keeps_draft_when_video_fails(
 @patch("services.ingestion.media_pipeline.prepend_cover_intro_to_video")
 @patch("services.ingestion.media_pipeline.render_article_cover")
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
@@ -243,7 +301,7 @@ def test_pipeline_renders_video_with_one_selected_image(
 @patch("services.ingestion.media_pipeline.prepend_cover_intro_to_video")
 @patch("services.ingestion.media_pipeline.render_article_cover")
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
@@ -287,7 +345,7 @@ def test_pipeline_reuses_existing_draft_when_llm_empty(
 @patch("services.ingestion.media_pipeline.prepend_cover_intro_to_video")
 @patch("services.ingestion.media_pipeline.render_article_cover")
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
@@ -328,7 +386,7 @@ def test_pipeline_falls_back_to_title_draft_when_llm_empty(
 @patch("services.ingestion.media_pipeline.prepend_cover_intro_to_video")
 @patch("services.ingestion.media_pipeline.render_article_cover")
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
@@ -394,7 +452,7 @@ def test_restore_generated_media_paths_from_prep_status(db_session):
 @patch("services.ingestion.media_pipeline.render_article_cover")
 @patch("services.ingestion.media_pipeline.pick_best_cover_image")
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
@@ -451,7 +509,7 @@ def test_pipeline_rewrites_paths_if_cleared_after_checkpoint(
 
 @patch("services.ingestion.media_pipeline.render_article_cover")
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")
@@ -518,7 +576,7 @@ def test_pipeline_skips_video_when_ab_selection_empty(
 @patch("services.ingestion.media_pipeline.render_article_cover")
 @patch("services.ingestion.media_pipeline.pick_best_cover_image")
 @patch("services.ingestion.media_pipeline.render_ingested_video")
-@patch("services.ingestion.media_pipeline.pick_random_bgm")
+@patch("services.ingestion.bgm_picker.pick_random_bgm")
 @patch("services.ingestion.media_pipeline.prepare_video_metadata")
 @patch("services.ingestion.media_pipeline.generate_video_content")
 @patch("services.ingestion.media_pipeline.score_article_images")

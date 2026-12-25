@@ -20,6 +20,8 @@ Remotion 出片时会自动把字体复制到 `remotion/public/runtime/...` 并�
 |------|----------------|
 | `SourceHanSerifCN-*.otf` | 预设「思源宋体」、`source_han_serif_sc*` |
 | `PingFangLaiJiangHuLangTi.ttf` | 预设「平方赖江湖琅琊体」、`pingfang_lai_jianghu_langti` |
+| `AlimamaShuHeiTi-Bold.ttf` | `poster_display`（海报快讯封面大字） |
+| `SpaceGrotesk-Variable.ttf` | `space_grotesk`（英文/数字标签，许可见 `SpaceGrotesk-OFL.txt`） |
 
 思源宋体为 **OFL**；平方赖江湖琅琊体族名为「平方赖江湖琅琊体」，按项目约定可商用分发。
 

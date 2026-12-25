@@ -7,6 +7,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
+import {BGM_VOLUME} from '../lib/bgmVolume';
 import {ClassicOverlayProps} from '../lib/types';
 import {hexToRgb} from '../lib/colors';
 import {fontStyles} from '../lib/fonts';
@@ -280,7 +281,7 @@ export const ClassicOverlayVideo: React.FC<ClassicOverlayProps> = ({
           </Sequence>
         );
       })}
-      {audioPath ? <Audio src={resolveMediaSrc(audioPath)} /> : null}
+      {audioPath ? <Audio src={resolveMediaSrc(audioPath)} volume={BGM_VOLUME} /> : null}
     </AbsoluteFill>
   );
 };

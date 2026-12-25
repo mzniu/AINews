@@ -23,6 +23,11 @@ export type ChronicleTemplate = {
   typography?: Record<string, number | string>;
   layout?: Record<string, number | string | boolean>;
   video?: {
+    background_motion?: {
+      enabled?: boolean;
+      cycle_sec?: number;
+      strength?: number;
+    };
     card_motion?: {
       enabled?: boolean;
       random?: boolean;
@@ -90,5 +95,57 @@ export type ClassicOverlayProps = {
   subtitleTextColor?: string;
   coverImagePath?: string;
   coverIntroDurationSec?: number;
+  mediaFontFaces?: MediaFontFace[];
+};
+
+export type PosterTone = 'gold' | 'plain' | 'number' | 'turn';
+
+export type PosterTitleTone = PosterTone | 'dark' | 'gradient';
+
+export type PosterTitleLine = {
+  text: string;
+  tone?: PosterTone;
+  fontSize: number;
+  top?: number;
+  height?: number;
+  role?: string;
+  runs?: Array<{text: string; tone: PosterTitleTone}>;
+  bar?: 'gold' | 'blue';
+  shadow?: boolean;
+  emphasisUnderline?: boolean;
+};
+
+export type PosterRun = {
+  text: string;
+  tone: PosterTone;
+};
+
+export type PosterClip = {
+  path: string;
+  duration: number;
+  aspect?: number;
+  sideInset?: number;
+  isVideo?: boolean;
+  isGif?: boolean;
+  caption?: {
+    lines: PosterRun[][];
+    fontSize: number;
+    archive?: boolean;
+    lineHeight?: number;
+    panel?: {left: number; top: number; width: number; height: number; inset: number};
+  };
+  gain?: number;
+};
+
+export type PosterNewsProps = {
+  articleId: string;
+  titleLines: PosterTitleLine[];
+  bodyLines: PosterRun[][];
+
+  images: PosterClip[];
+  audioPath?: string;
+  bgmVolume?: number;
+  longImageRatio?: number;
+  template: ChronicleTemplate & {copy_strategy?: string};
   mediaFontFaces?: MediaFontFace[];
 };

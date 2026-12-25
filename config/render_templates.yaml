@@ -327,4 +327,75 @@ templates:
       height: 1920
       crop: none
       card_images: 1
-
+  - id: tech_news_poster
+    label: 海报快讯（9:16 科技）
+    builtin: true
+    layout_kind: poster_news
+    copy_profile: poster_editorial
+    copy_strategy: editorial-v3
+    canvas:
+      width: 1080
+      height: 1920
+      fps: 30
+    palette:
+      ink: "#0C1047"
+      blue_a: "#4955EF"
+      blue_b: "#5755DF"
+      ice: "#5CE1FF"
+      violet: "#7F8BFF"
+      gold_a: "#FFDE80"
+      gold_b: "#EEB040"
+      title_gold: "#FFD166"
+      text: "#FFFFFF"
+      body_text: "#F3F6FF"
+      muted: "#8A98B0"
+    chrome:
+      badge: ""
+      issue_label: ""
+    typography:
+      cover_font_id: poster_display
+      title_font_id: poster_display
+      highlight_keywords: true
+      label_font_id: space_grotesk
+      summary_font_id: noto_sans_sc
+      title_font_size: 82
+      title_font_min_size: 40
+      summary_font_size: 43
+    layout:
+      title_top_percent: 6
+      card_top_percent: 21.5
+      card_bottom_percent: 61.5
+      card_left_percent: 1.7
+      card_right_percent: 98.3
+      body_top_percent: 64
+      body_bottom_percent: 88
+      text_width_percent: 94
+    video:
+      max_selected_images: 6
+      min_selected_images: 2
+      random_bgm: true
+      topic_bgm: true
+      bgm_dir: static/music
+      news_energy: high
+      background_motion:
+        enabled: true
+        cycle_sec: 14
+        strength: 0.8
+      prepend_cover_intro: true
+      cover_intro_frames: 3
+      min_duration_sec: 8
+      long_image_scroll_ratio: 1.6
+      clip_durations_by_count:
+        1: [6.0]
+        2: [3.5, 3.5]
+        3: [3.0, 3.0, 3.0]
+        4: [3.0, 3.0, 3.0, 3.0]
+        5: [3.0, 3.0, 3.0, 3.0, 3.0]
+      clip_sec_when_at_least:
+        count: 6
+        sec: 2.5
+      fallback_clip_sec: 2.5
+    cover:
+      enabled: true
+      width: 1080
+      height: 1920
