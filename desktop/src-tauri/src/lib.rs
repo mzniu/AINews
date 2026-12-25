@@ -260,7 +260,16 @@ impl AppState {
             &self.user_data,
             progress_app,
         )? {
-            embedded_postgres::EmbeddedOutcome::Skipped => Ok(None),
+            embedded_postgres::EmbeddedOutcome::Skipped => {
+                embedded_postgres::ensure_skipped_database_is_valid(
+                    &self.install_dir,
+                    &self.user_data,
+                )?;
+                Ok(embedded_postgres::ingestion_url_when_embedded_skipped(
+                    &self.install_dir,
+                    &self.user_data,
+                ))
+            }
             embedded_postgres::EmbeddedOutcome::Ready { guard, database_url } => {
                 *slot = Some(guard);
                 Ok(Some(database_url))
@@ -722,6 +731,8 @@ pub fn run() {
             commands::desktop_window_close,
             commands::desktop_window_is_maximized,
             commands::ainews_open_devtools,
+            commands::pick_local_video_for_publish,
+            commands::save_channel_radar_video,
             commands::update_run_gate,
             commands::update_download_install,
             commands::update_app_info,

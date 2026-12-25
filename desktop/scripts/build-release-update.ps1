@@ -1,7 +1,7 @@
 # Bump-aligned release build: minisign + NSIS + dist copy (see docs/desktop/minisign-and-pubkey.md).
 param(
     [string]$AppVersion = "1.0.24",
-    [string]$KeyPath = (Join-Path $env:USERPROFILE ".tauri\ainews.key"),
+    [string]$KeyPath = (Join-Path $PSScriptRoot "..\signing\ainews.key"),
     [string]$KeyPassword = "",
     [switch]$SkipKeyGenerate,
     [switch]$SkipBuild,

@@ -15,7 +15,12 @@ if (-not $BuildPythonExe) {
     $BuildPythonExe = Join-Path $RepoRoot "venv\Scripts\python.exe"
 }
 if (-not (Test-Path $BuildPythonExe)) {
-    throw "Nuitka requires full CPython in repo venv: $BuildPythonExe (python -m venv venv && pip install -r requirements.txt)"
+    $fallback = Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe"
+    if (Test-Path $fallback) {
+        $BuildPythonExe = $fallback
+    } else {
+        throw "Build Python not found (repo venv or $fallback). Install Python 3.11+ or pass -BuildPythonExe"
+    }
 }
 $BuildPythonExe = (Resolve-Path $BuildPythonExe).Path
 
@@ -53,7 +58,7 @@ $outputDir = Join-Path $RepoRoot "build\nuitka-release"
 $nuitkaReq = Join-Path $RepoRoot "requirements-nuitka-build.txt"
 $buildScript = Join-Path $RepoRoot "scripts\nuitka_build_first_party.py"
 
-Write-Host "==> Nuitka compile (no Python sources in install app tree)"
+Write-Host "==> Pack interpreter backend (bundled CPython + web_server_entry.py; no Nuitka accelerated)"
 Write-Host "    App:         $AppDir"
 Write-Host "    Build Python: $BuildPythonExe"
 
@@ -69,6 +74,7 @@ if ($LASTEXITCODE -ne 0) { throw "pip install nuitka build deps failed" }
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 & $BuildPythonExe $buildScript `
+    --interpreter-backend `
     --entry $entry `
     --output-dir $outputDir `
     --python $BuildPythonExe `
@@ -78,6 +84,6 @@ $ErrorActionPreference = 'Continue'
     --compile-cwd $RepoRoot 2>&1 | Out-Host
 $nuitkaExit = $LASTEXITCODE
 $ErrorActionPreference = $prevEap
-if ($nuitkaExit -ne 0) { throw "Nuitka build failed" }
+if ($nuitkaExit -ne 0) { throw "Interpreter backend packaging failed" }
 
-Write-Host "==> Nuitka app bundle ready (web_server.exe, no .py under app/)"
+Write-Host "==> App bundle ready (web_server.py launcher + web_server_entry.py)"

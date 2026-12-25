@@ -1,7 +1,7 @@
 # Minisign the NSIS installer for UpdateService (see docs/desktop/minisign-and-pubkey.md).
 param(
     [string]$AppVersion = "",
-    [string]$KeyPath = (Join-Path $env:USERPROFILE ".tauri\ainews.key"),
+    [string]$KeyPath = (Join-Path $PSScriptRoot "..\signing\ainews.key"),
     [string]$KeyPassword = "",
     [string]$LocalEnvFile = (Join-Path $PSScriptRoot "oss-upload.local.env")
 )

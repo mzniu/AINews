@@ -56,6 +56,54 @@ pub enum EmbeddedOutcome {
     },
 }
 
+/// After embedded PG was skipped, decide which `INGESTION_DATABASE_URL` to inject into the Python backend.
+#[cfg(windows)]
+pub fn ingestion_url_when_embedded_skipped(_install_dir: &Path, data_dir: &Path) -> Option<String> {
+    let Some(url) = configured_database_url(data_dir) else {
+        return None;
+    };
+    if user_database_url_configured(data_dir) {
+        return Some(url);
+    }
+    if targets_embedded_cluster(data_dir, &url) {
+        return Some(url);
+    }
+    None
+}
+
+/// Fail fast when `.env` still points at the bundled cluster but the installer has no `pgsql/`.
+#[cfg(windows)]
+pub fn ensure_skipped_database_is_valid(install_dir: &Path, data_dir: &Path) -> Result<(), String> {
+    let bundle = bundled_postgres_root(install_dir);
+    let pg_ctl = bundle.join("bin").join("pg_ctl.exe");
+    if pg_ctl.is_file() {
+        return Ok(());
+    }
+    let Some(url) = configured_database_url(data_dir) else {
+        return Ok(());
+    };
+    if !targets_embedded_cluster(data_dir, &url) {
+        return Ok(());
+    }
+    Err(
+        "数据目录 .env 指向本机 PostgreSQL（127.0.0.1:55432），但当前安装包未包含内置数据库（缺少 bundle-resources\\pgsql）。\
+请删除或注释 %APPDATA%\\AINews\\.env 中的 INGESTION_DATABASE_URL 改用 SQLite，\
+或运行 desktop\\scripts\\stage-embedded-postgres.ps1 将 pgsql 放入安装目录后重启，\
+或使用带 -IncludeEmbeddedPostgres 的完整发布构建重新安装。"
+            .into(),
+    )
+}
+
+#[cfg(not(windows))]
+pub fn ingestion_url_when_embedded_skipped(_install_dir: &Path, _data_dir: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn ensure_skipped_database_is_valid(_install_dir: &Path, _data_dir: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(not(windows))]
 pub fn ensure_embedded_postgres(
     _install_dir: &Path,

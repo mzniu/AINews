@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from src.utils.ffmpeg_bin import resolve_ffmpeg_exe, resolve_ffprobe_exe
+from src.utils.ffmpeg_bin import find_ffmpeg_exe, resolve_ffmpeg_exe, resolve_ffprobe_exe
 
 
 def test_resolve_from_ainews_ffmpeg_path_file(tmp_path: Path, monkeypatch):
@@ -14,6 +14,15 @@ def test_resolve_from_ainews_ffmpeg_path_file(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("AINEWS_FFPROBE_PATH", raising=False)
     assert Path(resolve_ffmpeg_exe()).resolve() == ff.resolve()
     assert Path(resolve_ffprobe_exe()).resolve() == probe.resolve()
+
+
+def test_find_ffmpeg_from_ainews_path_without_path_entry(tmp_path: Path, monkeypatch):
+    ff = tmp_path / "ffmpeg.exe"
+    ff.write_bytes(b"x")
+    monkeypatch.setenv("AINEWS_FFMPEG_PATH", str(ff))
+    monkeypatch.setattr("src.utils.ffmpeg_bin.shutil.which", lambda _name: None)
+
+    assert Path(find_ffmpeg_exe()).resolve() == ff.resolve()
 
 
 def test_resolve_from_resource_parent_ffmpeg_dir(tmp_path: Path, monkeypatch):

@@ -79,7 +79,8 @@ foreach ($round in 1..4) {
 
     Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
         Where-Object {
-            $_.CommandLine -match '(?i)(\\Program Files\\AINews\\|\\AppData\\Local\\AINews\\|\\AppData\\Roaming\\AINews\\|web_server\.(py|exe|bin))'
+            $_.CommandLine -match '(?i)(\\Program Files\\AINews\\|\\AppData\\Local\\AINews\\|\\AppData\\Roaming\\AINews\\|web_server\.(py|exe|bin))' -and
+            $_.CommandLine -notmatch '(?i)local_vl_image_score_backfill'
         } |
         ForEach-Object {
             Write-StopMsg "  stop python pid $($_.ProcessId)"

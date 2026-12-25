@@ -57,12 +57,19 @@ def main() -> int:
 
     app_dir = args.app_dir.resolve()
     bundle_root = app_dir.parent.resolve()
-    backend = app_dir / "web_server.bin"
-    if not backend.is_file():
-        print(f"missing {backend}")
-        return 2
-
     launcher = _load_launcher(app_dir)
+    backend = app_dir / "web_server.bin"
+    interpreter_cmd: list[str] | None = None
+    if not backend.is_file():
+        entry = app_dir / "web_server_entry.py"
+        if entry.is_file():
+            python_home = launcher._bundled_python_home(app_dir)
+            python_exe = launcher._bundled_python_exe(app_dir, python_home)
+            interpreter_cmd = [str(python_exe), str(entry)]
+            print(f"verify interpreter backend: {' '.join(interpreter_cmd)}")
+        else:
+            print(f"missing {backend} or {entry}")
+            return 2
     base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "NUITKA", "VIRTUAL_ENV"))}
     base["PATH"] = _clean_path(base.get("PATH", ""))
     env = launcher.build_backend_env(app_dir, base)
@@ -79,8 +86,9 @@ def main() -> int:
     print("PYTHONHOME", env["PYTHONHOME"])
 
     log = data_dir / "backend.log"
+    cmd = interpreter_cmd if interpreter_cmd is not None else [str(backend)]
     proc = subprocess.Popen(
-        [str(backend)], cwd=str(app_dir), env=env, stdout=log.open("wb"), stderr=subprocess.STDOUT
+        cmd, cwd=str(app_dir), env=env, stdout=log.open("wb"), stderr=subprocess.STDOUT
     )
     healthy = False
     try:

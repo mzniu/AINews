@@ -1,7 +1,7 @@
 # Load TAURI_SIGNING_PRIVATE_KEY for `cargo tauri bundle` (updater .sig).
 # Used by build-release-fast.ps1 and bundle-nsis-clean.ps1.
 param(
-    [string]$KeyPath = (Join-Path $env:USERPROFILE ".tauri\ainews.key"),
+    [string]$KeyPath = (Join-Path $PSScriptRoot "..\signing\ainews.key"),
     [string]$KeyPassword = ""
 )
 

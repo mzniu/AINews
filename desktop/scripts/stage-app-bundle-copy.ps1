@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 $ExcludeDirs = @(
     ".git", ".venv", "venv", "data", "desktop", "cloud", "node_modules",
     "third_party", "models", ".cache", "test_outputs", "__pycache__", ".pytest_cache",
-    "tmp", "tests", "scripts", "docs", "build"
+    "tmp", "tests", "scripts", "docs", "build", "agent-tools"
 )
 
 Write-Host "==> Copying application files to $AppDst ..."
@@ -25,9 +25,16 @@ Get-ChildItem -Path $RepoRoot -Force | ForEach-Object {
     $dest = Join-Path $AppDst $name
     if ($_.PSIsContainer) {
         # remotion/node_modules is first-run npm ci; copying it can fill the disk.
-        $extraXd = @()
-        if ($name -eq "remotion") { $extraXd = @("node_modules") }
-        $xd = @("node_modules", "__pycache__", ".pytest_cache") + $extraXd
+        $xd = @("node_modules", "__pycache__", ".pytest_cache")
+        if ($name -eq "remotion") {
+            $xd += @(
+                (Join-Path $_.FullName "build"),
+                (Join-Path $_.FullName "data"),
+                (Join-Path $_.FullName "out"),
+                (Join-Path $_.FullName "public\runtime"),
+                (Join-Path $_.FullName "qa-artifacts")
+            )
+        }
         New-Item -ItemType Directory -Force -Path $dest | Out-Null
         $robolog = & robocopy $_.FullName $dest /E /NFL /NDL /NJH /NJS /XD @xd
         if ($LASTEXITCODE -ge 8) {

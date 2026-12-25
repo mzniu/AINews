@@ -11,7 +11,7 @@ if (-not (Test-Path $TargetApp)) {
     throw "Portable app dir not found: $TargetApp (install or run AINews once)"
 }
 
-$dirs = @("api", "static", "services", "src", "config")
+$dirs = @("api", "static", "services", "src", "config", "utils")
 foreach ($name in $dirs) {
     $src = Join-Path $RepoRoot $name
     $dst = Join-Path $TargetApp $name

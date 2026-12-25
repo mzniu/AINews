@@ -31,11 +31,11 @@
    .\generate-updater-signing-key.ps1 -Force
    ```
 
-   脚本会写入 `%USERPROFILE%\.tauri\ainews.key` 并自动更新 `tauri.conf.json` 的 `pubkey`。
+   脚本会写入 `desktop/signing/ainews.key` 并自动更新 `tauri.conf.json` 的 `pubkey`。私钥只放在开发目录，不要写到用户目录。
 
 2. 生成后会得到类似：
 
-   - 私钥：`%USERPROFILE%\.tauri\ainews.key`（**勿提交 Git**）
+   - 私钥：`desktop/signing/ainews.key`（**勿提交 Git**，已在 `.gitignore`）
    - 公钥：`ainews.key.pub`（`generate-updater-signing-key.ps1` 已自动写入 `tauri.conf.json`；手动改时复制**整文件内容**）
 
 3. 本机构建 / 签名时：

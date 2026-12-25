@@ -53,15 +53,36 @@ def _ffprobe_candidates(ffmpeg_exe: str | None) -> list[Path]:
     return out
 
 
-def resolve_ffmpeg_exe() -> str:
+def find_ffmpeg_exe() -> str | None:
     for cand in _ffmpeg_candidates():
         found = _as_file(cand)
         if found is not None:
             return str(found)
-    return shutil.which("ffmpeg") or "ffmpeg"
+    return shutil.which("ffmpeg")
+
+
+def configure_ffmpeg_env(env: dict[str, str]) -> str | None:
+    """Make the resolved FFmpeg available by name to a child process."""
+    ffmpeg = find_ffmpeg_exe()
+    if ffmpeg is None:
+        return None
+    ffmpeg_dir = str(Path(ffmpeg).resolve().parent)
+    existing_parts = [part for part in env.get("PATH", "").split(os.pathsep) if part]
+    normalized_parts = {os.path.normcase(part) for part in existing_parts}
+    if os.path.normcase(ffmpeg_dir) not in normalized_parts:
+        env["PATH"] = os.pathsep.join([ffmpeg_dir, *existing_parts])
+    return ffmpeg
+
+
+def resolve_ffmpeg_exe() -> str:
+    return find_ffmpeg_exe() or "ffmpeg"
 
 
 def resolve_ffprobe_exe() -> str:
+    return find_ffprobe_exe() or "ffprobe"
+
+
+def find_ffprobe_exe() -> str | None:
     ffmpeg = None
     env_ff = (os.environ.get("AINEWS_FFMPEG_PATH") or "").strip()
     if env_ff:
@@ -81,4 +102,4 @@ def resolve_ffprobe_exe() -> str:
         found = _as_file(cand)
         if found is not None:
             return str(found)
-    return shutil.which("ffprobe") or "ffprobe"
+    return shutil.which("ffprobe")

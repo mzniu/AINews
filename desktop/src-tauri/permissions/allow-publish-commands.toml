@@ -1,0 +1,6 @@
+[[permission]]
+identifier = "allow-publish-commands"
+description = "Quick publish and local media pickers"
+commands.allow = [
+  "pick_local_video_for_publish",
+]

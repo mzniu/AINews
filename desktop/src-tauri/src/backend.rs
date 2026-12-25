@@ -84,7 +84,15 @@ fn nuitka_backend_bin(app_dir: &Path) -> Option<PathBuf> {
 }
 
 fn uses_python_launcher(app_dir: &Path) -> bool {
-    app_dir.join("web_server.py").is_file() && app_dir.join("web_server.bin").is_file()
+    if !app_dir.join("web_server.py").is_file() {
+        return false;
+    }
+    // Portable: bundled python runs web_server_entry.py (first-party sources kept in app/).
+    if app_dir.join("web_server_entry.py").is_file() {
+        return true;
+    }
+    // Legacy Nuitka accelerated (not portable across machines; prefer interpreter bundle).
+    app_dir.join("web_server.bin").is_file() || app_dir.join("web_server.exe").is_file()
 }
 
 /// Nuitka accelerated `web_server.exe` needs bundled site-packages on NUITKA_PYTHONPATH, not app .py sources.
@@ -194,6 +202,22 @@ fn bundled_has_stdlib_zip(venv_root: &Path) -> bool {
 
 fn bundled_stdlib_ok(venv_root: &Path) -> bool {
     venv_root.join("Lib").join("encodings").is_dir() || bundled_has_stdlib_zip(venv_root)
+}
+
+/// Use `bundle-resources/python/Scripts/python.exe` with `PYTHONHOME` set to the venv root.
+/// Shipped `pyvenv.cfg` may list the build machine as `home=`; without `PYTHONHOME`, CPython
+/// resolves `sys.prefix` to that missing path and fails with `No module named 'encodings'`.
+fn bundled_venv_python_launch(python_exe: &Path, venv_root: &Path) -> Option<PythonLaunch> {
+    if !python_exe.is_file() || !bundled_stdlib_ok(venv_root) {
+        return None;
+    }
+    let root = canonical_path(venv_root);
+    let site_packages = root.join("Lib").join("site-packages");
+    Some(PythonLaunch {
+        executable: python_exe.to_path_buf(),
+        pythonhome: Some(root),
+        pythonpath: site_packages.is_dir().then_some(site_packages),
+    })
 }
 
 /// Launch with PYTHONHOME so prefix is the bundled venv, not the app install dir.
@@ -390,10 +414,121 @@ pub fn repair_bundled_python(venv_root: &Path) -> Result<(), String> {
     ensure_bundled_python_config(venv_root).map(|_| ())
 }
 
+fn bundled_deps_verify_script() -> Option<PathBuf> {
+    let install = install_dir();
+    for root in ["bundle-resources", "resources"] {
+        let script = install.join(root).join("verify-bundled-python-deps.py");
+        if script.is_file() {
+            return Some(script);
+        }
+    }
+    None
+}
+
+/// If the venv is missing packages from requirements-desktop-bundle.txt, pip install from the staged copy.
+pub fn ensure_bundled_python_dependencies(launch: &PythonLaunch) -> Result<(), String> {
+    let Some(script) = bundled_deps_verify_script() else {
+        return Ok(());
+    };
+    let app_dir = resolve_app_dir(&install_dir());
+    let req = app_dir.join("requirements-desktop-bundle.txt");
+    let run_script = |repair: bool| -> Result<(bool, String), String> {
+        let mut cmd = Command::new(&launch.executable);
+        if let Some(home) = launch.pythonhome.as_deref() {
+            cmd.env("PYTHONHOME", home);
+        }
+        // Do not mix Roaming user-site packages into verify/repair (pip check false positives).
+        cmd.env("PYTHONNOUSERSITE", "1");
+        cmd.arg(&script);
+        if req.is_file() {
+            cmd.arg("--requirements").arg(&req);
+        }
+        if repair {
+            cmd.arg("--repair");
+        }
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let output = cmd
+            .output()
+            .map_err(|e| format!("无法校验内置 Python 依赖: {e}"))?;
+        let mut log = String::new();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !stdout.trim().is_empty() {
+            log.push_str(&stdout);
+        }
+        if !stderr.trim().is_empty() {
+            if !log.is_empty() {
+                log.push('\n');
+            }
+            log.push_str(&stderr);
+        }
+        Ok((output.status.success(), log.trim().to_string()))
+    };
+
+    let trim_verify_log = |log: &str| -> String {
+        let mut lines: Vec<&str> = log
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if lines.len() > 12 {
+            lines = lines[lines.len().saturating_sub(12)..].to_vec();
+        }
+        lines.join("\n")
+    };
+
+    let (ok, log) = run_script(false)?;
+    if ok {
+        return Ok(());
+    }
+    if !req.is_file() {
+        return Err(
+            "内置 Python 缺少依赖且找不到 requirements-desktop-bundle.txt，请重新安装最新安装包。"
+                .into(),
+        );
+    }
+    let (repaired, repair_log) = run_script(true)?;
+    if repaired {
+        return Ok(());
+    }
+    let combined = if repair_log.is_empty() {
+        log.clone()
+    } else {
+        format!("{log}\n{repair_log}")
+    };
+    let detail = trim_verify_log(combined.as_str());
+    if !combined.trim().is_empty() {
+        let log_dir = install_dir().join("bundle-resources");
+        let _ = std::fs::create_dir_all(&log_dir);
+        let log_path = log_dir.join("last-deps-verify.log");
+        let _ = std::fs::write(&log_path, combined.as_bytes());
+    }
+    let mut msg =
+        "内置 Python 依赖不完整，自动修复失败。请检查网络后重试，或重新安装最新安装包。".to_string();
+    if !detail.is_empty() {
+        msg.push_str("\n");
+        msg.push_str(&detail);
+    }
+    let log_hint = install_dir()
+        .join("bundle-resources")
+        .join("last-deps-verify.log");
+    if log_hint.is_file() {
+        msg.push_str("\n完整校验日志：");
+        msg.push_str(&log_hint.to_string_lossy());
+    }
+    Err(msg)
+}
+
 pub fn prepare_python_runtime(python: &Path) -> Result<PythonLaunch, String> {
     if let Some(root) = python_venv_root(python) {
         match ensure_bundled_python_config(&root)? {
             PyvenvRepairOutcome::Ok | PyvenvRepairOutcome::Repaired => {
+                if let Some(launch) = bundled_venv_python_launch(python, &root) {
+                    validate_python_launch(&launch)?;
+                    return Ok(enrich_with_user_site_packages(launch));
+                }
                 let launch = PythonLaunch {
                     executable: python.to_path_buf(),
                     pythonhome: None,
@@ -403,6 +538,10 @@ pub fn prepare_python_runtime(python: &Path) -> Result<PythonLaunch, String> {
                 return Ok(enrich_with_user_site_packages(launch));
             }
             PyvenvRepairOutcome::ReadOnlyUseEnv(_) => {
+                if let Some(launch) = bundled_venv_python_launch(python, &root) {
+                    validate_python_launch(&launch)?;
+                    return Ok(enrich_with_user_site_packages(launch));
+                }
                 let launch = bundled_portable_launch(&root).ok_or_else(|| {
                     format!(
                         "内置 Python 不完整（缺少 Lib\\encodings，{}）。请重新安装最新完整安装包。",
@@ -452,6 +591,7 @@ pub fn validate_python_exe(python: &Path) -> Result<(), String> {
 }
 
 fn validate_python_launch(launch: &PythonLaunch) -> Result<(), String> {
+    ensure_bundled_python_dependencies(launch)?;
     if launch.pythonhome.is_none() {
         if let Some(home) = read_pyvenv_home(&launch.executable) {
             if home != "." {
@@ -469,14 +609,18 @@ fn validate_python_launch(launch: &PythonLaunch) -> Result<(), String> {
     #[cfg(windows)]
     let mut cmd = {
         let mut c = Command::new(&launch.executable);
-        c.arg("-c").arg("import dotenv");
+        c.arg("-c").arg(
+            "import dotenv,numpy,loguru,yaml,fastapi,sqlalchemy,PIL,moviepy,requests",
+        );
         c.creation_flags(CREATE_NO_WINDOW);
         c
     };
     #[cfg(not(windows))]
     let mut cmd = {
         let mut c = Command::new(&launch.executable);
-        c.arg("-c").arg("import dotenv");
+        c.arg("-c").arg(
+            "import dotenv,numpy,loguru,yaml,fastapi,sqlalchemy,PIL,moviepy,requests",
+        );
         c
     };
     apply_python_env(&mut cmd, launch);
@@ -602,7 +746,16 @@ pub fn spawn_backend(
         format!(
             "\n--- backend start {started_at} backend={} app_dir={} port={port} ---",
             if use_launcher {
-                format!("python+launcher -> {}", app_dir.join("web_server.bin").display())
+                let via = if app_dir.join("web_server_entry.py").is_file() {
+                    "web_server_entry.py"
+                } else {
+                    "web_server.bin (legacy)"
+                };
+                format!(
+                    "python+launcher -> {} ({})",
+                    app_dir.join("web_server.py").display(),
+                    via
+                )
             } else {
                 nuitka_bin
                     .as_ref()
@@ -618,7 +771,7 @@ pub fn spawn_backend(
         apply_python_env(&mut c, &launch);
         c.arg("web_server.py");
         c
-    } else if let Some(exe) = nuitka_bin {
+    } else if let Some(exe) = nuitka_bin.filter(|_| !app_dir.join("web_server_entry.py").is_file()) {
         let mut c = Command::new(exe);
         apply_nuitka_env(&mut c, &launch);
         c
@@ -799,6 +952,7 @@ pub(crate) fn is_ainews_backend_cmdline(
 ) -> bool {
     let lower = cmdline.to_ascii_lowercase();
     if lower.contains("web_server.py")
+        || lower.contains("web_server_entry.py")
         || lower.contains("web_server.exe")
         || lower.contains("web_server.bin")
     {
@@ -997,12 +1151,7 @@ pub fn prepare_port_for_backend_spawn(
 }
 
 fn chrono_lite_now() -> String {
-    use std::time::SystemTime;
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("unix={now}")
+    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 fn writeln_log(path: &Path, line: String) -> std::io::Result<()> {

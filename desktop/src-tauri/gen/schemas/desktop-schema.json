@@ -183,6 +183,12 @@
           "markdownDescription": "AINews UserCenter auth and desktop navigation"
         },
         {
+          "description": "Quick publish and local media pickers",
+          "type": "string",
+          "const": "allow-publish-commands",
+          "markdownDescription": "Quick publish and local media pickers"
+        },
+        {
           "description": "AINews UpdateService gate and installer",
           "type": "string",
           "const": "allow-update-commands",

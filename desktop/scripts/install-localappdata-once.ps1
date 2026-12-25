@@ -52,4 +52,16 @@ if (-not (Test-Path $launchExe)) {
 }
 
 Write-Host "Install OK: $launchExe"
+# A release build points TEMP at desktop\.nsis-tmp. The director runtime can
+# only load native modules when its working directory is on C: or V:, so the
+# launched app must inherit the real user temp directory.
+foreach ($name in @("TEMP", "TMP")) {
+    $value = [Environment]::GetEnvironmentVariable($name, "User")
+    if (-not $value) {
+        $value = [Environment]::GetEnvironmentVariable($name, "Machine")
+    }
+    if ($value) {
+        Set-Item -Path "Env:$name" -Value $value
+    }
+}
 Start-Process -FilePath $launchExe

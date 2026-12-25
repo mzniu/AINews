@@ -9,6 +9,127 @@ use crate::remotion_setup::RemotionSetupStatusDto;
 use crate::runtime_setup;
 use crate::runtime_setup::RuntimeSetupStatusDto;
 use crate::{AppState, StartupDiagnosticsDto, dev_mode_enabled};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ChannelRadarDownloadProgress {
+    filename: String,
+    path: String,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    percent: Option<u8>,
+}
+
+#[tauri::command]
+pub async fn save_channel_radar_video(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    filename: String,
+) -> Result<String, String> {
+    const ROUTE_PREFIX: &str = "/api/wechat-channels/files/";
+    let token = download_url
+        .strip_prefix(ROUTE_PREFIX)
+        .ok_or_else(|| "下载地址无效".to_string())?;
+    if token.is_empty()
+        || token.contains('/')
+        || token.contains('\\')
+        || !token.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
+    {
+        return Err("下载地址格式无效".to_string());
+    }
+
+    let mut safe_name: String = filename
+        .chars()
+        .map(|ch| if ch.is_control() || "<>:\"/\\|?*".contains(ch) { '_' } else { ch })
+        .collect();
+    safe_name = safe_name.trim().trim_matches('.').to_string();
+    if safe_name.is_empty() {
+        safe_name = "视频.mp4".to_string();
+    }
+    if !safe_name.to_ascii_lowercase().ends_with(".mp4") {
+        safe_name.push_str(".mp4");
+    }
+
+    let downloads_dir = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+        .ok_or_else(|| "无法确定 Windows 下载文件夹位置".to_string())?;
+    fs::create_dir_all(&downloads_dir).map_err(|e| format!("无法创建下载文件夹: {e}"))?;
+
+    let base_path = downloads_dir.join(&safe_name);
+    let (mut file, destination) = {
+        let mut attempt = 0u32;
+        loop {
+            let path = if attempt == 0 {
+                base_path.clone()
+            } else {
+                let stem = base_path.file_stem().and_then(|s| s.to_str()).unwrap_or("视频");
+                let ext = base_path.extension().and_then(|s| s.to_str()).unwrap_or("mp4");
+                base_path.with_file_name(format!("{stem} ({attempt}).{ext}"))
+            };
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => break (file, path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+                Err(error) => return Err(format!("无法创建下载文件: {error}")),
+            }
+        }
+    };
+
+    let url = format!("http://127.0.0.1:{}{}", state.port, download_url);
+    let result: Result<(), String> = async {
+        let mut response = reqwest::Client::new()
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("读取本地视频失败: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("读取本地视频失败: {e}"))?;
+        let total_bytes = response.content_length();
+        let mut downloaded_bytes = 0u64;
+        let mut last_reported_percent = None;
+        let mut last_reported_bytes = 0u64;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("接收视频失败: {e}"))?
+        {
+            file.write_all(&chunk).map_err(|e| format!("保存视频失败: {e}"))?;
+            downloaded_bytes += chunk.len() as u64;
+            let percent = total_bytes.filter(|total| *total > 0).map(|total| {
+                ((downloaded_bytes.saturating_mul(100) / total).min(100)) as u8
+            });
+            let should_report = match percent {
+                Some(value) => last_reported_percent != Some(value),
+                None => downloaded_bytes.saturating_sub(last_reported_bytes) >= 256 * 1024,
+            };
+            if should_report {
+                let _ = app.emit("channel-radar-download-progress", ChannelRadarDownloadProgress {
+                    filename: safe_name.clone(),
+                    path: destination.to_string_lossy().into_owned(),
+                    downloaded_bytes,
+                    total_bytes,
+                    percent,
+                });
+                last_reported_percent = percent;
+                last_reported_bytes = downloaded_bytes;
+            }
+        }
+        file.flush().map_err(|e| format!("完成视频写入失败: {e}"))?;
+        file.sync_all().map_err(|e| format!("完成视频写入失败: {e}"))?;
+        if downloaded_bytes == 0 {
+            return Err("下载内容为空".to_string());
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = result {
+        let _ = fs::remove_file(&destination);
+        return Err(error);
+    }
+    Ok(destination.to_string_lossy().into_owned())
+}
 
 fn emit_auth_status_changed(app: &AppHandle) {
     let _ = app.emit("auth://status-changed", ());
@@ -305,6 +426,15 @@ pub fn desktop_window_is_maximized(window: WebviewWindow) -> Result<bool, String
 #[tauri::command]
 pub fn ainews_open_devtools(window: WebviewWindow) {
     window.open_devtools();
+}
+
+#[tauri::command]
+pub fn pick_local_video_for_publish() -> Result<Option<String>, String> {
+    let picked = rfd::FileDialog::new()
+        .set_title("选择视频")
+        .add_filter("视频", &["mp4", "webm", "mov", "mkv", "avi"])
+        .pick_file();
+    Ok(picked.map(|path| path.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]

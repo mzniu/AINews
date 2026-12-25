@@ -36,6 +36,18 @@ function Stage-HuashuScriptsFromPath([string]$ScriptsRoot) {
     }
 }
 
+function Remove-HuashuGitMetadata {
+    $metadataPaths = @(
+        (Join-Path $Dest ".git"),
+        (Join-Path (Split-Path $BundleRoot -Parent) "target\release\bundle-resources\third_party\huashu-art-motion\.git")
+    )
+    foreach ($metadataPath in $metadataPaths) {
+        if (Test-Path -LiteralPath $metadataPath) {
+            Remove-Item -LiteralPath $metadataPath -Recurse -Force
+        }
+    }
+}
+
 function Stage-HuashuFromGitZip {
     $ZipUrls = @(
         "https://ghfast.top/https://github.com/alchaincyf/huashu-art-motion/archive/refs/heads/main.zip",
@@ -107,6 +119,7 @@ function Stage-HuashuFromGitSparse {
 }
 
 if (-not $Force -and (Test-Path $RenderPy)) {
+    Remove-HuashuGitMetadata
     Write-Host "==> Huashu motion engine already staged: $RenderPy"
     return
 }
@@ -118,6 +131,7 @@ if ($Force -and (Test-Path $Dest)) {
 if (Test-Path $VendorRender) {
     Write-Host "==> Staging Huashu from vendored cache: $Vendor"
     Copy-HuashuTree $Vendor $Dest
+    Remove-HuashuGitMetadata
     if (-not (Test-Path $RenderPy)) { throw "Vendored cache missing $RenderPy" }
     Write-Host "==> Huashu motion engine staged from vendor"
     return
@@ -141,6 +155,8 @@ if (-not $staged) {
         throw "Failed to stage huashu-art-motion (zip and git). Expected: $RenderPy"
     }
 }
+
+Remove-HuashuGitMetadata
 
 $scriptCount = (Get-ChildItem -Path (Join-Path $Dest "scripts") -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
 Write-Host "==> Huashu motion engine ready ($scriptCount files under scripts/): $Dest"

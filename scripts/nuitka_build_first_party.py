@@ -26,6 +26,25 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def strip_bundled_dev_artifacts(app_dir: Path) -> int:
+    """Remove dev/test trees only; keep first-party .py for bundled interpreter backend."""
+    removed = 0
+    for name in DEV_TREE_DIRS:
+        root = app_dir / name
+        if root.is_dir():
+            shutil.rmtree(root)
+            removed += 1
+    cmd = app_dir / "web_server.cmd"
+    if cmd.is_file():
+        cmd.unlink(missing_ok=True)
+        removed += 1
+    for legacy in (app_dir / "web_server.bin", app_dir / "web_server.exe"):
+        if legacy.is_file():
+            legacy.unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
 def strip_bundled_app_sources(app_dir: Path) -> int:
     """Remove application Python sources after Nuitka install."""
     removed = 0
@@ -55,6 +74,27 @@ def install_launcher(app_dir: Path) -> None:
     if not LAUNCHER_TEMPLATE.is_file():
         raise FileNotFoundError(f"Missing launcher template: {LAUNCHER_TEMPLATE}")
     shutil.copy2(LAUNCHER_TEMPLATE, app_dir / "web_server.py")
+
+
+def install_interpreter_entry(app_dir: Path, entry: Path) -> None:
+    if not entry.is_file():
+        raise FileNotFoundError(f"Backend entry not found: {entry}")
+    shutil.copy2(entry, app_dir / "web_server_entry.py")
+
+
+def verify_interpreter_backend(app_dir: Path) -> None:
+    if not (app_dir / "web_server.bin").is_file() and not (app_dir / "web_server.exe").is_file():
+        pass
+    else:
+        raise SystemExit(
+            "Interpreter backend must not ship web_server.bin/.exe (Nuitka accelerated is not portable)"
+        )
+    if not (app_dir / "web_server.py").is_file():
+        raise SystemExit(f"Missing web_server.py launcher under {app_dir}")
+    if not (app_dir / "web_server_entry.py").is_file():
+        raise SystemExit(f"Missing web_server_entry.py under {app_dir}")
+    if not (app_dir / "api").is_dir():
+        raise SystemExit(f"Missing first-party api/ under {app_dir}")
 
 
 def verify_bundled_backend(app_dir: Path) -> None:
@@ -143,6 +183,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Working directory for Nuitka (default: repo root)",
     )
+    parser.add_argument(
+        "--interpreter-backend",
+        action="store_true",
+        help="Ship bundled CPython + web_server_entry.py (no Nuitka accelerated binary)",
+    )
     args = parser.parse_args(argv)
 
     entry = args.entry.resolve()
@@ -152,38 +197,56 @@ def main(argv: list[str] | None = None) -> int:
 
     compile_cwd = (args.compile_cwd or root).resolve()
 
-    try:
-        import nuitka  # noqa: F401
-    except ImportError:
-        print(
-            "Nuitka not installed. Run: pip install -r requirements-nuitka-build.txt",
-            file=sys.stderr,
-        )
-        return 1
-
-    run_nuitka(
-        entry=entry,
-        output_dir=args.output_dir.resolve(),
-        python=args.python.resolve(),
-        compile_cwd=compile_cwd,
-    )
-
-    if args.install_to:
-        target = args.install_to.resolve()
-        install_artifacts(args.output_dir.resolve(), target)
-        print(f"Installed Nuitka backend to {target}")
-        if args.strip_sources:
-            n = strip_bundled_app_sources(target)
-            print(f"Removed {n} application source artifact(s) from {target}")
+    if args.interpreter_backend:
+        if args.install_to:
+            target = args.install_to.resolve()
+            install_interpreter_entry(target, entry)
             install_launcher(target)
+            if args.strip_sources:
+                n = strip_bundled_dev_artifacts(target)
+                print(f"Removed {n} dev artifact(s) from {target}")
             for rel in KEEP_STANDALONE_SCRIPTS:
                 src = repo_root() / rel
                 dst = target / rel
                 if src.is_file():
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dst)
-        if args.verify:
-            verify_bundled_backend(target)
+            if args.verify:
+                verify_interpreter_backend(target)
+            print(f"Installed interpreter backend to {target}")
+    else:
+        try:
+            import nuitka  # noqa: F401
+        except ImportError:
+            print(
+                "Nuitka not installed. Run: pip install -r requirements-nuitka-build.txt",
+                file=sys.stderr,
+            )
+            return 1
+
+        run_nuitka(
+            entry=entry,
+            output_dir=args.output_dir.resolve(),
+            python=args.python.resolve(),
+            compile_cwd=compile_cwd,
+        )
+
+        if args.install_to:
+            target = args.install_to.resolve()
+            install_artifacts(args.output_dir.resolve(), target)
+            print(f"Installed Nuitka backend to {target}")
+            if args.strip_sources:
+                n = strip_bundled_app_sources(target)
+                print(f"Removed {n} application source artifact(s) from {target}")
+                install_launcher(target)
+                for rel in KEEP_STANDALONE_SCRIPTS:
+                    src = repo_root() / rel
+                    dst = target / rel
+                    if src.is_file():
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst)
+            if args.verify:
+                verify_bundled_backend(target)
 
     print("Done.")
     return 0

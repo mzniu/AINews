@@ -1,7 +1,7 @@
 # NSIS bundle only (after cargo build --release). Used when full build hung at makensis.
 param(
     [string]$AppVersion = "1.0.29",
-    [string]$KeyPath = (Join-Path $env:USERPROFILE ".tauri\ainews.key"),
+    [string]$KeyPath = (Join-Path $PSScriptRoot "..\signing\ainews.key"),
     [string]$LocalEnvFile = (Join-Path $PSScriptRoot "oss-upload.local.env")
 )
 

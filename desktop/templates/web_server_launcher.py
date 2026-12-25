@@ -1,4 +1,4 @@
-"""Launch Nuitka-compiled backend (web_server.bin) with bundled runtime env."""
+"""Launch backend with bundled CPython (web_server_entry.py), not Nuitka accelerated .bin."""
 from __future__ import annotations
 
 import os
@@ -30,6 +30,14 @@ def _bundled_python_home(app_dir: Path) -> Path:
     raise SystemExit(f"Bundled Python runtime not found near {app_dir}; tried {candidates}")
 
 
+def _bundled_python_exe(app_dir: Path, python_home: Path) -> Path:
+    for name in ("Scripts/python.exe", "python.exe"):
+        candidate = python_home / name
+        if candidate.is_file():
+            return candidate.resolve()
+    raise SystemExit(f"Bundled python.exe not found under {python_home}")
+
+
 def _nuitka_pythonpath(python_home: Path) -> str:
     parts = [
         python_home / "Lib" / "site-packages",
@@ -43,10 +51,17 @@ def build_backend_env(app_dir: Path, base_env: dict[str, str]) -> dict[str, str]
     python_home = _bundled_python_home(app_dir)
     env = dict(base_env)
     env["PYTHONHOME"] = str(python_home)
-    env["NUITKA_PYTHONPATH"] = _nuitka_pythonpath(python_home)
+    env.pop("NUITKA_PYTHONPATH", None)
     env.pop("PYTHONPATH", None)
-    # Never pick up per-user site-packages or a system Python from PATH.
     env["PYTHONNOUSERSITE"] = "1"
+    site = python_home / "Lib" / "site-packages"
+    lib = python_home / "Lib"
+    dlls = python_home / "DLLs"
+    pypaths = [str(app_dir.resolve())]
+    for segment in (site, lib, dlls):
+        if segment.is_dir():
+            pypaths.append(str(segment))
+    env["PYTHONPATH"] = os.pathsep.join(pypaths)
     path_parts = [str(python_home), str(python_home / "DLLs")]
     existing = env.get("PATH", "")
     env["PATH"] = os.pathsep.join(path_parts + ([existing] if existing else []))
@@ -59,15 +74,18 @@ def build_backend_env(app_dir: Path, base_env: dict[str, str]) -> dict[str, str]
 
 def main() -> int:
     app_dir = Path(__file__).resolve().parent
-    backend = app_dir / "web_server.bin"
-    if not backend.is_file():
-        backend = app_dir / "web_server.exe"
-    if not backend.is_file():
-        print(f"Missing compiled backend next to launcher: {app_dir}", file=sys.stderr)
+    entry = app_dir / "web_server_entry.py"
+    if not entry.is_file():
+        print(
+            f"Missing web_server_entry.py in {app_dir}; reinstall the latest AINews package.",
+            file=sys.stderr,
+        )
         return 1
 
+    python_home = _bundled_python_home(app_dir)
+    python_exe = _bundled_python_exe(app_dir, python_home)
     env = build_backend_env(app_dir, os.environ.copy())
-    return subprocess.call([str(backend)], cwd=str(app_dir), env=env)
+    return subprocess.call([str(python_exe), str(entry)], cwd=str(app_dir), env=env)
 
 
 if __name__ == "__main__":

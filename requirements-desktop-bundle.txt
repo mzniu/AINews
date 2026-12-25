@@ -24,11 +24,14 @@ pydantic>=2.5.0
 loguru>=0.7.2
 numpy>=2.1.0
 fonttools>=4.0.0
+# onnxruntime / harness stacks pull in `fire` with undeclared termcolor on some wheels
+termcolor>=2.4.0
 PyYAML>=6.0.0
-deepseek-harness-sdk>=0.1.5rc1
+deepseek-harness-sdk>=0.2.2rc2
 
 # TTS / audio (IndexTTS for voice synthesis)
 pydub>=0.25.1
+edge-tts==7.3.1
 audioop-lts>=0.2.0; python_version>='3.13'
 sqlalchemy>=2.0.0
 psycopg[binary]>=3.1.0

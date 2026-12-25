@@ -1,6 +1,6 @@
 # Generate minisign keypair for Tauri updater; sync pubkey into tauri.conf.json.
 param(
-    [string]$KeyPath = (Join-Path $env:USERPROFILE ".tauri\ainews.key"),
+    [string]$KeyPath = (Join-Path $PSScriptRoot "..\signing\ainews.key"),
     [string]$KeyPassword = "",
     [switch]$Force,
     [switch]$Ci,

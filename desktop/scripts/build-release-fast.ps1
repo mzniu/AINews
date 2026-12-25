@@ -104,6 +104,11 @@ if ($pipExit -ne 0) { throw "pip install requirements failed" }
 cmd /c "`"$PipExe`" uninstall -y simple-lama-inpainting torch torchvision >nul 2>nul"
 
 Copy-Item (Join-Path $RepoRoot "requirements-desktop-extras.txt") (Join-Path $AppDst "requirements-desktop-extras.txt") -Force
+Copy-Item (Join-Path $RepoRoot "requirements-desktop-bundle.txt") (Join-Path $AppDst "requirements-desktop-bundle.txt") -Force
+Copy-Item (Join-Path $PSScriptRoot "verify-bundled-python-deps.py") (Join-Path $BundleRoot "verify-bundled-python-deps.py") -Force
+Write-Host "==> Verifying bundled Python dependencies..."
+& $PythonExe (Join-Path $PSScriptRoot "verify-bundled-python-deps.py") --requirements (Join-Path $RepoRoot "requirements-desktop-bundle.txt")
+if ($LASTEXITCODE -ne 0) { throw "verify-bundled-python-deps.py failed: bundled venv is incomplete" }
 
 $PlaywrightBrowsers = Join-Path $BundleRoot "playwright-browsers"
 
