@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from services.ingestion import story_cluster_story_match
-from services.ingestion.story_cluster import assign_article_to_story
+from services.ingestion.story_cluster import assign_article_to_story, find_best_story_match
 from services.ingestion.story_cluster_config import load_story_cluster_config
 from services.ingestion.story_cluster_scoring import evaluate_pair_match
 from services.ingestion.story_cluster_story_match import (
@@ -20,7 +20,14 @@ from services.ingestion.story_cluster_story_match import (
     load_story_members,
 )
 from src.db.engine import Base
-from src.db.models.ingestion import IngestedArticle, IngestionSource, Story, StoryArticle
+from src.db.models.ingestion import (
+    ArticleImage,
+    IngestedArticle,
+    IngestionSource,
+    Story,
+    StoryArticle,
+    StoryAsset,
+)
 
 
 @pytest.fixture
@@ -177,6 +184,369 @@ def test_story_level_match_links_via_related_member(session):
     story_id = assign_article_to_story(session, newcomer, config=cfg)
     session.commit()
     assert story_id == story.id
+
+
+def test_assigning_story_with_autoflush_disabled_includes_new_member_assets(session, monkeypatch):
+    from services.ingestion import story_cluster
+    from services.ingestion.story_cluster import ClusterMatch
+
+    existing = _article(session, title="OpenAI 发布 GPT-5.2", suffix="autoflush-existing")
+    story = Story(
+        canonical_title=existing.title,
+        primary_article_id=existing.id,
+        article_count=1,
+        topic_keywords_json="[]",
+    )
+    session.add(story)
+    session.flush()
+    existing.story_id = story.id
+    session.add(
+        StoryArticle(story_id=story.id, article_id=existing.id, role="primary")
+    )
+    session.commit()
+
+    no_autoflush = sessionmaker(bind=session.bind, autoflush=False)()
+    newcomer = _article(
+        no_autoflush,
+        title="OpenAI 发布 GPT-5.2，新增多模态能力",
+        suffix="autoflush-new",
+    )
+    newcomer.score_total = 5
+    no_autoflush.add(
+        ArticleImage(
+            article_id=newcomer.id,
+            original_url="https://example.test/new-member.png",
+            download_status="ok",
+            sort_order=0,
+        )
+    )
+    monkeypatch.setattr(
+        story_cluster,
+        "find_best_story_match",
+        lambda *_args, **_kwargs: ClusterMatch(
+            story_id=story.id,
+            score=0.95,
+            article_id=existing.id,
+        ),
+    )
+
+    assigned_story_id = assign_article_to_story(
+        no_autoflush,
+        newcomer,
+        config={"event_match": {"mode": "off"}},
+    )
+    no_autoflush.flush()
+
+    assert assigned_story_id == story.id
+    assert no_autoflush.query(StoryArticle).filter_by(
+        story_id=story.id,
+        article_id=newcomer.id,
+    ).count() == 1
+    assert no_autoflush.get(Story, story.id).primary_article_id == newcomer.id
+    assert no_autoflush.query(StoryAsset).filter_by(
+        story_id=story.id,
+        source_article_id=newcomer.id,
+    ).count() == 1
+    no_autoflush.close()
+
+
+def test_new_story_assignment_flushes_membership_before_building_assets(session):
+    from services.ingestion.story_cluster import _assign_story_write
+
+    no_autoflush = sessionmaker(bind=session.bind, autoflush=False)()
+    article = _article(no_autoflush, title="新事件发布", suffix="autoflush-orphan")
+    no_autoflush.add(
+        ArticleImage(
+            article_id=article.id,
+            original_url="https://example.test/orphan-member.png",
+            download_status="ok",
+            sort_order=0,
+        )
+    )
+
+    story_id = _assign_story_write(no_autoflush, article, None)
+    no_autoflush.flush()
+
+    assert no_autoflush.query(StoryArticle).filter_by(
+        story_id=story_id,
+        article_id=article.id,
+    ).count() == 1
+    assert no_autoflush.query(StoryAsset).filter_by(
+        story_id=story_id,
+        source_article_id=article.id,
+    ).count() == 1
+    no_autoflush.close()
+
+
+def test_orphan_story_promotion_flushes_membership_before_building_assets(session):
+    from services.ingestion.story_cluster import _ensure_orphan_story
+
+    no_autoflush = sessionmaker(bind=session.bind, autoflush=False)()
+    orphan = _article(
+        no_autoflush,
+        title="待提升的独立新闻事件",
+        suffix="autoflush-promoted-orphan",
+    )
+    no_autoflush.add(
+        ArticleImage(
+            article_id=orphan.id,
+            original_url="https://example.test/promoted-orphan.png",
+            download_status="ok",
+            sort_order=0,
+        )
+    )
+
+    story_id = _ensure_orphan_story(no_autoflush, orphan, score=0.91)
+    no_autoflush.flush()
+
+    assert no_autoflush.query(StoryAsset).filter_by(
+        story_id=story_id,
+        source_article_id=orphan.id,
+    ).count() == 1
+    no_autoflush.close()
+
+
+def test_story_candidate_window_uses_configured_hours_when_no_explicit_override(
+    session, monkeypatch
+):
+    from services.ingestion.story_cluster_scoring import PairMatchResult
+
+    now = datetime.utcnow()
+    existing = _article(
+        session,
+        title="OpenAI发布GPT-5.2模型",
+        suffix="configured-window-existing",
+        published_at=now - timedelta(hours=84),
+    )
+    story = Story(
+        canonical_title=existing.title,
+        primary_article_id=existing.id,
+        article_count=1,
+        topic_keywords_json="[]",
+    )
+    session.add(story)
+    session.flush()
+    existing.story_id = story.id
+    session.add(
+        StoryArticle(story_id=story.id, article_id=existing.id, role="primary")
+    )
+    newcomer = _article(
+        session,
+        title="OpenAI发布GPT-5.2模型",
+        suffix="configured-window-new",
+        published_at=now,
+    )
+    monkeypatch.setattr(
+        "services.ingestion.story_cluster_scoring.evaluate_pair_match",
+        lambda *_args, **_kwargs: PairMatchResult(
+            should_match=True,
+            final_score=0.95,
+            rule_score=0.95,
+            embedding_score=0.0,
+            blended_score=0.95,
+            cluster_method="rule",
+        ),
+    )
+    config = {
+        "hours_window": 96,
+        "story_match": {"enabled": False},
+        "embedding": {"enabled": False},
+        "llm": {"enabled": False},
+        "event_match": {"mode": "off"},
+    }
+
+    match = find_best_story_match(session, newcomer, config=config)
+
+    assert match is not None
+    assert match.story_id == story.id
+
+
+@pytest.mark.parametrize("primary_article_id", [None, "missing-primary-article"])
+def test_enforce_mode_requires_a_real_story_primary_member(
+    session, monkeypatch, primary_article_id
+):
+    from services.ingestion.story_cluster_scoring import PairMatchResult
+
+    existing = _article(
+        session,
+        title="OpenAI发布GPT-5.2模型",
+        suffix=f"missing-primary-existing-{primary_article_id}",
+    )
+    story = Story(
+        canonical_title=existing.title,
+        primary_article_id=primary_article_id,
+        article_count=1,
+        topic_keywords_json="[]",
+    )
+    session.add(story)
+    session.flush()
+    existing.story_id = story.id
+    session.add(
+        StoryArticle(story_id=story.id, article_id=existing.id, role="primary")
+    )
+    newcomer = _article(
+        session,
+        title="OpenAI发布GPT-5.2模型",
+        suffix=f"missing-primary-new-{primary_article_id}",
+    )
+    monkeypatch.setattr(
+        "services.ingestion.story_cluster_scoring.evaluate_pair_match",
+        lambda *_args, **_kwargs: PairMatchResult(
+            should_match=True,
+            final_score=0.95,
+            rule_score=0.95,
+            embedding_score=0.0,
+            blended_score=0.95,
+            cluster_method="rule",
+        ),
+    )
+
+    match = find_best_story_match(
+        session,
+        newcomer,
+        config={
+            "hours_window": 72,
+            "title_threshold": 0.5,
+            "story_match": {"enabled": False},
+            "embedding": {"enabled": False},
+            "llm": {"enabled": False},
+            "event_match": {"mode": "enforce"},
+        },
+    )
+
+    assert match is None
+
+
+def test_enforce_mode_isolates_story_anchor_classifier_failures(session, monkeypatch):
+    from services.ingestion.story_cluster_scoring import PairMatchResult
+
+    existing = _article(
+        session,
+        title="OpenAI发布GPT-5.2模型",
+        suffix="anchor-classifier-existing",
+    )
+    story = Story(
+        canonical_title=existing.title,
+        primary_article_id=existing.id,
+        article_count=1,
+        topic_keywords_json="[]",
+    )
+    session.add(story)
+    session.flush()
+    existing.story_id = story.id
+    session.add(
+        StoryArticle(story_id=story.id, article_id=existing.id, role="primary")
+    )
+    newcomer = _article(
+        session,
+        title="OpenAI发布GPT-5.2模型",
+        suffix="anchor-classifier-new",
+    )
+    monkeypatch.setattr(
+        "services.ingestion.story_cluster_scoring.evaluate_pair_match",
+        lambda *_args, **_kwargs: PairMatchResult(
+            should_match=True,
+            final_score=0.95,
+            rule_score=0.95,
+            embedding_score=0.0,
+            blended_score=0.95,
+            cluster_method="rule",
+        ),
+    )
+    monkeypatch.setattr(
+        "services.ingestion.story_cluster_event.classify_event_pair",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("offline classifier")),
+    )
+
+    match = find_best_story_match(
+        session,
+        newcomer,
+        config={
+            "hours_window": 72,
+            "title_threshold": 0.5,
+            "story_match": {"enabled": True, "max_members": 5},
+            "embedding": {"enabled": False},
+            "llm": {"enabled": False},
+            "event_match": {"mode": "enforce"},
+        },
+    )
+
+    assert match is None
+    assert session.is_active
+
+
+def test_enforce_mode_does_not_use_an_orphan_candidate_to_bypass_story_ambiguity(
+    session, monkeypatch
+):
+    from services.ingestion.story_cluster_scoring import PairMatchResult
+
+    now = datetime.utcnow()
+    title = "OpenAI发布GPT-5.2模型"
+    story_rows = []
+    for index in range(2):
+        member = _article(
+            session,
+            title=title,
+            suffix=f"ambiguous-member-{index}",
+            published_at=now - timedelta(hours=index + 1),
+        )
+        story = Story(
+            canonical_title=title,
+            primary_article_id=member.id,
+            article_count=1,
+            topic_keywords_json="[]",
+        )
+        session.add(story)
+        session.flush()
+        member.story_id = story.id
+        session.add(
+            StoryArticle(story_id=story.id, article_id=member.id, role="primary")
+        )
+        story_rows.append((story, member))
+    orphan = _article(
+        session,
+        title=title,
+        suffix="ambiguous-orphan",
+        published_at=now - timedelta(hours=3),
+    )
+    newcomer = _article(
+        session,
+        title=title,
+        suffix="ambiguous-new",
+        published_at=now,
+    )
+
+    def score_pair(_article, other, **_kwargs):
+        score = 0.95 if other.id == orphan.id else 0.9
+        return PairMatchResult(
+            should_match=True,
+            final_score=score,
+            rule_score=score,
+            embedding_score=0.0,
+            blended_score=score,
+            cluster_method="rule",
+        )
+
+    monkeypatch.setattr(
+        "services.ingestion.story_cluster_scoring.evaluate_pair_match",
+        score_pair,
+    )
+
+    match = find_best_story_match(
+        session,
+        newcomer,
+        config={
+            "hours_window": 72,
+            "title_threshold": 0.5,
+            "story_match": {"enabled": False, "match_margin": 0.0},
+            "embedding": {"enabled": False},
+            "llm": {"enabled": False},
+            "event_match": {"mode": "enforce"},
+        },
+    )
+
+    assert match is None
+    assert orphan.story_id is None
 
 
 @pytest.mark.parametrize("mode", ["off", "shadow", "on"])

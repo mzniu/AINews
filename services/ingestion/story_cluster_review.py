@@ -76,7 +76,9 @@ def review_single_story(session: Session, story_id: str) -> dict[str, Any]:
             suggestions.append(
                 {
                     "type": "split_article",
+                    "story_id": story_id,
                     "article_id": article_id,
+                    "expected_article_ids": sorted(article.id for article in articles),
                     "confidence": review.get("confidence"),
                     "reason": review.get("reason"),
                 }

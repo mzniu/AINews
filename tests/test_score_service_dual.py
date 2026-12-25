@@ -40,6 +40,8 @@ def test_apply_score_persists_dual_breakdown(mock_ensure, mock_match, mock_auto)
     breakdown = json.loads(article.score_breakdown_json)
     assert "industry" in breakdown
     assert "viral" in breakdown
+    assert breakdown["editorial_fit"]["schema"] == "editorial-fit-v1"
+    assert breakdown["editorial_fit"]["score"] == article.editorial_score_total
     assert breakdown["industry"]["grade"] == article.score_grade
     assert breakdown["viral"]["total"] is not None
     assert breakdown["final"]["publish_tier"] in {

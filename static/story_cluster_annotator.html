@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>同题盲标工作台</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, "Microsoft YaHei", sans-serif; color: #18212f; background: #f2f5f9; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    header { padding: 24px max(22px, calc((100vw - 1180px) / 2)); color: #f7f9fc; background: #14263d; }
+    header h1 { margin: 0 0 8px; font-size: 23px; }
+    header p { margin: 0; color: #c4d1e0; font-size: 14px; line-height: 1.65; }
+    main { max-width: 1180px; margin: 22px auto; padding: 0 18px 40px; }
+    .toolbar, .card, .guidance { border: 1px solid #dce3ec; border-radius: 12px; background: white; box-shadow: 0 3px 12px #1d35570a; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 16px; }
+    .field { display: grid; gap: 6px; color: #536174; font-size: 12px; }
+    input[type="text"], input[type="file"] { max-width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 7px; background: white; color: #18212f; }
+    input[type="text"] { width: 190px; }
+    button { min-height: 38px; padding: 8px 13px; border: 1px solid #cbd5e1; border-radius: 7px; background: white; color: #25354b; font-weight: 600; cursor: pointer; }
+    button:hover { border-color: #7187a3; background: #f6f8fb; }
+    button:disabled { cursor: not-allowed; opacity: .45; }
+    .primary { border-color: #1769aa; background: #1769aa; color: white; }
+    .primary:hover { background: #12598f; color: white; }
+    .status { min-height: 22px; margin: 12px 3px; color: #536174; font-size: 13px; }
+    .status.error { color: #b42318; }
+    .guidance { margin-bottom: 14px; padding: 15px 18px; }
+    .guidance h2 { margin: 0 0 8px; font-size: 15px; }
+    .guidance ul { display: grid; grid-template-columns: repeat(2, minmax(220px, 1fr)); gap: 6px 22px; margin: 0; padding-left: 20px; color: #536174; font-size: 13px; line-height: 1.55; }
+    .review-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 16px 2px 10px; color: #536174; font-size: 13px; }
+    .articles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .card { min-height: 235px; padding: 18px; }
+    .card-label { display: inline-flex; margin-bottom: 8px; padding: 3px 8px; border-radius: 20px; background: #e9f1fb; color: #225a91; font-size: 12px; font-weight: 700; }
+    .meta { color: #718096; font-size: 12px; }
+    .card h2 { margin: 12px 0 10px; font-size: 19px; line-height: 1.45; overflow-wrap: anywhere; }
+    .card p { margin: 0; color: #536174; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .labels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-top: 14px; }
+    .labels button { min-height: 54px; line-height: 1.35; }
+    .labels button[aria-pressed="true"] { border-color: #1769aa; background: #eaf4fc; color: #12598f; box-shadow: inset 0 0 0 1px #1769aa; }
+    .labels small { display: block; color: #718096; font-size: 11px; font-weight: 400; }
+    .navigation { display: flex; justify-content: space-between; gap: 10px; margin-top: 14px; }
+    .navigation div { display: flex; gap: 8px; }
+    @media (max-width: 720px) {
+      main { margin-top: 14px; padding: 0 12px 30px; }
+      .articles { grid-template-columns: 1fr; }
+      .guidance ul { grid-template-columns: 1fr; }
+      .labels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .toolbar > * { flex: 1 1 100%; }
+      input[type="text"] { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>同题判定盲标工作台</h1>
+    <p>请根据两篇报道是否描述同一个具体新闻事件独立判断。页面离线运行，不会上传文章或标注。</p>
+  </header>
+  <main>
+    <section class="toolbar" aria-label="标注文件">
+      <label class="field">标注者编号<input id="annotator-id" type="text" autocomplete="off" placeholder="例如 editor-1"></label>
+      <label class="field">盲标文件（blind-pairs.jsonl）<input id="blind-file" type="file" accept=".jsonl,.txt,application/json"></label>
+      <label class="field">载入已有进度<input id="progress-file" type="file" accept=".jsonl,.txt,application/json"></label>
+      <button id="export-button" class="primary" disabled>导出我的标注</button>
+      <button id="pending-button" disabled>只看未完成</button>
+      <button id="clear-button" disabled>清空本地进度</button>
+    </section>
+    <div id="status" class="status" role="status" aria-live="polite">先选择标注者编号和盲标文件。</div>
+    <section class="guidance" aria-label="标签说明">
+      <h2>判定标签</h2>
+      <ul>
+        <li><strong>同一事件</strong>：报道指向同一次具体行动或结果。</li>
+        <li><strong>相关事件</strong>：主体或主题相关，但描述的是不同的行动或结果。</li>
+        <li><strong>不同事件</strong>：报道内容没有足够的事件关系。</li>
+        <li><strong>无法判断</strong>：现有标题、摘要和时间信息不足以可靠区分。</li>
+      </ul>
+    </section>
+    <div class="review-head"><span id="position">尚未载入样本</span><span>快捷键 1–4 选择标签，← → 切换文章对</span></div>
+    <section id="articles" class="articles" aria-live="polite"></section>
+    <section class="labels" aria-label="为当前文章对选择标签">
+      <button data-label="same_event" disabled>同一事件<small>按 1</small></button>
+      <button data-label="related_event" disabled>相关事件<small>按 2</small></button>
+      <button data-label="different_event" disabled>不同事件<small>按 3</small></button>
+      <button data-label="uncertain" disabled>无法判断<small>按 4</small></button>
+    </section>
+    <nav class="navigation" aria-label="文章对导航">
+      <div><button id="previous-button" disabled>上一对</button><button id="next-button" disabled>下一对</button></div>
+      <button id="skip-button" disabled>跳过此对</button>
+    </nav>
+  </main>
+  <script src="js/story_cluster_annotator.js"></script>
+  <script>
+    (() => {
+      const labels = [...document.querySelectorAll('[data-label]')];
+      const state = { pairs: [], answers: new Map(), current: 0, pendingOnly: false, visible: [] };
+      const $ = (id) => document.getElementById(id);
+      const status = (message, error = false) => {
+        $('status').textContent = message;
+        $('status').classList.toggle('error', error);
+      };
+      const annotatorId = () => $('annotator-id').value.trim();
+      const fileText = async (file) => {
+        if (!file) throw new Error('请选择文件。');
+        return file.text();
+      };
+      const saveLocal = () => {
+        if (!state.pairs.length || !annotatorId()) return;
+        const key = StoryClusterAnnotator.storageKey(state.pairs, annotatorId());
+        const rows = [...state.answers.entries()].map(([pairId, label]) => ({ pair_id: pairId, annotator_id: annotatorId(), label }));
+        try {
+          localStorage.setItem(key, StoryClusterAnnotator.serializeAnnotations(rows));
+          return true;
+        } catch (_error) { return false; }
+      };
+      const restoreLocal = () => {
+        if (!state.pairs.length || !annotatorId()) return;
+        const key = StoryClusterAnnotator.storageKey(state.pairs, annotatorId());
+        const local = localStorage.getItem(key);
+        if (!local) return;
+        const rows = StoryClusterAnnotator.parseAnnotationJsonl(
+          local,
+          state.pairs.map((row) => row.pair_id),
+          annotatorId(),
+        );
+        for (const row of rows) state.answers.set(row.pair_id, row.label);
+      };
+      const updateVisible = () => {
+        const currentPairId = state.visible[state.current]?.pair_id;
+        state.visible = state.pendingOnly ? state.pairs.filter((row) => !state.answers.has(row.pair_id)) : state.pairs;
+        const keptIndex = state.visible.findIndex((row) => row.pair_id === currentPairId);
+        state.current = keptIndex >= 0 ? keptIndex : Math.min(state.current, Math.max(0, state.visible.length - 1));
+        render();
+      };
+      const setLabel = (label) => {
+        const pair = state.visible[state.current];
+        if (!pair || !annotatorId()) return;
+        state.answers.set(pair.pair_id, label);
+        const saved = saveLocal();
+        if (state.pendingOnly) updateVisible(); else render();
+        if (!saved) status('浏览器本地保存失败，请及时导出标注文件。', true);
+      };
+      const addText = (parent, tag, className, text) => {
+        const element = document.createElement(tag);
+        if (className) element.className = className;
+        element.textContent = text || '';
+        parent.append(element);
+        return element;
+      };
+      const articleCard = (article, label) => {
+        const card = document.createElement('article');
+        card.className = 'card';
+        addText(card, 'span', 'card-label', `文章 ${label}`);
+        const meta = [article.source, article.published_at].filter(Boolean).join(' · ');
+        addText(card, 'div', 'meta', meta);
+        addText(card, 'h2', '', article.title || '（无标题）');
+        addText(card, 'p', '', article.summary || '（无摘要）');
+        return card;
+      };
+      function render() {
+        const pair = state.visible[state.current];
+        $('articles').replaceChildren();
+        const ready = Boolean(state.pairs.length && annotatorId());
+        for (const button of labels) button.disabled = !ready;
+        $('export-button').disabled = !ready || !state.answers.size;
+        $('clear-button').disabled = !ready || !state.answers.size;
+        $('pending-button').disabled = !state.pairs.length;
+        $('pending-button').textContent = state.pendingOnly ? '显示全部文章对' : '只看未完成';
+        $('previous-button').disabled = !pair || state.current <= 0;
+        $('next-button').disabled = !pair || state.current >= state.visible.length - 1;
+        $('skip-button').disabled = !pair;
+        if (!pair) {
+          $('position').textContent = state.pairs.length ? '当前筛选中没有未完成文章对' : '尚未载入样本';
+          return;
+        }
+        $('articles').append(articleCard(pair.left, 'A'), articleCard(pair.right, 'B'));
+        const answer = state.answers.get(pair.pair_id);
+        labels.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.label === answer)));
+        const done = state.answers.size;
+        $('position').textContent = `第 ${state.current + 1} / ${state.visible.length} 对 · 已完成 ${done} / ${state.pairs.length}`;
+        status(answer ? `当前已标注为“${labels.find((button) => button.dataset.label === answer)?.firstChild.textContent}”。` : '请选择最符合两篇报道关系的标签。');
+      }
+      const exportProgress = () => {
+        const rows = [...state.answers.entries()].map(([pairId, label]) => StoryClusterAnnotator.createAnnotation(pairId, label, annotatorId()));
+        const blob = new Blob([StoryClusterAnnotator.serializeAnnotations(rows)], { type: 'application/x-ndjson;charset=utf-8' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `story-cluster-annotations-${annotatorId().replace(/[^a-zA-Z0-9_-]/g, '_')}.jsonl`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+      };
+      $('blind-file').addEventListener('change', async (event) => {
+        try {
+          state.pairs = StoryClusterAnnotator.parseBlindJsonl(await fileText(event.target.files[0]));
+          state.answers.clear();
+          state.current = 0;
+          state.pendingOnly = false;
+          state.visible = state.pairs;
+          try { restoreLocal(); }
+          catch (_error) { status('本地进度无法读取，请载入之前导出的进度文件。', true); }
+          status(`已载入 ${state.pairs.length} 对。${state.answers.size ? `已恢复 ${state.answers.size} 条本地进度。` : ''}`);
+          render();
+        } catch (error) { status(error.message, true); }
+      });
+      $('progress-file').addEventListener('change', async (event) => {
+        try {
+          const rows = StoryClusterAnnotator.parseAnnotationJsonl(await fileText(event.target.files[0]), state.pairs.map((row) => row.pair_id), annotatorId());
+          for (const row of rows) state.answers.set(row.pair_id, row.label);
+          saveLocal();
+          status(`已载入 ${rows.length} 条标注进度。`);
+          render();
+        } catch (error) { status(error.message, true); }
+      });
+      $('annotator-id').addEventListener('change', () => {
+        state.answers.clear();
+        try { restoreLocal(); }
+        catch (_error) { status('本地进度无法读取，请载入之前导出的进度文件。', true); }
+        render();
+      });
+      labels.forEach((button) => button.addEventListener('click', () => setLabel(button.dataset.label)));
+      $('export-button').addEventListener('click', exportProgress);
+      $('clear-button').addEventListener('click', () => {
+        if (!window.confirm('清除当前盲标文件在此浏览器中的全部标注？已导出的文件不会删除。')) return;
+        state.answers.clear();
+        try {
+          if (state.pairs.length && annotatorId()) {
+            localStorage.removeItem(StoryClusterAnnotator.storageKey(state.pairs, annotatorId()));
+          }
+        } catch (_error) { status('已清空页面中的标注，但浏览器本地记录无法访问。', true); }
+        render();
+        if (!$('status').classList.contains('error')) status('本地标注进度已清空。');
+      });
+      $('pending-button').addEventListener('click', () => { state.pendingOnly = !state.pendingOnly; state.current = 0; updateVisible(); });
+      $('previous-button').addEventListener('click', () => { state.current -= 1; render(); });
+      $('next-button').addEventListener('click', () => { state.current += 1; render(); });
+      $('skip-button').addEventListener('click', () => { if (state.current < state.visible.length - 1) state.current += 1; render(); });
+      document.addEventListener('keydown', (event) => {
+        if (!StoryClusterAnnotator.shouldHandleShortcut(event.target)) return;
+        if (event.key >= '1' && event.key <= '4') setLabel(['same_event', 'related_event', 'different_event', 'uncertain'][Number(event.key) - 1]);
+        else if (event.key === 'ArrowLeft' && state.current > 0) { state.current -= 1; render(); }
+        else if (event.key === 'ArrowRight' && state.current < state.visible.length - 1) { state.current += 1; render(); }
+      });
+    })();
+  </script>
+</body>
+</html>

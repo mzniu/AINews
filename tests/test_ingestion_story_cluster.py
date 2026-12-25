@@ -134,6 +134,105 @@ def test_assign_links_orphan_articles(session):
     assert session.query(Story).count() == 1
 
 
+def test_exact_title_candidate_survives_dense_recent_candidate_window_in_enforce_mode(session, monkeypatch):
+    from types import SimpleNamespace
+    from services.ingestion import story_cluster_event
+
+    monkeypatch.setattr(
+        story_cluster_event,
+        "classify_event_pair",
+        lambda *_args, **_kwargs: SimpleNamespace(recommended_action="auto_match"),
+    )
+    now = datetime.utcnow()
+    older_match = _article(
+        session,
+        title="OpenAI发布GPT-5模型",
+        published_at=now - timedelta(hours=4),
+        url_suffix="dense-window-match",
+    )
+    for index in range(205):
+        _article(
+            session,
+            title=f"AI行业新闻观察第{index}条",
+            published_at=now - timedelta(hours=2, seconds=index),
+            url_suffix=f"dense-window-{index}",
+        )
+    incoming = _article(
+        session,
+        title="OpenAI发布GPT-5模型",
+        published_at=now,
+        url_suffix="dense-window-incoming",
+    )
+    cfg = {
+        "enabled": True,
+        "title_threshold": 0.7,
+        "gray_low": 0.5,
+        "embedding": {"enabled": False},
+        "story_match": {"enabled": False, "industry_scope": True},
+        "event_match": {"mode": "enforce"},
+    }
+
+    story_id = assign_article_to_story(session, incoming, config=cfg)
+    session.commit()
+
+    assert story_id == older_match.story_id
+    assert session.query(Story).count() == 1
+
+
+@pytest.mark.parametrize("event_mode", ["off", "shadow"])
+def test_off_and_shadow_keep_legacy_dense_candidate_window(session, monkeypatch, event_mode):
+    from services.ingestion import story_cluster_scoring
+    from services.ingestion.story_cluster_scoring import PairMatchResult
+
+    now = datetime.utcnow()
+    older_match = _article(
+        session,
+        title="OpenAI发布GPT-5模型",
+        published_at=now - timedelta(hours=4),
+        url_suffix="dense-off-match",
+    )
+    for index in range(205):
+        _article(
+            session,
+            title=f"AI行业新闻观察第{index}条",
+            published_at=now - timedelta(hours=2, seconds=index),
+            url_suffix=f"dense-off-{index}",
+        )
+    incoming = _article(
+        session,
+        title="OpenAI发布GPT-5模型",
+        published_at=now,
+        url_suffix="dense-off-incoming",
+    )
+    compared_ids = []
+
+    def never_match(article, other, **_kwargs):
+        compared_ids.append(other.id)
+        return PairMatchResult(
+            should_match=False,
+            final_score=0.0,
+            rule_score=0.0,
+            embedding_score=0.0,
+            blended_score=0.0,
+            cluster_method="test",
+        )
+
+    monkeypatch.setattr(story_cluster_scoring, "evaluate_pair_match", never_match)
+    story_id = assign_article_to_story(
+        session,
+        incoming,
+        config={
+            "enabled": True,
+            "story_match": {"enabled": False},
+            "event_match": {"mode": event_mode},
+            "embedding": {"enabled": False},
+        },
+    )
+
+    assert story_id
+    assert older_match.id not in compared_ids
+
+
 def test_expand_story_assets_dedupes_images(session):
     a1 = _article(session, title="主文", url_suffix="x")
     a2 = _article(session, title="相关文", url_suffix="y")
@@ -170,6 +269,48 @@ def test_expand_story_assets_dedupes_images(session):
     session.commit()
     assert count == 2
     assert session.query(StoryAsset).filter_by(story_id=story_id).count() == 2
+
+
+def test_ai_split_suggestion_carries_membership_snapshot(session, monkeypatch):
+    from services.ingestion import story_cluster_review
+
+    articles = [
+        _article(session, title=f"Review article {index}", url_suffix=f"review-split-{index}")
+        for index in range(2)
+    ]
+    story = Story(
+        canonical_title="Review group",
+        primary_article_id=articles[0].id,
+        article_count=2,
+    )
+    session.add(story)
+    session.flush()
+    for index, article in enumerate(articles):
+        article.story_id = story.id
+        session.add(
+            StoryArticle(
+                story_id=story.id,
+                article_id=article.id,
+                role="primary" if index == 0 else "related",
+                similarity_score=1.0,
+            )
+        )
+    monkeypatch.setattr(
+        story_cluster_review,
+        "review_story_members",
+        lambda **_kwargs: {
+            "coherent": False,
+            "outlier_article_ids": [articles[1].id],
+            "confidence": 0.95,
+            "reason": "distinct event",
+        },
+    )
+
+    result = story_cluster_review.review_single_story(session, story.id)
+
+    assert result["suggestions"][0]["expected_article_ids"] == sorted(
+        [articles[0].id, articles[1].id]
+    )
 
 
 @pytest.mark.parametrize("mode", ["off", "shadow", "on"])

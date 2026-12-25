@@ -10,6 +10,11 @@ from src.utils.config import Config
 
 _DEFAULTS: dict[str, Any] = {
     "enabled": True,
+    "event_match": {
+        "mode": "off",
+        "version": "event-v1",
+        "time_window_hours": 96,
+    },
     "title_threshold": 0.72,
     "hours_window": 72,
     "gray_low": 0.55,
@@ -84,4 +89,9 @@ def load_story_cluster_config(override: dict[str, Any] | None = None) -> dict[st
                 pass
     if override:
         active = _deep_merge(active, override)
+    explicit_enforcement = str(
+        ((override or {}).get("event_match") or {}).get("mode", "")
+    ).strip().lower() == "enforce"
+    if active.get("event_match", {}).get("mode") == "enforce" and not explicit_enforcement:
+        active = _deep_merge(active, {"event_match": {"mode": "shadow"}})
     return active

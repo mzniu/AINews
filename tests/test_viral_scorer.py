@@ -56,6 +56,58 @@ def test_money_shock_scores_high_social_currency():
     assert result.total >= 50
 
 
+def test_large_nonfinancial_number_does_not_receive_money_bonus():
+    result = score_viral_potential(
+        title="Dots 本机狂跑 GPT-6.2，单日最高 20 亿 Token",
+        summary="用户推算每日额度约 1 到 2 亿 token。",
+        content_text="",
+        prominence_score=8.0,
+        config=_root_cfg(),
+    )
+
+    assert not any(b["reason"] == "金钱冲击" for b in result.bonuses)
+
+
+def test_money_mention_in_a_different_sentence_does_not_turn_token_volume_into_money():
+    result = score_viral_potential(
+        title="模型处理 20 亿 Token。",
+        summary="公司此前融资。系统包含多个组件单元。",
+        prominence_score=8.0,
+        config=_root_cfg(),
+    )
+
+    assert not any(b["reason"] in {"金钱冲击", "财务曝光"} for b in result.bonuses)
+
+
+def test_release_date_and_model_version_do_not_create_a_numeric_hook():
+    title = "Claude v4.5 的 12 月 17 日例行更新"
+    result = score_viral_potential(title=title, config=_root_cfg())
+
+    assert not result.hook_gate.number
+    assert "标题含数字" not in result.motives[0].signals
+
+
+def test_small_subscription_price_does_not_make_token_volume_a_money_shock():
+    result = score_viral_potential(
+        title="AI 平台累计用了 20 亿 Token，入门版每月 9 元",
+        summary="订阅售价 9 元。创始人提到早期融资。",
+        config=_root_cfg(),
+    )
+
+    assert not any(b["reason"] in {"金钱冲击", "财务曝光"} for b in result.bonuses)
+
+
+def test_chinese_classifier_or_suffix_does_not_make_token_units_financial():
+    for volume in ("20 亿个 Token", "20 亿Token额度"):
+        result = score_viral_potential(
+            title=f"平台用低成本处理 {volume}",
+            summary="公司同期披露了收入信息，未给出金额。",
+            config=_root_cfg(),
+        )
+
+        assert not any(b["reason"] in {"金钱冲击", "财务曝光"} for b in result.bonuses), volume
+
+
 def test_personnel_story_scores_emotional_and_identity():
     result = score_viral_potential(
         title="宇树科技1万到2万资助天才少年",

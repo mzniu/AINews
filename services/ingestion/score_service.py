@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from services.ingestion.article_score_llm import generate_score_review
@@ -21,9 +22,10 @@ from services.ingestion.article_scorer import (
     load_scoring_config,
     score_article,
 )
+from services.ingestion.editorial_scorer import EditorialFitResult, score_editorial_fit
 from services.ingestion.publish_tier import compute_publish_tier
 from services.ingestion.viral_scorer import score_viral_potential
-from src.db.models.ingestion import ArticleImage, IngestedArticle, Story, StoryArticle
+from src.db.models.ingestion import ArticleImage, IngestedArticle, StoryArticle
 
 SA_GRADES = frozenset({"S", "A"})
 
@@ -119,6 +121,7 @@ def _build_dual_breakdown(
     *,
     rule_result,
     viral_result,
+    editorial_result: EditorialFitResult,
     rule_total: float,
     rule_grade: str,
     final_total: float,
@@ -141,6 +144,7 @@ def _build_dual_breakdown(
         "profile": industry.get("profile"),
         "industry": industry,
         "viral": viral,
+        "editorial_fit": editorial_result.to_dict(),
         "rule": {"total": round(rule_total, 1), "grade": rule_grade},
         "final": {
             "industry_total": round(final_total, 1),
@@ -167,18 +171,25 @@ def _build_dual_breakdown(
     return breakdown
 
 
-def _story_article_count(db: Session, article: IngestedArticle) -> int:
+def _story_source_count(db: Session, article: IngestedArticle) -> int:
     if not article.story_id:
         return 1
-    story = db.get(Story, article.story_id)
-    if story and story.article_count:
-        return story.article_count
-    return (
-        db.query(StoryArticle)
-        .filter_by(story_id=article.story_id)
-        .count()
-        or 1
+    source_count, article_is_member = (
+        db.query(
+            func.count(func.distinct(IngestedArticle.source_id)),
+            func.max(case((IngestedArticle.id == article.id, 1), else_=0)),
+        )
+        .select_from(StoryArticle)
+        .join(IngestedArticle, IngestedArticle.id == StoryArticle.article_id)
+        .filter(
+            StoryArticle.story_id == article.story_id,
+            IngestedArticle.story_id == StoryArticle.story_id,
+        )
+        .one()
     )
+    if not article_is_member:
+        return 1
+    return int(source_count or 1)
 
 
 def _image_count(db: Session, article_id: str) -> int:
@@ -271,6 +282,7 @@ def apply_score_to_article(
             article_id=article.id,
         )
 
+    story_count = _story_source_count(db, article)
     rule_result = score_article(
         title=article.title or "",
         summary=article.summary,
@@ -278,13 +290,12 @@ def apply_score_to_article(
         keywords=_load_keywords(article),
         published_at=article.published_at,
         view_count=article.view_count,
-        story_article_count=_story_article_count(db, article),
+        story_article_count=story_count,
         image_count=_image_count(db, article.id),
         hot_radar_match=hot_match,
         config=cfg,
     )
 
-    story_count = _story_article_count(db, article)
     viral_result = score_viral_potential(
         title=article.title or "",
         summary=article.summary,
@@ -293,6 +304,11 @@ def apply_score_to_article(
         story_article_count=story_count,
         hot_radar_match=hot_match,
         config=cfg,
+    )
+    editorial_result = score_editorial_fit(
+        title=article.title or "",
+        summary=article.summary,
+        content_text=article.content_text,
     )
 
     rule_total = rule_result.total
@@ -345,6 +361,7 @@ def apply_score_to_article(
     breakdown = _build_dual_breakdown(
         rule_result=rule_result,
         viral_result=viral_result,
+        editorial_result=editorial_result,
         rule_total=rule_total,
         rule_grade=rule_grade,
         final_total=final_total,
@@ -357,6 +374,7 @@ def apply_score_to_article(
 
     article.score_total = final_total
     article.score_grade = final_grade
+    article.editorial_score_total = editorial_result.score
     article.score_breakdown_json = json.dumps(breakdown, ensure_ascii=False)
     article.score_comment = (llm_payload or {}).get("comment") if llm_payload else None
     article.scored_at = datetime.utcnow()

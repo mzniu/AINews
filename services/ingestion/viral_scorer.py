@@ -16,6 +16,24 @@ _MONEY_WAN_HIGH_RE = re.compile(r"\d{4,}(\.\d+)?\s*万")  # 1000万+
 _MONEY_WAN_RE = re.compile(r"\d{3,}(\.\d+)?\s*万")
 _MONEY_WAN_TRILLION_RE = re.compile(r"\d+(\.\d+)?\s*万亿")
 _NUMBER_RE = re.compile(r"\d+[\d,.]*%?")
+_TITLE_METADATA_RE = re.compile(
+    r"(?<![0-9A-Za-z])(?:v\s*|(?:GPT|Claude|Gemini)[ -]?)\d+(?:\.\d+)*"
+    r"|(?<!\d)\d{4}[-/]\d{1,2}[-/]\d{1,2}(?!\d)"
+    r"|(?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{4}\s*年(?!均|度)",
+    re.I,
+)
+_CURRENCY_RE = re.compile(
+    r"\d+(?:[.,]\d+)*\s*(?:万亿|亿|万)\s*(?:人民币|美元|美金|港元|欧元|英镑|日元|元)"
+)
+_LARGE_AMOUNT_RE = re.compile(
+    r"\d+(?:[.,]\d+)*\s*(?:万亿|亿|万)"
+    r"(?![亿万]|\s*(?:[多余]\s*)?(?:[个枚]\s*)?(?:tokens?(?![A-Za-z])|参数|字符|人|用户|次|条|台|播放|浏览|股|星))",
+    re.I,
+)
+_CLAUSE_SEPARATOR_RE = re.compile(r"[。！？!?；;\n]+|(?<=\.)\s+")
+_FINANCIAL_CONTEXT_RE = re.compile(
+    r"融资|估值|投资|市值|资金|成本|花费|支付|收入|营收|利润|亏损|年薪|薪资|财富|交易额|售价|标价|买走|收购|并购|注资|投(?=\s*\d)",
+)
 
 MOTIVE_LABELS = {
     "social_currency": "社交货币",
@@ -175,6 +193,23 @@ def _has_tier1_subject(text: str, cfg: dict[str, Any], prominence_score: float) 
     return bool(tier1 or celebs)
 
 
+def _has_financial_amount(*parts: str) -> bool:
+    """Count an explicit currency or a large amount adjacent to a financial event."""
+    for part in parts:
+        for clause in _CLAUSE_SEPARATOR_RE.split(part):
+            if _CURRENCY_RE.search(clause):
+                return True
+            for amount in _LARGE_AMOUNT_RE.finditer(clause):
+                nearby = clause[max(0, amount.start() - 16) : amount.end() + 16]
+                if _FINANCIAL_CONTEXT_RE.search(nearby):
+                    return True
+    return False
+
+
+def _title_numbers(title: str) -> list[str]:
+    return _NUMBER_RE.findall(_TITLE_METADATA_RE.sub(" ", title))
+
+
 def evaluate_hook_gate(
     *,
     title: str,
@@ -189,7 +224,7 @@ def evaluate_hook_gate(
 
     text = f"{title} {summary}"
     subject = _has_tier1_subject(text, active_cfg, prominence_score)
-    numbers = _NUMBER_RE.findall(title or "")
+    numbers = _title_numbers(title or "")
     number = len(numbers) > 0 and any(len(re.sub(r"\D", "", n)) >= 2 for n in numbers)
 
     conflict_words = (
@@ -229,7 +264,7 @@ def _score_social_currency(text: str, title: str, cfg: dict[str, Any]) -> tuple[
     if shock_hits:
         score = min(10.0, score + 1.5)
         signals.extend(shock_hits[:2])
-    if _NUMBER_RE.findall(title) and score < 6.0:
+    if _title_numbers(title) and score < 6.0:
         score = 6.0
         signals.append("标题含数字")
     return min(10.0, score), signals[:6]
@@ -265,6 +300,7 @@ def _apply_combo_bonuses(
     prominence_score: float,
     bonuses: list[dict[str, Any]],
     bonus_cfg: dict[str, Any],
+    has_financial_amount: bool,
 ) -> float:
     extra = 0.0
     by_key = {m.key: m for m in motives}
@@ -283,7 +319,7 @@ def _apply_combo_bonuses(
 
     fin_cfg = bonus_cfg.get("financial_exposure") or {}
     social = by_key.get("social_currency")
-    if social and social.score >= float(fin_cfg.get("min_social_score", 8.0)):
+    if has_financial_amount and social and social.score >= float(fin_cfg.get("min_social_score", 8.0)):
         if _contains_any(body, fin_cfg.get("signals") or ["收入", "营收", "被曝", "估值"]):
             pts = float(fin_cfg.get("points", 12))
             bonuses.append({"reason": "财务曝光", "points": pts})
@@ -346,6 +382,7 @@ def score_viral_potential(
     root_cfg = config or load_scoring_config()
     viral_cfg = load_viral_scoring_config(root_cfg)
     body = " ".join(filter(None, [title, summary or "", (content_text or "")[:1500]]))
+    has_financial_amount = _has_financial_amount(title, summary or "", (content_text or "")[:1500])
 
     hook_gate = evaluate_hook_gate(
         title=title,
@@ -390,8 +427,13 @@ def score_viral_potential(
     bonus_cfg = viral_cfg.get("bonuses") or {}
 
     social_motive = next((m for m in motives if m.key == "social_currency"), None)
-    if social_motive and social_motive.score >= 8.0:
-        shock_pts = float(bonus_cfg.get("money_shock", {}).get("points", 20))
+    money_cfg = bonus_cfg.get("money_shock") or {}
+    if (
+        social_motive
+        and social_motive.score >= float(money_cfg.get("min_social_score", 8.0))
+        and has_financial_amount
+    ):
+        shock_pts = float(money_cfg.get("points", 20))
         bonuses.append({"reason": "金钱冲击", "points": shock_pts})
         base_total += shock_pts
 
@@ -420,6 +462,7 @@ def score_viral_potential(
         prominence_score=prominence_score,
         bonuses=bonuses,
         bonus_cfg=bonus_cfg,
+        has_financial_amount=has_financial_amount,
     )
 
     if hot_radar_match is not None:

@@ -302,6 +302,8 @@ def test_all_positive_industry_bonuses_share_configured_point_budget():
 
 def test_multiple_penalties_are_uncapped_while_positive_bonuses_remain_capped():
     cfg = _cfg()
+    cfg["penalties"]["insufficient_images"]["exempt_when"]["hot_radar_max_rank"] = 0
+    cfg["penalties"]["off_topic"]["hot_radar_soft_penalty_max_rank"] = 0
     result = score_article(
         title="限时优惠扫码领取课程",
         summary="限时优惠，扫码领取课程，加微信了解详情。",
