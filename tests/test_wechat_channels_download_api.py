@@ -18,6 +18,15 @@ def _load_router():
     return mod.router
 
 
+@pytest.fixture(autouse=True)
+def _clear_service_key_cache():
+    from services.wechat_channels_download import settings as download_settings
+
+    download_settings.get_service_api_keys.cache_clear()
+    yield
+    download_settings.get_service_api_keys.cache_clear()
+
+
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setenv("WECHAT_CHANNELS_DOWNLOAD_API_KEY", "test-service-key")
@@ -151,6 +160,77 @@ def test_channel_radar_detail_download_upgrades_trusted_http_media_url(monkeypat
 
     assert seen["url"] == "https://finder.video.qq.com/123/media.mp4?token=temporary"
     assert seen["validator"](seen["url"])
+
+
+def test_media_url_rejection_error_and_log_omit_path_query_and_token(tmp_path, monkeypatch):
+    import io
+
+    from loguru import logger
+
+    from services.wechat_channels_download import service
+
+    monkeypatch.setattr(service, "get_cache_dir", lambda: tmp_path / "cache")
+    sink = io.StringIO()
+    handler_id = logger.add(sink, level="DEBUG", format="{message}")
+    try:
+        with pytest.raises(service.WechatChannelsDownloadError) as excinfo:
+            service.prepare_download_for_detail(
+                {
+                    "title": "sample clip",
+                    "media": {
+                        "full_url": "https://127.0.0.1/secret-path/media.mp4?token=super-secret-token",
+                        "decode_key": "super-secret-decode-key",
+                    },
+                },
+                source_key="observation-untrusted-redaction",
+            )
+    finally:
+        logger.remove(handler_id)
+
+    message = str(excinfo.value)
+    assert excinfo.value.code == "media_url_rejected"
+    for payload in (message, sink.getvalue()):
+        assert "super-secret-token" not in payload
+        assert "super-secret-decode-key" not in payload
+        assert "secret-path" not in payload
+    assert "127.0.0.1" in message
+
+
+def test_media_download_network_error_omits_url_and_token(tmp_path, monkeypatch):
+    import io
+
+    import requests
+    from loguru import logger
+
+    from services.wechat_channels_download import service
+
+    monkeypatch.setattr(service, "get_cache_dir", lambda: tmp_path / "cache")
+
+    def fail_get(url, **kwargs):
+        raise requests.ConnectionError(f"failed to reach {url}")
+
+    monkeypatch.setattr(service.requests, "get", fail_get)
+    sink = io.StringIO()
+    handler_id = logger.add(sink, level="DEBUG", format="{message}")
+    try:
+        with pytest.raises(service.WechatChannelsDownloadError) as excinfo:
+            service.prepare_download_for_detail(
+                {
+                    "title": "sample clip",
+                    "media": {
+                        "full_url": "https://finder.video.qq.com/123/media.mp4?token=super-secret-token",
+                        "decode_key": "super-secret-decode-key",
+                    },
+                },
+                source_key="observation-network-redaction",
+            )
+    finally:
+        logger.remove(handler_id)
+
+    assert excinfo.value.code == "download_failed"
+    for payload in (str(excinfo.value), sink.getvalue()):
+        assert "super-secret-token" not in payload
+        assert "super-secret-decode-key" not in payload
 
 
 def test_resolve_success_returns_download_url(client, monkeypatch, tmp_path):

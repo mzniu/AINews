@@ -40,7 +40,7 @@
 ### 运行依赖与线程模型
 
 - Python 依赖：`playwright==1.62.0`（见 `requirements.txt`）；首次需要 `playwright install chromium`。
-- 桌面包已通过 `desktop/scripts/install-playwright-chromium-cn.py` 打包 Chromium。
+- 桌面包在首次运行时通过 `desktop/scripts/install-playwright-chromium-cn.py` 下载安装 Chromium（安装包不内置浏览器）。
 - Playwright sync API 有线程亲和性：所有 Playwright 操作集中在专属单线程 `ThreadPoolExecutor(max_workers=1)` 中执行，超时后丢弃整代执行器/会话，下一次调用自动重建。
 
 ## 3. 可选 sidecar
@@ -124,12 +124,39 @@ venv/Scripts/python.exe -m pytest tests/test_wechat_channels_keystream.py \
   tests/test_wechat_channels_download_api.py \
   tests/test_wechat_channels_download_cache.py -q
 
+# 雷达下载端到端（TestClient + 临时 SQLite + fake TikHub + 本地 mock media + 固定 keystream）
+venv/Scripts/python.exe -m pytest tests/test_channel_radar_download_e2e.py -q
+
+# 桌面打包：worker.html 入包校验 + 冻结布局首次 WASM 下载到 DATA_DIR
+venv/Scripts/python.exe -m pytest tests/test_wechat_channels_desktop_packaging.py -q
+
 # 真实 WASM 集成测试（必须带 AINEWS_REQUIRE_WASM_TESTS=1，缺 Chromium/资产会直接失败）
 AINEWS_REQUIRE_WASM_TESTS=1 venv/Scripts/python.exe -m pytest -m wasm_integration -q
+
+# 真实 sidecar 回归（先启动上游 wechat-decrypt-api，再带 URL 运行）
+AINEWS_SIDECAR_TEST_URL=http://127.0.0.1:3100 venv/Scripts/python.exe -m pytest -m sidecar_integration -q
 
 # M0 spike：验证 CDN 资产、WxIsaac64 契约与官方样本解密基线
 venv/Scripts/python.exe scripts/spike_wasm_keystream.py
 ```
+
+真实 sidecar 回归步骤（本机无 Docker 时也可用 Node 直接运行上游 `api-service`）：
+
+```bash
+cd /d/git/WeChat-Channels-Video-File-Decryption/api-service
+npm install
+# 若 Node 版 Playwright 与已下载的 Chromium 版本不一致，可对齐到与桌面包相同的 1.62.0
+npm install --no-save playwright@1.62.0
+PORT=3100 node server.js
+```
+
+`sidecar` 模式生成的密钥流同样应与上面的基线 sha256 一致，并能把 `tests/fixtures/wechat_channels/wx_encrypted_prefix.bin` 解出 `ftyp`。
+
+桌面打包产物核对：
+
+- `stage-app-bundle-copy.ps1` 会复制 `static/` 整个目录，`static/wechat-decrypt/worker.html` 随包进入 `bundle-resources/app/static/wechat-decrypt/`。
+- `build-release.ps1` 与 `build-release-fast.ps1` 在拷贝后调用 `desktop/scripts/verify-wechat-decrypt-assets.py --app-dir <app>`，缺少 worker 页面或误将 `wasm_video_decode.{js,wasm}` 打入包内都会让构建失败（方案 B）。
+- 首次下载流程由 `tests/test_wechat_channels_desktop_packaging.py` 在 `AINEWS_RESOURCE_DIR`/`AINEWS_DATA_DIR` 冻结布局下验证：worker 页面来自资源目录，WASM 资产下载到 `DATA_DIR/wechat-decrypt`。
 
 `local_wasm` 基线（`decode_key=2136343393`，反转后 131072 字节密钥流 sha256）：`49b96d6fc75ba5215fbb773ce98f6b20f6441a7ac40abc9582b1e42c5f3cd9d8`。
 

@@ -43,6 +43,8 @@ if (Test-Path $BundleRoot) {
 New-Item -ItemType Directory -Force -Path $AppDst | Out-Null
 
 & (Join-Path $PSScriptRoot "stage-app-bundle-copy.ps1") -RepoRoot $RepoRoot -AppDst $AppDst
+& $BuildPython (Join-Path $PSScriptRoot "verify-wechat-decrypt-assets.py") --app-dir $AppDst
+if ($LASTEXITCODE -ne 0) { throw "verify-wechat-decrypt-assets.py failed: WeChat decrypt worker page missing or WASM binaries bundled" }
 
 if (-not $SkipPython) {
     Write-Host "==> Creating bundled Python venv (this may take several minutes)..."

@@ -307,12 +307,12 @@ def get_keystream_mode() -> str:
 - [x] **资产来源已确认**（方案 B：官方 CDN 首次下载 + sha256 钉死校验），sha256 与 README 记录一致。
 - [x] **M0 spike 结论已写入本 spec**（WxIsaac64 契约、route fulfill 兼容性、keystream 基线）。
 - [x] 官方样本集成测试在 `AINEWS_REQUIRE_WASM_TESTS=1` 下通过（`local_wasm`，不配置 sidecar）。
-- [ ] 雷达页面在未配置 sidecar 时点击「下载视频」能得到可播放 MP4（真实 TikHub 详情数据）。
-- [ ] `WECHAT_CHANNELS_KEYSTREAM_MODE=sidecar` 时仍通过上游 `/api/keystream` 成功解密。
+- [ ] 雷达页面在未配置 sidecar 时点击「下载视频」能得到可播放 MP4（真实 TikHub 详情数据）。**本机未配置 `TIKHUB_API_KEY`，真实 TikHub 端到端下载未执行**；`tests/test_channel_radar_download_e2e.py` 已用 fake TikHub + 本地 mock media + 固定 keystream 覆盖同一链路（API → worker → signed 文件 → 缓存二次命中），真实调用待配置 Key 后验证。
+- [x] `WECHAT_CHANNELS_KEYSTREAM_MODE=sidecar` 时仍通过上游 `/api/keystream` 成功解密。2026-12-25 本机启动上游 `api-service` v2.1.0（Node 20 + Playwright 1.62.0 + Chromium）验证：密钥流长度 131072、sha256 等于基线、官方样本解出 `ftyp`；`@pytest.mark.sidecar_integration` 回归测试通过（`AINEWS_SIDECAR_TEST_URL=http://127.0.0.1:3100`），默认无 URL 时显式 skip。
 - [x] 失败场景给出对应 `error_code` 与中文提示；不存在静默使用纯 Python 兜底的路径；长度不符不静默截断/补齐。
-- [x] 缓存、日志、DB、观测与 run 记录中不出现 `decode_key` 与媒体 URL。
-- [ ] 桌面打包产物包含所需资产（或首次获取流程验证通过）；`pytest` 新增/相关测试通过。
-- [x] `.env.example` 与 `docs/wechat-channels-download.md` 更新。
+- [x] 缓存、日志、DB、观测与 run 记录中不出现 `decode_key` 与媒体 URL。已复查全部日志调用点，并补日志/异常脱敏测试（媒体域名拒绝与网络错误均不回显 path/query/token/decode_key；端到端测试捕获 loguru 输出、DB 行、run 摘要与缓存 meta 均无敏感值；TikHub provider 侧日志由既有 `test_tikhub_response_shape_logging_omits_payload_values` 覆盖）。
+- [x] 桌面打包产物包含所需资产（或首次获取流程验证通过）；`pytest` 新增/相关测试通过。`stage-app-bundle-copy.ps1` 复制整个 `static/`（含 `static/wechat-decrypt/worker.html`）；新增 `desktop/scripts/verify-wechat-decrypt-assets.py` 并在 `build-release.ps1` / `build-release-fast.ps1` 构建期强制校验（缺 worker、worker 关键标记缺失或误打包 WASM 二进制即失败）；`tests/test_wechat_channels_desktop_packaging.py` 实际执行 staging 脚本并验证冻结布局下首次下载写入 `DATA_DIR/wechat-decrypt`。本次未重跑完整 NSIS 安装包构建。相关测试 85 passed + 1 skipped（sidecar 门控默认 skip，带 `AINEWS_SIDECAR_TEST_URL` 单跑通过）。
+- [x] `.env.example` 与 `docs/wechat-channels-download.md` 更新（补充 M3 验证命令与桌面打包核对说明）。
 
 ## 实施分解
 
@@ -321,7 +321,7 @@ def get_keystream_mode() -> str:
 | M0 前置（✅ 部分完成，2026-12-25） | 确认资产来源=方案 B；Playwright route fulfill + `WxIsaac64` 接口 spike（`scripts/spike_wasm_keystream.py`，全部通过）；固化 keystream 基线 sha256；工作区提交策略待确认 | 资产/线程/route fulfill 阻塞项清零；仅剩提交策略待确认 |
 | M1 核心可用（✅ 完成，2026-12-25） | 落地 `static/wechat-decrypt/worker.html` + README；实现 `keystream.py`（首次 CDN 下载 + sha256 钉死、专属线程执行器/代际隔离、模式分发、严格长度、JS/总超时、catch-all 路由 abort、状态诊断）+ `errors.py`；改造 `decrypt.py`/`service.py`/路由；新增 28 单测 + 2 真实集成测试（`AINEWS_REQUIRE_WASM_TESTS=1` 通过）、fixture 与 README | 官方样本真实解密通过；code review P0/P1 已修复 |
 | M2 雷达闭环（✅ 完成，2026-12-25） | 错误分类映射到 run；原子缓存写入与一致性校验；缓存清理；`keystream` 状态暴露到 `/providers` 与设置弹窗；前端文案；配置/文档 | 下载/重下/错误提示完整 |
-| M3 验证加固 | 端到端与缓存/清理测试；桌面构建产物核对；日志脱敏复查；code review | 达到 DoD |
+| M3 验证加固（✅ 完成，2026-12-25） | 雷达下载端到端测试（fake TikHub + 本地 mock media + 固定 keystream，覆盖 API→worker→signed 文件→缓存命中与日志/DB/缓存脱敏）；真实 sidecar 回归（上游 `api-service` v2.1.0 实测 + `@pytest.mark.sidecar_integration` 门控测试）；桌面打包校验（`verify-wechat-decrypt-assets.py` 接入构建脚本 + staging/冻结布局测试）；日志脱敏复查与补充测试；code review | 85 passed（+ sidecar 门控单跑通过）；仅剩真实 TikHub Key 点击下载的人工验收 |
 
 ## 风险与待确认
 

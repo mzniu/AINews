@@ -223,21 +223,22 @@ def test_runner_executes_in_one_dedicated_worker_thread(monkeypatch):
     monkeypatch.setattr(keystream, "_WasmSession", FakeSession)
     runner = _WasmKeystreamRunner()
     caller_ids: list[int] = []
+    try:
+        def caller() -> None:
+            caller_ids.append(threading.get_ident())
+            assert runner.generate("key") == FULL_KEYSTREAM
 
-    def caller() -> None:
-        caller_ids.append(threading.get_ident())
-        assert runner.generate("key") == FULL_KEYSTREAM
+        threads = [threading.Thread(target=caller) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
 
-    threads = [threading.Thread(target=caller) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=10)
-
-    assert len(worker_ids) == 2
-    assert len(set(worker_ids)) == 1
-    assert worker_ids[0] not in caller_ids
-    runner.shutdown()
+        assert len(worker_ids) == 2
+        assert len(set(worker_ids)) == 1
+        assert worker_ids[0] not in caller_ids
+    finally:
+        runner.shutdown()
 
 
 def test_runner_recovers_after_timeout_in_new_generation(monkeypatch):
@@ -458,11 +459,13 @@ def test_resolve_route_maps_keystream_unavailable_to_503(monkeypatch):
     app = FastAPI()
     app.include_router(module.router)
     client = TestClient(app)
-    resp = client.get(
-        "/api/wechat-channels/resolve",
-        params={"url": "https://weixin.qq.com/sph/AbCdEf", "key": "test-service-key"},
-    )
-    download_settings.get_service_api_keys.cache_clear()
+    try:
+        resp = client.get(
+            "/api/wechat-channels/resolve",
+            params={"url": "https://weixin.qq.com/sph/AbCdEf", "key": "test-service-key"},
+        )
+    finally:
+        download_settings.get_service_api_keys.cache_clear()
     assert resp.status_code == 503
     assert "本地解密组件不可用" in resp.json()["detail"]
 
@@ -559,3 +562,23 @@ def test_decrypt_preserves_tail_beyond_keystream(monkeypatch, wasm_environment):
     assert decrypted[4:8] == b"ftyp"
     assert len(decrypted) == len(payload)
     assert decrypted[-len(tail):] == tail
+
+
+@pytest.mark.sidecar_integration
+def test_real_sidecar_mode_matches_baseline_and_decrypts_sample(monkeypatch):
+    sidecar_url = (os.getenv("AINEWS_SIDECAR_TEST_URL") or "").strip()
+    if not sidecar_url:
+        pytest.skip("set AINEWS_SIDECAR_TEST_URL to run the real sidecar regression")
+    monkeypatch.setenv("WECHAT_CHANNELS_KEYSTREAM_MODE", "sidecar")
+    monkeypatch.setenv("WECHAT_CHANNELS_KEYSTREAM_API_URL", sidecar_url)
+    assert get_effective_keystream_mode() == "sidecar"
+
+    stream = get_keystream(DECODE_KEY)
+    assert len(stream) == KEYSTREAM_SIZE
+    assert hashlib.sha256(stream).hexdigest() == KEYSTREAM_BASELINE_SHA256
+
+    from services.wechat_channels_download.decrypt import decrypt_wechat_channels_video
+
+    decrypted = decrypt_wechat_channels_video(FIXTURE.read_bytes(), DECODE_KEY)
+    assert decrypted[4:8] == b"ftyp"
+    assert decrypted[:32].hex() == "000000206674797069736f6d0000020069736f6d69736f32617663316d703431"
