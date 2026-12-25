@@ -99,16 +99,56 @@ def update_profile(session: Session, profile_id: str, payload: dict) -> Presente
     if profile is None:
         raise ValueError("方案不存在")
     before = tuple(getattr(profile, name) for name in _AUDITION_FIELDS)
+    voice_before = tuple(getattr(profile, name) for name in ("voice_kind", "reference_audio_path", "preset_voice_id"))
+    avatar_before = tuple(getattr(profile, name) for name in (
+        "avatar_kind",
+        "avatar_path",
+        "engine",
+        "resolved_engine",
+        "mode",
+        "use_super_resolution",
+        "use_action_generalization",
+        "batch_size",
+    ))
     _assign_profile(profile, payload)
     after = tuple(getattr(profile, name) for name in _AUDITION_FIELDS)
+    voice_changed = voice_before != tuple(
+        getattr(profile, name) for name in ("voice_kind", "reference_audio_path", "preset_voice_id")
+    )
+    avatar_changed = avatar_before != tuple(getattr(profile, name) for name in (
+        "avatar_kind",
+        "avatar_path",
+        "engine",
+        "resolved_engine",
+        "mode",
+        "use_super_resolution",
+        "use_action_generalization",
+        "batch_size",
+    ))
     if before != after:
         profile.test_status = "untested"
         profile.resolved_engine = ""
         profile.sample_audio_path = ""
         profile.sample_video_path = ""
         profile.error = ""
+    if voice_changed or avatar_changed:
+        _invalidate_profile_jobs(session, profile_id, voice=voice_changed, avatar=avatar_changed)
     session.flush()
     return profile
+
+
+def _invalidate_profile_jobs(session: Session, profile_id: str, *, voice: bool, avatar: bool) -> None:
+    from services.premium_video.jobs import invalidate_all_audio, invalidate_avatar_products
+    from src.db.models.premium_video import PremiumVideoJob
+
+    jobs = session.query(PremiumVideoJob).filter_by(profile_id=profile_id).all()
+    for job in jobs:
+        if voice:
+            invalidate_all_audio(job)
+            if job.stage != "plan":
+                job.stage = "narration"
+        elif avatar:
+            invalidate_avatar_products(job)
 
 
 def delete_profile(session: Session, profile_id: str) -> None:
@@ -123,6 +163,8 @@ def delete_profile(session: Session, profile_id: str) -> None:
     if profile is None:
         raise ValueError("方案不存在")
     jobs = session.query(PremiumVideoJob).filter_by(profile_id=profile_id).all()
+    from services.premium_video.jobs import invalidate_all_audio, update_plan
+
     for job in jobs:
         job.profile_id = None
         try:
@@ -131,7 +173,11 @@ def delete_profile(session: Session, profile_id: str) -> None:
             plan = {}
         if isinstance(plan, dict) and plan.get("profile_id") == profile_id:
             plan["profile_id"] = ""
-            job.plan_json = json.dumps(plan, ensure_ascii=False)
+            update_plan(job, plan)
+        else:
+            invalidate_all_audio(job)
+            if job.stage != "plan":
+                job.stage = "narration"
         session.add(job)
     session.delete(profile)
     session.flush()

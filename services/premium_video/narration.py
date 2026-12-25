@@ -126,8 +126,21 @@ def apply_narration(session: Session, job: PremiumVideoJob) -> None:
     rows = synthesize_lines(
         plan.get("lines") or [], profile, **production_backends(rate=edge_rate_for_plan(plan))
     )
-    job.timeline_json = json.dumps({"lines": rows}, ensure_ascii=False)
+    from services.premium_video.jobs import narration_input_signature, plan_signature
+
+    job.timeline_json = json.dumps(
+        {
+            "lines": rows,
+            "plan_sig": plan_signature(plan),
+            "narration_sig": narration_input_signature(plan),
+        },
+        ensure_ascii=False,
+    )
     errors = [row["error"] for row in rows if row.get("error")]
     if errors:
         job.stage = "narration"
         job.error = "；".join(errors)
+        return
+    from services.premium_video.plan_provenance import attach_narration_to_job_plan
+
+    attach_narration_to_job_plan(session, job)

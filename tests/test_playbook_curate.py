@@ -74,6 +74,23 @@ def test_audit_rejects_relative_escape(tmp_path):
     assert audit_tool_paths(line + "\n", [workspace]) == ["..\\..\\Windows\\System32"]
 
 
+def test_audit_ignores_typescript_imports_inside_a_read_file(tmp_path):
+    workspace = tmp_path / "job"
+    workspace.mkdir()
+    text = "import {fonts} from '../lib/fonts'; import {motion} from '../lib/classicMotion';"
+    line = json.dumps({"type": "tool/result", "data": {"message": {"content": [{"text": text}]}}})
+    assert audit_tool_paths(line + "\n", [workspace]) == []
+
+
+def test_audit_rejects_forward_slash_escape_when_the_file_exists(tmp_path):
+    workspace = tmp_path / "job"
+    workspace.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("nope", encoding="utf-8")
+    line = _tool_line(path="../secret.txt")
+    assert audit_tool_paths(line + "\n", [workspace]) == ["../secret.txt"]
+
+
 def test_audit_ignores_assistant_reasoning_paths(tmp_path):
     workspace = tmp_path / "job"
     workspace.mkdir()

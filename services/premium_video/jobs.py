@@ -7,9 +7,12 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from services.premium_video.materials import build_story_pack
-from services.premium_video.plan import validate_plan
+from services.premium_video.plan import (
+    DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE, PRODUCTION_MODES,
+    validate_plan, with_full_digital_presenter,
+)
 from src.db.models.ingestion import IngestedArticle
-from src.db.models.premium_video import PresenterProfile, PremiumVideoJob
+from src.db.models.premium_video import PremiumVideoJob
 
 
 STATUS_LABEL = {
@@ -24,6 +27,7 @@ STAGE_LABEL = {
     "avatar": "数字人",
     "render": "成片",
 }
+NARRATION_GAP_SECONDS = 0.2
 
 
 def touch(job: PremiumVideoJob) -> None:
@@ -44,19 +48,42 @@ def list_agent_works(session: Session) -> list[dict]:
             "stage": job.stage,
             "stage_label": STAGE_LABEL.get(job.stage, job.stage),
             "mode": job.mode or "execute",
+            "production_mode": production_mode_for_job(job),
             "entry_article_id": job.entry_article_id,
         })
     return works
 
 
+def plan_signature(plan: dict) -> str:
+    lines = plan.get("lines") if isinstance(plan.get("lines"), list) else []
+    payload = []
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        payload.append({
+            "id": str(line.get("id") or ""),
+            "text": str(line.get("text") or ""),
+            "on_camera": bool(line.get("on_camera")),
+        })
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+def narration_matches_plan(job: PremiumVideoJob) -> bool:
+    timeline = _timeline(job)
+    current = narration_input_signature(_load_json(job.plan_json))
+    stored = str(timeline.get("narration_sig") or "")
+    if stored:
+        return stored == current
+    signature = str(timeline.get("plan_sig") or "")
+    if not signature:
+        return False
+    return signature == plan_signature(_load_json(job.plan_json))
+
+
 def narration_total_sec(durations: list[float]) -> float:
     if not durations:
         return 0.0
-    return float(sum(durations) + 0.2 * (len(durations) - 1))
-
-
-def duration_ok(total: float) -> bool:
-    return 30.0 <= float(total) <= 60.0
+    return float(sum(durations) + NARRATION_GAP_SECONDS * (len(durations) - 1))
 
 
 def _load_json(raw: str | None) -> dict:
@@ -67,12 +94,200 @@ def _load_json(raw: str | None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def production_mode_for_job(job: PremiumVideoJob) -> str:
+    mode = str(_load_json(job.plan_json).get("production_mode") or DEFAULT_PRODUCTION_MODE)
+    return mode if mode in PRODUCTION_MODES else DEFAULT_PRODUCTION_MODE
+
+
 def _timeline(job: PremiumVideoJob) -> dict:
-    data = _load_json(job.timeline_json)
+    data = _load_json(getattr(job, "timeline_json", None))
     lines = data.get("lines")
     if not isinstance(lines, list):
         data["lines"] = []
     return data
+
+
+def _stable_signature(value) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def narration_input_signature(plan: dict) -> str:
+    lines = plan.get("lines") if isinstance(plan.get("lines"), list) else []
+    payload = {
+        "profile_id": str(plan.get("profile_id") or ""),
+        "lines": [
+            {"id": str(line.get("id") or ""), "text": str(line.get("text") or "")}
+            for line in lines
+            if isinstance(line, dict)
+        ],
+    }
+    from services.premium_video.channels_plan import channels_target
+
+    payload["channels_rate"] = bool(channels_target(plan))
+    return _stable_signature(payload)
+
+
+def _avatar_input_signature(plan: dict) -> str:
+    lines = plan.get("lines") if isinstance(plan.get("lines"), list) else []
+    return _stable_signature({
+        "mode": plan.get("production_mode") or DEFAULT_PRODUCTION_MODE,
+        "profile_id": str(plan.get("profile_id") or ""),
+        "lines": [
+            {"id": str(line.get("id") or ""), "on_camera": bool(line.get("on_camera"))}
+            for line in lines
+            if isinstance(line, dict)
+        ],
+    })
+
+
+def _render_input_signature(plan: dict) -> str:
+    ignored = {
+        "provenance",
+        "review_passes",
+        "content_studio",
+        "publish_copy",
+        "podcast",
+        "playbook",
+        "viral_copy",
+        "viral_copy_draft",
+    }
+    inputs = {key: value for key, value in plan.items() if key not in ignored}
+    return _stable_signature(inputs)
+
+
+def _selected_material_signature(plan: dict, materials: dict) -> str:
+    lines = plan.get("lines") if isinstance(plan.get("lines"), list) else []
+    image_ids = {
+        str(image_id)
+        for line in lines
+        if isinstance(line, dict)
+        for image_id in (
+            line.get("evidence_asset_id"),
+            (line.get("visual") or {}).get("image_id") if isinstance(line.get("visual"), dict) else "",
+        )
+        if image_id
+    }
+    article_ids = {
+        str(line.get("source_article_id"))
+        for line in lines
+        if isinstance(line, dict) and line.get("source_article_id")
+    }
+    image_rows = {
+        str(row.get("id") or ""): row
+        for row in materials.get("images") or []
+        if isinstance(row, dict)
+    }
+    article_rows = {
+        str(row.get("id") or ""): row
+        for row in materials.get("articles") or []
+        if isinstance(row, dict)
+    }
+    return _stable_signature({
+        "images": [
+            {
+                "id": image_id,
+                "path": image_rows.get(image_id, {}).get("local_path") or image_rows.get(image_id, {}).get("path") or "",
+                "clean": image_rows.get(image_id, {}).get("clean") or {},
+                "source_title": image_rows.get(image_id, {}).get("source_title") or image_rows.get(image_id, {}).get("title") or "",
+                "source_url": image_rows.get(image_id, {}).get("source_url") or "",
+                "width": image_rows.get(image_id, {}).get("width"),
+                "height": image_rows.get(image_id, {}).get("height"),
+            }
+            for image_id in sorted(image_ids)
+        ],
+        "articles": [
+            {
+                "id": article_id,
+                "title": article_rows.get(article_id, {}).get("title") or "",
+                "source_url": article_rows.get(article_id, {}).get("source_url") or "",
+            }
+            for article_id in sorted(article_ids)
+        ],
+    })
+
+
+def _invalidate_render(job: PremiumVideoJob) -> None:
+    job.video_path = ""
+    job.qa_json = ""
+    if getattr(job, "status", "active") != "abandoned":
+        job.status = "active"
+
+
+def invalidate_avatar_products(job: PremiumVideoJob, plan: dict | None = None) -> None:
+    timeline = _timeline(job)
+    timeline.pop("avatar", None)
+    for line in timeline["lines"]:
+        if isinstance(line, dict):
+            line["avatar_path"] = ""
+            line.pop("avatar_error", None)
+    _save_timeline(job, timeline)
+    _invalidate_render(job)
+    plan = plan if isinstance(plan, dict) else _load_json(job.plan_json)
+    if job.stage in {"avatar", "render"} and (
+        plan.get("production_mode") == DIGITAL_HUMAN_NEWS_MODE
+        or any(bool(line.get("on_camera")) for line in plan.get("lines") or [] if isinstance(line, dict))
+    ):
+        job.stage = "avatar"
+
+
+def invalidate_plan_products(job: PremiumVideoJob, previous: dict, updated: dict) -> None:
+    """Invalidate only products whose recorded plan inputs have changed."""
+    narration_changed = narration_input_signature(previous) != narration_input_signature(updated)
+    avatar_changed = _avatar_input_signature(previous) != _avatar_input_signature(updated)
+    render_changed = _render_input_signature(previous) != _render_input_signature(updated)
+    if not (narration_changed or avatar_changed or render_changed):
+        return
+
+    timeline_before = _timeline(job)
+    has_spoken_products = any(
+        isinstance(line, dict) and (line.get("audio_path") or line.get("avatar_path"))
+        for line in timeline_before["lines"]
+    )
+    has_render_products = bool(getattr(job, "video_path", "") or getattr(job, "qa_json", ""))
+    if not has_spoken_products and not has_render_products:
+        return
+
+    if narration_changed:
+        invalidate_all_audio(job)
+        if job.stage != "plan":
+            job.stage = "narration"
+        return
+    elif avatar_changed:
+        invalidate_avatar_products(job, updated)
+    elif render_changed:
+        _invalidate_render(job)
+
+    timeline = _timeline(job)
+    if timeline.get("narration_sig"):
+        timeline["narration_sig"] = narration_input_signature(updated)
+        _save_timeline(job, timeline)
+    elif timeline.get("plan_sig") == plan_signature(previous):
+        timeline["plan_sig"] = plan_signature(updated)
+        _save_timeline(job, timeline)
+
+
+def update_plan(job: PremiumVideoJob, plan: dict) -> None:
+    plan = with_full_digital_presenter(plan)
+    previous = _load_json(job.plan_json)
+    invalidate_plan_products(job, previous, plan)
+    job.plan_json = json.dumps(plan, ensure_ascii=False)
+
+
+def invalidate_material_products(job: PremiumVideoJob, previous: dict, updated: dict) -> None:
+    plan = _load_json(getattr(job, "plan_json", None))
+    if _selected_material_signature(plan, previous) == _selected_material_signature(plan, updated):
+        return
+    if any(
+        isinstance(line, dict) and (line.get("audio_path") or line.get("avatar_path"))
+        for line in _timeline(job)["lines"]
+    ) or getattr(job, "video_path", "") or getattr(job, "qa_json", ""):
+        _invalidate_render(job)
+
+
+def update_materials(job: PremiumVideoJob, materials: dict) -> None:
+    previous = _load_json(getattr(job, "materials_json", None))
+    invalidate_material_products(job, previous, materials)
+    job.materials_json = json.dumps(materials, ensure_ascii=False)
 
 
 def _save_timeline(job: PremiumVideoJob, data: dict) -> None:
@@ -83,23 +298,29 @@ def invalidate_line(job: PremiumVideoJob, line_id: str) -> None:
     data = _timeline(job)
     for line in data["lines"]:
         if line.get("id") == line_id:
+            data.pop("avatar", None)
             line["audio_path"] = ""
+            line["duration"] = 0
             line["words"] = []
             line["avatar_path"] = ""
     _save_timeline(job, data)
+    _invalidate_render(job)
 
 
 def invalidate_all_audio(job: PremiumVideoJob) -> None:
     data = _timeline(job)
+    data.pop("avatar", None)
     for line in data["lines"]:
         line["audio_path"] = ""
+        line["duration"] = 0
         line["words"] = []
         line["avatar_path"] = ""
-    job.video_path = ""
+        line.pop("avatar_error", None)
+    _invalidate_render(job)
     _save_timeline(job, data)
 
 
-def _loaded_text(materials: dict) -> dict[str, str]:
+def loaded_article_text(materials: dict) -> dict[str, str]:
     loaded = {
         row["id"]: row.get("text") or ""
         for row in materials.get("articles") or []
@@ -113,40 +334,55 @@ def _loaded_text(materials: dict) -> dict[str, str]:
 
 
 def agree(session: Session, job: PremiumVideoJob) -> PremiumVideoJob:
-    plan = _load_json(job.plan_json)
+    previous_plan = _load_json(job.plan_json)
+    plan = with_full_digital_presenter(previous_plan)
     materials = _load_json(job.materials_json)
-    passed = {
-        row.id
-        for row in session.query(PresenterProfile).filter_by(test_status="passed").all()
-    }
+    from services.premium_video.profiles import split_passed_profiles
+
+    avatar_ids, voice_ids = split_passed_profiles(session)
     errors = validate_plan(
         plan,
-        loaded_article_text=_loaded_text(materials),
+        loaded_article_text=loaded_article_text(materials),
         image_ids={row["id"] for row in materials.get("images") or [] if isinstance(row, dict) and row.get("id")},
-        passed_profile_ids=passed,
+        passed_profile_ids=avatar_ids,
+        voice_only_profile_ids=voice_ids,
     )
     if errors:
         job.error = "；".join(errors)
         return job
+    if plan != previous_plan:
+        update_plan(job, plan)
     job.error = ""
     if job.profile_id != (plan.get("profile_id") or None):
         job.profile_id = plan.get("profile_id") or None
     if job.stage == "plan":
         job.stage = "narration"
         return job
+    if job.stage in {"narration", "avatar", "render"} and not narration_matches_plan(job):
+        job.stage = "narration"
+        return job
     if job.stage == "narration":
-        durations = [float(line.get("duration") or 0) for line in _timeline(job)["lines"]]
-        if not duration_ok(narration_total_sec(durations)):
-            return job
         on_camera = any(bool(line.get("on_camera")) for line in plan.get("lines") or [])
         job.stage = "avatar" if on_camera else "render"
         return job
+    if plan.get("production_mode") == DIGITAL_HUMAN_NEWS_MODE:
+        from services.premium_video.avatar import continuous_avatar_ready
+
+        if not continuous_avatar_ready(job):
+            job.stage = "avatar"
+            return job
     if job.stage == "avatar":
         job.stage = "render"
     return job
 
 
-def open_or_create(session: Session, entry_article_id: str) -> PremiumVideoJob:
+def open_or_create(
+    session: Session,
+    entry_article_id: str,
+    production_mode: str = DEFAULT_PRODUCTION_MODE,
+) -> PremiumVideoJob:
+    if production_mode not in PRODUCTION_MODES:
+        raise ValueError("生产模式标识无效")
     article = session.get(IngestedArticle, entry_article_id)
     if article is None:
         raise ValueError("稿件不存在")
@@ -158,16 +394,16 @@ def open_or_create(session: Session, entry_article_id: str) -> PremiumVideoJob:
             PremiumVideoJob.entry_article_id == article.id,
             PremiumVideoJob.story_id.is_(None),
         )
-    existing = query.order_by(PremiumVideoJob.created_at.desc()).first()
-    if existing is not None:
-        return existing
+    for existing in query.order_by(PremiumVideoJob.created_at.desc()).all():
+        if production_mode_for_job(existing) == production_mode:
+            return existing
     pack = build_story_pack(session, article.id)
     job = PremiumVideoJob(
         story_id=article.story_id,
         entry_article_id=article.id,
         stage="plan",
         status="active",
-        plan_json="{}",
+        plan_json=json.dumps({"production_mode": production_mode}, ensure_ascii=False),
         materials_json=json.dumps(pack, ensure_ascii=False),
         mode="execute",
     )
@@ -177,22 +413,46 @@ def open_or_create(session: Session, entry_article_id: str) -> PremiumVideoJob:
     return job
 
 
-def save_plan(session: Session, job: PremiumVideoJob, lines: list, profile_id: str) -> list[str]:
+def save_plan(
+    session: Session,
+    job: PremiumVideoJob,
+    lines: list,
+    profile_id: str,
+    template_id: str | None = None,
+    title_lines: list[str] | None = None,
+) -> list[str]:
     from services.premium_video.profiles import split_passed_profiles
 
     materials = _load_json(job.materials_json)
-    plan = {"profile_id": profile_id or None, "lines": lines}
+    existing = _load_json(job.plan_json)
+    plan = dict(existing) if isinstance(existing, dict) else {}
+    plan["profile_id"] = profile_id or None
+    from services.premium_video.text_encoding import repair_plan_text
+
+    plan["lines"] = repair_plan_text(lines)
+    if title_lines is not None:
+        plan["title_lines"] = [str(value).strip() for value in title_lines if str(value).strip()]
+    if template_id is not None:
+        plan["template_id"] = template_id
+    plan = repair_plan_text(plan)
+    from services.premium_video.plan_provenance import apply_provenance_to_plan
+
+    plan = apply_provenance_to_plan(plan)
+    if plan.get("production_mode") == DIGITAL_HUMAN_NEWS_MODE:
+        from services.premium_video.bgm import choose_digital_news_bgm
+
+        plan["bgm"] = choose_digital_news_bgm(job, plan, materials)
     avatar_ids, voice_ids = split_passed_profiles(session)
     errors = validate_plan(
         plan,
-        loaded_article_text=_loaded_text(materials),
+        loaded_article_text=loaded_article_text(materials),
         image_ids={row["id"] for row in materials.get("images") or [] if isinstance(row, dict) and row.get("id")},
         passed_profile_ids=avatar_ids,
         voice_only_profile_ids=voice_ids,
     )
     if errors:
         return errors
-    job.plan_json = json.dumps(plan, ensure_ascii=False)
+    update_plan(job, plan)
     job.profile_id = profile_id or None
     job.error = ""
     touch(job)

@@ -45,7 +45,10 @@ def test_default_title_prompt_forbids_hype_and_requires_facts(tmp_path, monkeypa
     assert "必须以感叹词开头" not in blob
     assert json_main_line1_hint()
     assert "12" in json_main_line1_hint() and "16" in json_main_line1_hint()
-    assert "网友：" not in json_main_line2_hint()
+    assert "网友：" in json_main_line2_hint()
+    assert "外行看" in prompts["content_formula"]
+    assert "voiceover_script" in prompts["system_role"]
+    assert "标题结构与口吻遵守" not in prompts["stage2_head"]
     assert "人物钩子" in prompts["main_line1_patterns"] or "AI" in prompts["main_line1_patterns"]
     assert json_short_title_hint()
     assert "16" in json_short_title_hint()
@@ -69,6 +72,9 @@ def test_methodology_prompt_uses_constitution_only(tmp_path, monkeypatch):
     assert "必须以感叹词开头" not in prompt
     assert "100-130 字" in prompt
     assert "网友锐评" not in prompt
+    assert "网友：" in prompt
+    assert "外行看" in prompt
+    assert "标题结构与口吻遵守" not in prompt
     assert "12-16" in prompt or "12～16" in prompt
     assert "小牛说" in prompt
     assert "不要以「小牛说」开头" in prompt or "不要以「小牛说：" in prompt
@@ -196,6 +202,40 @@ def test_default_yaml_exposes_constitution_keys(tmp_path, monkeypatch):
     assert "{vmax}" in prompts["stage2_after_summary"]
     assert prompts["comment_reply_patterns"]
     assert "小牛" in prompts["comment_reply_patterns"]
+
+
+def test_save_allows_empty_playbook_owned_blocks(tmp_path, monkeypatch):
+    _patch_paths(
+        tmp_path,
+        monkeypatch,
+        base={
+            "version": 3,
+            "title": {
+                "system_role": "默认角色",
+                "content_formula": "默认公式",
+                "main_line1_patterns": "默认主标题规则",
+                "stage2_main_line1": "1. 默认字段",
+                "methodology_core": "",
+                "six_techniques_note": "",
+                "main_line2_patterns": "",
+                "subtitle_patterns": "",
+            }
+        },
+    )
+    saved = save_title_prompts(
+        {
+            "system_role": "改过的角色",
+            "methodology_core": "",
+            "six_techniques_note": "   ",
+            "main_line2_patterns": "",
+            "subtitle_patterns": "",
+            "traffic_hook_patterns": "",
+            "praise_tag_candidates": "",
+            "netizen_comment_examples": "",
+        }
+    )
+    assert saved["system_role"] == "改过的角色"
+    assert saved["methodology_core"] == ""
 
 
 def test_save_new_methodology_key_appears_in_prompt(tmp_path, monkeypatch):

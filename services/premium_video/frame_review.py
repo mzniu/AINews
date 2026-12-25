@@ -384,7 +384,9 @@ def review_frames(
         })
     passes = int(plan.get("review_passes") or 0) + 1
     plan["review_passes"] = passes
-    job.plan_json = json.dumps(plan, ensure_ascii=False)
+    from services.premium_video.jobs import update_plan
+
+    update_plan(job, plan)
     (folder / "index.json").write_text(json.dumps(frames, ensure_ascii=False, indent=2), encoding="utf-8")
     problems = [
         f"{row['chapter'] or row['line_id']}：{row['problem']}"

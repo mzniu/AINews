@@ -11,6 +11,7 @@ from services.premium_video.jobs import (
     list_finished,
     narration_total_sec,
     open_or_create,
+    plan_signature,
 )
 from src.db.engine import Base
 from src.db.models.ingestion import IngestedArticle, IngestionSource, Story, StoryArticle
@@ -74,17 +75,17 @@ def _job(session) -> PremiumVideoJob:
     return job
 
 
-def test_duration_gate_blocks_avatar_stage(session):
+def test_narration_advances_at_any_length(session):
     assert narration_total_sec([10, 10]) == 20.2
     job = _job(session)
     job.timeline_json = json.dumps({
+        "plan_sig": plan_signature(json.loads(job.plan_json)),
         "lines": [
-            {"id": "l1", "duration": 10, "audio_path": "/l1.wav"},
-            {"id": "l2", "duration": 10, "audio_path": "/l2.wav"},
+            {"id": "l1", "duration": 90, "audio_path": "/l1.wav"},
         ]
     })
     agree(session, job)
-    assert job.stage == "narration"
+    assert job.stage == "render"
 
 
 def test_edit_line_drops_only_that_line(session):
@@ -99,7 +100,10 @@ def test_edit_line_drops_only_that_line(session):
 def test_qualified_narration_without_camera_goes_to_render(session):
     assert narration_total_sec([30]) == 30
     job = _job(session)
-    job.timeline_json = json.dumps({"lines": [{"id": "l1", "duration": 30, "audio_path": "/l1.wav"}]})
+    job.timeline_json = json.dumps({
+        "plan_sig": plan_signature(json.loads(job.plan_json)),
+        "lines": [{"id": "l1", "duration": 30, "audio_path": "/l1.wav"}],
+    })
     agree(session, job)
     assert job.stage == "render"
 
@@ -230,3 +234,167 @@ def test_save_plan_rejects_a_number_missing_from_the_article(session):
     }], "")
     assert saved == []
     assert "500亿" in job.plan_json
+
+
+def test_visual_plan_edit_invalidates_only_render_and_quality_result(session):
+    from services.premium_video.jobs import save_plan
+
+    job = _job(session)
+    plan = json.loads(job.plan_json)
+    job.stage = "render"
+    job.video_path = "/existing.mp4"
+    job.qa_json = '{"ok":true}'
+    job.timeline_json = json.dumps({
+        "plan_sig": plan_signature(plan),
+        "lines": [{"id": "l1", "duration": 10, "audio_path": "/voice.mp3"}],
+    })
+    line = dict(plan["lines"][0])
+    line["visual"] = {"type": "card", "text": "另一张卡片", "value": ""}
+
+    errors = save_plan(session, job, [line], "")
+
+    assert errors == []
+    assert job.stage == "render"
+    assert job.video_path == ""
+    assert job.qa_json == ""
+    assert json.loads(job.timeline_json)["lines"][0]["audio_path"] == "/voice.mp3"
+
+
+def test_script_edit_invalidates_audio_avatar_video_and_quality(session):
+    from services.premium_video.jobs import save_plan
+
+    job = _job(session)
+    plan = json.loads(job.plan_json)
+    job.stage = "render"
+    job.video_path = "/existing.mp4"
+    job.qa_json = '{"ok":true}'
+    job.timeline_json = json.dumps({
+        "plan_sig": plan_signature(plan),
+        "lines": [{"id": "l1", "duration": 10, "audio_path": "/voice.mp3", "avatar_path": "/avatar.mp4"}],
+    })
+    materials = json.loads(job.materials_json)
+    materials["articles"][0]["text"] = "开场白足够做一句，另一个标题已发布。"
+    job.materials_json = json.dumps(materials, ensure_ascii=False)
+    line = dict(plan["lines"][0])
+    line["text"] = "另一个标题已发布"
+    line["visual"] = {"type": "card", "text": "另一个标题已发布", "value": ""}
+
+    errors = save_plan(session, job, [line], "")
+
+    assert errors == []
+    assert job.stage == "narration"
+    assert job.video_path == ""
+    assert job.qa_json == ""
+    saved_timeline = json.loads(job.timeline_json)
+    assert saved_timeline["lines"][0]["audio_path"] == ""
+    assert saved_timeline["lines"][0]["avatar_path"] == ""
+
+
+def test_voice_profile_change_invalidates_audio_avatar_video_and_quality(session):
+    from services.premium_video.jobs import save_plan
+
+    job = _job(session)
+    plan = json.loads(job.plan_json)
+    job.stage = "render"
+    job.video_path = "/existing.mp4"
+    job.qa_json = '{"ok":true}'
+    job.timeline_json = json.dumps({
+        "plan_sig": plan_signature(plan),
+        "lines": [{"id": "l1", "duration": 10, "audio_path": "/voice.mp3", "avatar_path": "/avatar.mp4"}],
+    })
+
+    errors = save_plan(session, job, plan["lines"], "new-profile")
+
+    assert errors == []
+    assert job.stage == "narration"
+    assert job.video_path == ""
+    assert job.qa_json == ""
+    timeline = json.loads(job.timeline_json)
+    assert timeline["lines"][0]["audio_path"] == ""
+    assert timeline["lines"][0]["avatar_path"] == ""
+
+
+def test_review_metadata_update_does_not_invalidate_render(session):
+    from services.premium_video.jobs import update_plan
+
+    job = _job(session)
+    job.stage = "render"
+    job.video_path = "/existing.mp4"
+    job.qa_json = '{"ok":true}'
+    plan = json.loads(job.plan_json)
+    plan["review_passes"] = 1
+
+    update_plan(job, plan)
+
+    assert job.video_path == "/existing.mp4"
+    assert job.qa_json == '{"ok":true}'
+
+
+def test_selected_material_edit_invalidates_render_but_keeps_narration(session):
+    from services.premium_video.jobs import update_materials
+
+    job = _job(session)
+    plan = json.loads(job.plan_json)
+    plan["lines"][0]["evidence_asset_id"] = "image-selected"
+    plan["lines"][0]["visual"] = {"type": "image", "image_id": "image-selected"}
+    job.plan_json = json.dumps(plan)
+    job.materials_json = json.dumps({"images": [{
+        "id": "image-selected", "local_path": "/evidence.png", "clean": {},
+    }]})
+    job.stage = "render"
+    job.video_path = "/existing.mp4"
+    job.qa_json = '{"ok":true}'
+    job.timeline_json = json.dumps({
+        "lines": [{"id": "l1", "audio_path": "/voice.mp3", "avatar_path": "/avatar.mp4"}],
+    })
+
+    update_materials(job, {"images": [{
+        "id": "image-selected", "local_path": "/evidence.png",
+        "clean": {"status": "cleaned", "cleaned_path": "/evidence-clean.png"},
+    }]})
+
+    assert job.stage == "render"
+    assert job.video_path == ""
+    assert job.qa_json == ""
+    line = json.loads(job.timeline_json)["lines"][0]
+    assert line["audio_path"] == "/voice.mp3"
+    assert line["avatar_path"] == "/avatar.mp4"
+
+
+def test_unselected_material_edit_keeps_render(session):
+    from services.premium_video.jobs import update_materials
+
+    job = _job(session)
+    job.stage = "render"
+    job.video_path = "/existing.mp4"
+    job.qa_json = '{"ok":true}'
+    job.materials_json = json.dumps({"images": [{"id": "unused", "local_path": "/old.png"}]})
+
+    update_materials(job, {"images": [{"id": "unused", "local_path": "/new.png"}]})
+
+    assert job.video_path == "/existing.mp4"
+    assert job.qa_json == '{"ok":true}'
+
+
+def test_qa_failed_render_is_retried_even_when_video_file_exists(monkeypatch):
+    from types import SimpleNamespace
+
+    from services.premium_video.advance import advance_after_agree
+
+    job = SimpleNamespace(
+        stage="render",
+        status="qa_failed",
+        video_path="/failed-normalization.mp4",
+        plan_json="{}",
+        timeline_json="{}",
+        error="",
+    )
+    calls = []
+    monkeypatch.setattr(
+        "services.premium_video.advance._load_optional",
+        lambda name: SimpleNamespace(apply_render=lambda _session, _job: calls.append(name)) if name == "qa" else None,
+    )
+
+    advance_after_agree(None, job, "render")
+
+    assert calls == ["qa"]

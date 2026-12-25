@@ -25,8 +25,50 @@ TOOL_NAMES = (
 CONFIRM_WORDS = {"确认", "同意", "出片"}
 
 
-def default_complete(_messages: list) -> str:
-    return json.dumps({"say": "收到", "plan": [], "tool": None}, ensure_ascii=False)
+def default_complete(messages: list) -> str:
+    try:
+        from services.content_generation_service import _build_openai_client
+        from services.model_config.token_usage import complete_chat
+
+        client, model, _base_url, profile = _build_openai_client()
+        response = complete_chat(
+            client,
+            kind="language",
+            profile=profile,
+            task="media_agent",
+            model=model,
+            messages=messages,
+            temperature=0.2,
+        )
+        content = (response.choices[0].message.content or "").strip()
+        if content.startswith("```"):
+            content = content.strip("`")
+            if content.lower().startswith("json"):
+                content = content[4:].strip()
+        if not content:
+            raise RuntimeError("模型没有返回内容")
+        return content
+    except Exception as exc:
+        return json.dumps({"say": f"模型没有接通：{exc}", "plan": [], "tool": None}, ensure_ascii=False)
+
+
+def _model_messages(work: MediaAgentWork, text: str) -> list[dict]:
+    names = "、".join(TOOL_NAMES)
+    system = (
+        "你是口播成片助手。只输出一个 JSON 对象，不要 markdown。"
+        '格式 {"say":"给用户的一句话","plan":[],"tool":null}。'
+        f"执行模式的 tool.name 只能是：{names}。没有动作时 tool 为 null。"
+        "arguments：search_articles 用 q，open_article 用 article_id，search_hot 用 title，"
+        "draft_copy 用 fields 和 overwrite，ask_user 用 question，其余为 {}。"
+        "用户要写或改口播、文案时用 draft_copy。用户要出片时用 start_video，不要声称已经出片。"
+        "用户要找资讯时用 search_articles。计划模式只填 3 到 7 步的 plan，tool 为 null。"
+        "不要只回复收到。"
+    )
+    bound = "已有主素材" if work.article_id else "还没有主素材"
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"模式={work.mode}。{bound}。用户说：{text}"},
+    ]
 
 
 def _edited(work: MediaAgentWork) -> set[str]:
@@ -67,13 +109,15 @@ def _detail(result) -> str:
 def run_turn(session: Session, work: MediaAgentWork, text: str, *, complete, tools) -> list[dict]:
     written: list[MediaAgentMessage] = []
     cleaned = (text or "").strip()
+    if cleaned:
+        written.append(add_message(session, work, "user", cleaned))
     if cleaned in CONFIRM_WORDS and _awaiting(session, work):
         result = enqueue_work_render(session, work)
         body = "已加入出片任务" if result.get("enqueued") else (result.get("reason") or "未能出片")
         written.append(add_message(session, work, "agent", body))
         return [_public(row) for row in written]
 
-    raw = complete([])
+    raw = complete(_model_messages(work, cleaned))
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:

@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from services.viral_ref.ffprobe_util import FfprobeError, probe_video
+from services.viral_ref.motion_cuts import detect_motion_cuts
 from services.viral_ref.settings import load_viral_ref_settings
+from src.utils.paths import path_relative_to_data
 from src.utils.ffmpeg_bin import resolve_ffmpeg_exe
 
 _DEFAULT_SEGMENT_SEC = 3.5
@@ -31,17 +33,20 @@ def _fallback_segment_sec() -> float:
         return _DEFAULT_SEGMENT_SEC
 
 
-def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]]) -> None:
+def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]], *, fps: float = 30.0) -> None:
     cfg = load_viral_ref_settings().get("analyze") or {}
     if not cfg.get("extract_keyframes", True):
         return
     frames_dir = video_path.parent / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
+    fps = max(float(fps or 30.0), 1.0)
+    lead_sec = float(cfg.get("keyframe_lead_frames") or 3.0) / fps
     for seg in segments:
         idx = int(seg.get("index") or 0)
         start = float(seg.get("start_sec") or 0)
         end = float(seg.get("end_sec") or start)
         mid = (start + end) / 2.0
+        ss = max(start, end - lead_sec) if end - start > lead_sec + 0.05 else mid
         out = frames_dir / f"seg_{idx:02d}.jpg"
         cmd = [
             _ffmpeg_bin(),
@@ -49,7 +54,7 @@ def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]]) -> None
             "-loglevel",
             "error",
             "-ss",
-            str(max(0.0, mid)),
+            str(max(0.0, ss)),
             "-i",
             str(video_path),
             "-frames:v",
@@ -62,8 +67,6 @@ def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]]) -> None
         except (OSError, subprocess.TimeoutExpired):
             continue
         if out.is_file():
-            from src.utils.paths import path_relative_to_data
-
             seg["keyframe_rel"] = path_relative_to_data(out)
 
 
@@ -155,24 +158,35 @@ def build_blueprint(video_path: Path) -> dict[str, Any]:
         raise ValueError(str(exc)) from exc
 
     duration = float(meta.get("duration_sec") or 0)
-    cuts = _detect_scene_cuts(video_path, duration)
+    fps = float(meta.get("fps") or 30.0)
+    analyzer = "motion_diff_v1"
+    notes = [
+        "手动上传源片；分镜默认按帧差突变检测（变化量抽帧）。",
+        "role 为启发式标签（hook/body/cta），可在 UI 中编辑。",
+    ]
+
+    cuts = detect_motion_cuts(video_path, duration=duration, fps=fps)
     segments = _segments_from_cuts(duration, cuts)
     if len(segments) < 2:
+        cuts = _detect_scene_cuts(video_path, duration)
+        segments = _segments_from_cuts(duration, cuts)
+        analyzer = "ffmpeg_scene_v1"
+        notes.insert(0, "帧差切分过少，已回退 ffmpeg scene 检测。")
+    if len(segments) < 2:
         segments = _segments_fixed(duration, chunk_sec=_fallback_segment_sec())
+        analyzer = "fixed_chunk_v1"
+        notes.insert(0, "无有效切点，已按固定时长切段。")
 
-    _extract_keyframes(video_path, segments)
+    _extract_keyframes(video_path, segments, fps=fps)
 
     return {
         "version": 1,
-        "analyzer": "ffmpeg_scene_v1",
+        "analyzer": analyzer,
         "duration_sec": round(duration, 3),
         "width": meta.get("width"),
         "height": meta.get("height"),
         "fps": meta.get("fps"),
         "segment_count": len(segments),
         "segments": segments,
-        "notes": [
-            "手动上传源片；未包含 ASR，后续可接 Whisper。",
-            "role 为启发式标签（hook/body/cta），可在 UI 中编辑。",
-        ],
+        "notes": notes,
     }

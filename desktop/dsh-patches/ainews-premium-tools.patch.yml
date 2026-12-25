@@ -1,0 +1,8 @@
+# Overlay for ainews-premium: register native file tools.
+# Do not disable terminal-pwsh or terminal-bash. Those ids are the PTY backends.
+# The shell stays available so the director can list and read task files.
+- insert:
+    - id: ainews-premium-tools
+      name: ./ainews-premium-tools.mjs
+      inject:
+        - tools

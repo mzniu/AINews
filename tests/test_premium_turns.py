@@ -94,6 +94,9 @@ def test_opening_an_article_happens_only_when_the_director_asks(session):
 
     def ignore(workspace: Path):
         assert (workspace / "skills" / "catalog.md").is_file()
+        playbook = workspace / "skills" / "channels_playbook.md"
+        assert playbook.is_file()
+        assert "share_line" in playbook.read_text(encoding="utf-8")
 
     handle_text(session, job, "打开文章 art-9", runner=ignore)
     assert json.loads(job.materials_json)["articles"][1]["loaded"] is False
@@ -126,7 +129,14 @@ def test_path_escape_discards_plan(session):
     outside = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "cmd.exe"
     escaped = {
         "profile_id": "",
-        "lines": [_line("第一句"), {**_line(original), "text": "改短了"}],
+        "lines": [
+            _line("第一句"),
+            {
+                **_line(original),
+                "text": "改短了",
+                "visual": {"type": "image", "image_id": "img-1", "path": str(outside)},
+            },
+        ],
     }
 
     def runner(workspace: Path):
@@ -137,8 +147,46 @@ def test_path_escape_discards_plan(session):
             encoding="utf-8",
         )
 
-    handle_text(session, job, "把第二句改短", runner=runner)
+    message = handle_text(session, job, "把第二句改短", runner=runner)
+    assert "计划里写了工作区外的路径" in message.body
     assert json.loads(job.plan_json)["lines"][1]["text"] == original
+
+
+def test_old_turn_paths_do_not_discard_this_turn(session):
+    plan = {
+        "profile_id": "",
+        "lines": [_line("第一句")],
+    }
+    job = _job(session, plan=plan, materials={
+        "articles": [{"id": "a1", "loaded": True, "text": "第一句"}],
+        "images": [],
+    })
+    outside = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "cmd.exe"
+
+    def runner(workspace: Path):
+        (workspace / "drafts").mkdir(parents=True, exist_ok=True)
+        (workspace / "drafts" / "plan.json").write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        (workspace / "drafts" / "reply.txt").write_text("好，继续。", encoding="utf-8")
+        (workspace / "session.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps(
+                        {"type": "tool/call", "data": {"turn": 1, "arguments": {"path": str(outside)}}},
+                        ensure_ascii=False,
+                    ),
+                    json.dumps(
+                        {"type": "tool/call", "data": {"turn": 2, "arguments": {"command": "Get-Content drafts/reply.txt"}}},
+                        ensure_ascii=False,
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    message = handle_text(session, job, "继续", runner=runner)
+    assert "工作区外" not in message.body
+    assert "好，继续。" in message.body
 
 
 def test_excluding_related_rejects_numbers_only_found_there(session):
@@ -441,7 +489,7 @@ def test_agree_file_advances_out_of_plan(session, monkeypatch):
     assert "已进入配音" in message.body
 
 
-def test_plan_mode_ignores_agree_file(session):
+def test_agree_file_advances_even_if_an_old_plan_mode_is_stored(session, monkeypatch):
     from services.premium_video.turns import handle_text
 
     text = "开场白足够做一句"
@@ -450,13 +498,15 @@ def test_plan_mode_ignores_agree_file(session):
         "images": [],
     })
     job.mode = "plan"
+    monkeypatch.setattr("services.premium_video.advance.advance_after_agree", lambda db, current, previous: "已进入配音")
 
     def runner(workspace):
         (workspace / "drafts" / "agree.json").write_text('{"agree": true}', encoding="utf-8")
 
     message = handle_text(session, job, "同意这一版", runner=runner)
-    assert job.stage == "plan"
-    assert "计划模式不能同意" in message.body
+    assert job.stage == "narration"
+    assert "计划模式不能同意" not in (message.body or "")
+    assert "已进入配音" in message.body
 
 
 def test_missing_dsh_leaves_the_plan(session):
@@ -477,3 +527,42 @@ def test_prompt_source_has_no_render_commands():
     source = Path("services/premium_video/turns.py").read_text(encoding="utf-8")
     for word in ("remotion", "edge-tts", "wav2lip", "musetalk", "echomimic"):
         assert word not in source
+    for name in ("motion_markup.md", "caption_pages.md", "docs_lookup.md"):
+        assert name in source
+        assert (Path("services/premium_video/skills") / name).is_file()
+
+
+def test_image_attached_during_the_turn_is_in_the_pack(session):
+    text = "一句口播没有数字"
+    job = _job(session, plan={"lines": [_line(text)]}, materials={
+        "articles": [{"id": "a1", "loaded": True, "text": text}],
+        "images": [],
+    })
+    other_factory = sessionmaker(bind=session.get_bind())
+
+    def runner(workspace):
+        other = other_factory()
+        try:
+            current = other.get(PremiumVideoJob, job.id)
+            pack = json.loads(current.materials_json)
+            pack["images"] = [{"id": "img-new", "description": "百元美钞"}]
+            current.materials_json = json.dumps(pack, ensure_ascii=False)
+            other.commit()
+        finally:
+            other.close()
+        plan = {
+            "lines": [{
+                "id": "l1",
+                "text": text,
+                "on_camera": False,
+                "source_article_id": "a1",
+                "visual": {"type": "image", "image_id": "img-new", "reason": "画面是百元美钞"},
+            }]
+        }
+        (workspace / "drafts" / "plan.json").write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+
+    message = handle_text(session, job, "去素材库找图", runner=runner)
+    assert "不在素材包里" not in (message.body or "")
+    assert "计划已更新" in (message.body or "")
+    saved = json.loads(job.plan_json)
+    assert saved["lines"][0]["visual"]["image_id"] == "img-new"

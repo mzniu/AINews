@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from services.ingestion.url_utils import canonicalize_url
 from services.premium_video.jobs import open_or_create
+from services.premium_video.plan import DEFAULT_PRODUCTION_MODE
 from src.db.models.ingestion import ArticleImage, IngestedArticle, IngestionSource
 
 PASTE_SOURCE_ID = "media_agent_paste"
@@ -26,7 +27,7 @@ def _ensure_source(session: Session) -> IngestionSource:
     return source
 
 
-def paste_url(session: Session, url: str, *, fetch) -> dict:
+def paste_url(session: Session, url: str, *, fetch, production_mode: str = DEFAULT_PRODUCTION_MODE) -> dict:
     canonical = canonicalize_url(url)
     existing = (
         session.query(IngestedArticle)
@@ -64,7 +65,7 @@ def paste_url(session: Session, url: str, *, fetch) -> dict:
             )
         session.flush()
         created_article = True
-    job = open_or_create(session, existing.id)
+    job = open_or_create(session, existing.id, production_mode=production_mode)
     return {
         "article_id": existing.id,
         "job_id": job.id,

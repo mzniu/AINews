@@ -3,14 +3,20 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from pathlib import Path
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
-from services.premium_video.jobs import agree, list_finished, open_or_create
+from services.premium_video.image_analysis import production_analyze
+from services.premium_video.jobs import agree, list_finished, open_or_create, production_mode_for_job
+from services.premium_video.plan import DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE
 from services.premium_video.plan import validate_plan
-from services.premium_video.turns import handle_text
+from services.premium_video.skills import run_production
+from services.premium_video.turns import handle_text, select_profile
 from src.db.models.ingestion import IngestedArticle
 from src.db.models.premium_video import PresenterProfile, PremiumVideoJob, PremiumVideoMessage
 
@@ -34,19 +40,37 @@ def busy(job_id: str):
 
 class CreateJob(BaseModel):
     article_id: str
+    production_mode: Literal["narrated_cut", "digital_human_news"] = DEFAULT_PRODUCTION_MODE
 
 
 class UserText(BaseModel):
     text: str
 
 
+class DshInvoke(BaseModel):
+    skill: str
+    params: dict = {}
+
+
+class ProfileChoice(BaseModel):
+    profile_id: str = ""
+
+
 class PlanBody(BaseModel):
     profile_id: str = ""
     lines: list[dict]
+    title_lines: list[str] | None = None
+    template_id: str | None = None
+    production_mode: Literal["narrated_cut", "digital_human_news"] | None = None
 
 
 class ModeBody(BaseModel):
     mode: str
+
+
+class OpenPathBody(BaseModel):
+    path: str
+    reveal: bool = False
 
 
 def get_db():
@@ -63,6 +87,18 @@ def get_db():
         db.close()
 
 
+def _plan_json_for_client(raw: str | None) -> str:
+    from services.premium_video.text_encoding import repair_plan_text
+
+    try:
+        plan = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return raw or "{}"
+    if not isinstance(plan, dict):
+        return raw or "{}"
+    return json.dumps(repair_plan_text(plan), ensure_ascii=False)
+
+
 def _job_payload(job: PremiumVideoJob) -> dict:
     return {
         "id": job.id,
@@ -70,7 +106,7 @@ def _job_payload(job: PremiumVideoJob) -> dict:
         "entry_article_id": job.entry_article_id,
         "stage": job.stage,
         "status": job.status,
-        "plan_json": job.plan_json,
+        "plan_json": _plan_json_for_client(job.plan_json),
         "profile_id": job.profile_id,
         "materials_json": job.materials_json,
         "timeline_json": job.timeline_json,
@@ -78,6 +114,7 @@ def _job_payload(job: PremiumVideoJob) -> dict:
         "qa_json": job.qa_json,
         "error": job.error,
         "mode": job.mode or "execute",
+        "production_mode": production_mode_for_job(job),
         "created_at": job.created_at.isoformat() if job.created_at else "",
     }
 
@@ -91,11 +128,11 @@ def _load(raw: str | None) -> dict:
 
 
 def agree_enabled(db, job: PremiumVideoJob) -> bool:
-    if (job.mode or "execute") == "plan":
-        return False
     plan = _load(job.plan_json)
     materials = _load(job.materials_json)
-    passed = {row.id for row in db.query(PresenterProfile).filter_by(test_status="passed").all()}
+    from services.premium_video.profiles import split_passed_profiles
+
+    avatar_ids, voice_ids = split_passed_profiles(db)
     loaded = {
         row["id"]: row.get("text") or ""
         for row in materials.get("articles") or []
@@ -105,7 +142,8 @@ def agree_enabled(db, job: PremiumVideoJob) -> bool:
         plan,
         loaded_article_text=loaded,
         image_ids={row["id"] for row in materials.get("images") or [] if isinstance(row, dict) and row.get("id")},
-        passed_profile_ids=passed,
+        passed_profile_ids=avatar_ids,
+        voice_only_profile_ids=voice_ids,
     )
     return not any("试听已通过" in item for item in errors)
 
@@ -126,9 +164,24 @@ def create_job(payload: CreateJob, db=Depends(get_db)):
     article = db.get(IngestedArticle, payload.article_id)
     if article is None:
         raise HTTPException(status_code=404, detail="稿件不存在")
-    existing = _active_job(db, article.story_id, article.id)
-    job = open_or_create(db, article.id)
-    return {"job_id": job.id, "created": existing is None}
+    existing_query = db.query(PremiumVideoJob).filter(PremiumVideoJob.status == "active")
+    if article.story_id:
+        existing_query = existing_query.filter(PremiumVideoJob.story_id == article.story_id)
+    else:
+        existing_query = existing_query.filter(
+            PremiumVideoJob.entry_article_id == article.id,
+            PremiumVideoJob.story_id.is_(None),
+        )
+    existing = next((
+        row for row in existing_query.order_by(PremiumVideoJob.created_at.desc()).all()
+        if production_mode_for_job(row) == payload.production_mode
+    ), None)
+    job = open_or_create(db, article.id, production_mode=payload.production_mode)
+    return {
+        "job_id": job.id,
+        "created": existing is None,
+        "production_mode": payload.production_mode,
+    }
 
 
 @router.get("")
@@ -148,6 +201,39 @@ def get_works(db=Depends(get_db)):
     return {"works": list_agent_works(db)}
 
 
+class UserSkillBody(BaseModel):
+    name: str
+    body: str
+
+
+@router.get("/agent-skills")
+def get_agent_skills():
+    from services.premium_video.user_skills import list_user_skills
+
+    return {"skills": list_user_skills()}
+
+
+@router.post("/agent-skills")
+def post_agent_skill(payload: UserSkillBody):
+    from services.premium_video.user_skills import save_user_skill
+
+    try:
+        return save_user_skill(payload.name, payload.body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/agent-skills/{slug}")
+def remove_agent_skill(slug: str):
+    from services.premium_video.user_skills import delete_user_skill
+
+    try:
+        delete_user_skill(slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True}
+
+
 @router.put("/{job_id}/plan")
 def put_plan(job_id: str, payload: PlanBody, db=Depends(get_db)):
     from services.premium_video.jobs import save_plan
@@ -155,10 +241,19 @@ def put_plan(job_id: str, payload: PlanBody, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
-    errors = save_plan(db, job, payload.lines, payload.profile_id)
+    if payload.production_mode and payload.production_mode != production_mode_for_job(job):
+        raise HTTPException(status_code=400, detail="不能在已有任务里切换生产模式，请从候选库新建对应模式的任务。")
+    errors = save_plan(
+        db,
+        job,
+        payload.lines,
+        payload.profile_id,
+        payload.template_id,
+        payload.title_lines,
+    )
     if errors:
         raise HTTPException(status_code=400, detail="；".join(errors))
-    return {"plan_json": job.plan_json, "agree_enabled": agree_enabled(db, job)}
+    return {"plan_json": _plan_json_for_client(job.plan_json), "agree_enabled": agree_enabled(db, job)}
 
 
 @router.post("/{job_id}/mode")
@@ -175,25 +270,243 @@ def post_mode(job_id: str, payload: ModeBody, db=Depends(get_db)):
     return {"mode": job.mode, "agree_enabled": agree_enabled(db, job)}
 
 
+@router.get("/{job_id}/director-prompt")
+def get_director_prompt(job_id: str, db=Depends(get_db)):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    from services.premium_video.skills import CATALOG
+    from services.premium_video.dsh_profile import native_tools_available, resolve_director_profile
+    from services.premium_video.turns import director_system_prompt
+
+    return {
+        "system_prompt": director_system_prompt(),
+        "dsh_profile": resolve_director_profile(),
+        "native_tools": native_tools_available(),
+        "skills_catalog": CATALOG,
+        "note": "DSH 通过 DSH_SYSTEM_PROMPT 注入 system_prompt；工作区里还有 schema.md 与 skills/*.md 副本。",
+    }
+
+
+def _persist_plan_encoding(job: PremiumVideoJob, db) -> None:
+    fixed = _plan_json_for_client(job.plan_json)
+    if fixed != (job.plan_json or "{}"):
+        from services.premium_video.jobs import update_plan
+
+        update_plan(job, json.loads(fixed))
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+
+
 @router.get("/{job_id}")
 def get_job(job_id: str, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
+    _persist_plan_encoding(job, db)
     messages = (
         db.query(PremiumVideoMessage)
         .filter_by(job_id=job.id)
         .order_by(PremiumVideoMessage.created_at.asc())
         .all()
     )
+    passed = (
+        db.query(PresenterProfile)
+        .filter_by(test_status="passed")
+        .order_by(PresenterProfile.created_at.desc())
+        .all()
+    )
+    from services.premium_video.qa import publish_cut
+
+    ready = publish_cut(job)
+    payload = _job_payload(job)
+    payload["video_url"] = f"/api/premium-videos/{job.id}/video" if ready else ""
+    plan = _load(job.plan_json)
+    from services.premium_video.cover_brief import sync_content_studio
+    from services.premium_video.publish_copy import publish_copy_for_client
+
+    payload["publish_copy"] = publish_copy_for_client(plan)
+    stored_studio = plan.get("content_studio")
+    if isinstance(stored_studio, dict) and stored_studio.get("title_suggestions"):
+        payload["content_studio"] = stored_studio
+    else:
+        payload["content_studio"] = sync_content_studio(plan, str(job.id), persist=False)
     return {
-        "job": _job_payload(job),
+        "job": payload,
         "agree_enabled": agree_enabled(db, job),
+        "profiles": [
+            {
+                "id": row.id,
+                "name": row.name or "未命名方案",
+                "voice_only": row.avatar_kind == "none",
+            }
+            for row in passed
+        ],
         "messages": [
             {"id": row.id, "role": row.role, "stage": row.stage, "body": row.body, "card_json": row.card_json}
             for row in messages
         ],
     }
+
+
+def _referenced_image_ids(job: PremiumVideoJob) -> set[str]:
+    materials = _load(job.materials_json)
+    plan = _load(job.plan_json)
+    ids = {
+        str(row.get("id"))
+        for row in materials.get("images") or []
+        if isinstance(row, dict) and row.get("id")
+    }
+    for line in plan.get("lines") or []:
+        visual = line.get("visual") if isinstance(line, dict) else None
+        if isinstance(visual, dict) and visual.get("image_id"):
+            ids.add(str(visual["image_id"]))
+    return ids
+
+
+@router.get("/{job_id}/images/{image_id}")
+def get_plan_image(job_id: str, image_id: str, db=Depends(get_db)):
+    from services.premium_video.render_props import _existing_media
+    from src.db.models.ingestion import ArticleImage
+
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None or image_id not in _referenced_image_ids(job):
+        raise HTTPException(status_code=404, detail="配图不存在")
+    row = db.get(ArticleImage, image_id)
+    path = _existing_media(str(getattr(row, "local_path", "") or ""))
+    if not path:
+        raise HTTPException(status_code=404, detail="配图文件不在了")
+    suffix = Path(path).suffix.lower()
+    media = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }.get(suffix, "application/octet-stream")
+    return FileResponse(path, media_type=media)
+
+
+_LINE_MEDIA = {
+    "audio": "audio_path",
+    "avatar": "avatar_path",
+}
+_LINE_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+}
+
+
+def _timeline_line(job: PremiumVideoJob, line_id: str) -> dict | None:
+    for line in _load(job.timeline_json).get("lines") or []:
+        if isinstance(line, dict) and str(line.get("id") or "") == line_id:
+            return line
+    return None
+
+
+@router.get("/{job_id}/lines/{line_id}/{kind}")
+def get_line_media(job_id: str, line_id: str, kind: str, db=Depends(get_db)):
+    field = _LINE_MEDIA.get(kind)
+    if field is None:
+        raise HTTPException(status_code=404, detail="没有这种产物")
+    job = db.get(PremiumVideoJob, job_id)
+    line = _timeline_line(job, line_id) if job is not None else None
+    raw = str((line or {}).get(field) or "").strip()
+    path = Path(raw) if raw else None
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="这一句还没有文件")
+    media = _LINE_TYPES.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media)
+
+
+@router.get("/{job_id}/video")
+def get_video(job_id: str, db=Depends(get_db)):
+    from services.premium_video.qa import publish_cut
+
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    ready = publish_cut(job)
+    if ready is None:
+        raise HTTPException(status_code=404, detail="成片还没有生成")
+    return FileResponse(ready, media_type="video/mp4", filename=f"{job.id}.mp4")
+
+
+@router.get("/{job_id}/avatar")
+def get_continuous_avatar(job_id: str, db=Depends(get_db)):
+    from src.utils.paths import resolve_local_asset_path
+
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None or production_mode_for_job(job) != DIGITAL_HUMAN_NEWS_MODE:
+        raise HTTPException(status_code=404, detail="任务没有全片数字人视频")
+    avatar = _load(job.timeline_json).get("avatar")
+    path = resolve_local_asset_path(avatar.get("path")) if isinstance(avatar, dict) else None
+    if path is None:
+        raise HTTPException(status_code=404, detail="全片数字人还没有生成")
+    return FileResponse(path, media_type="video/mp4")
+
+
+@router.post("/{job_id}/open-path")
+def open_conversation_path(job_id: str, payload: OpenPathBody, db=Depends(get_db)):
+    from services.premium_video.open_path import OpenPathError, launch_conversation_path, resolve_conversation_path
+
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    try:
+        target = resolve_conversation_path(job_id, payload.path)
+        launch_conversation_path(target, reveal=payload.reveal)
+    except OpenPathError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    return {"ok": True}
+
+
+@router.post("/{job_id}/dsh-invoke")
+def dsh_invoke_skill(
+    job_id: str,
+    payload: DshInvoke,
+    db=Depends(get_db),
+    x_premium_dsh_token: str = Header(default="", alias="X-Premium-Dsh-Token"),
+):
+    """Loopback endpoint for ainews-premium DSH tools (active director turn only)."""
+    from services.premium_video.dsh_bridge import active_workspace, invoke_skill_action, verify_bridge_token
+
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    workspace = active_workspace(job_id)
+    if workspace is None:
+        raise HTTPException(status_code=409, detail="导演工作区未激活")
+    if not verify_bridge_token(workspace, x_premium_dsh_token):
+        raise HTTPException(status_code=403, detail="token 无效")
+    if not job_is_busy(job.id):
+        raise HTTPException(status_code=409, detail="仅在本轮导演运行期间可调用")
+    try:
+        result = invoke_skill_action(
+            db,
+            job,
+            skill=(payload.skill or "").strip(),
+            params=payload.params or {},
+            analyze=production_analyze,
+        )
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    return result
+
+
+@router.get("/{job_id}/activity")
+def get_activity(job_id: str):
+    from services.premium_video.activity import activity_label, activity_steps, session_log_tail
+
+    if not job_is_busy(job_id):
+        return {"busy": False, "label": "", "steps": []}
+    log_text = session_log_tail(job_id)
+    label = activity_label(log_text) or "正在思考"
+    return {"busy": True, "label": label, "steps": activity_steps(log_text)}
 
 
 @router.post("/{job_id}/messages")
@@ -204,8 +517,33 @@ def post_message(job_id: str, payload: UserText, db=Depends(get_db)):
     if job_is_busy(job.id):
         raise HTTPException(status_code=409, detail="这一步还在进行")
     with busy(job.id):
-        message = handle_text(db, job, payload.text, runner=run_director)
+        message = handle_text(
+            db,
+            job,
+            payload.text,
+            runner=run_director,
+            analyze=production_analyze,
+            produce=run_production,
+        )
     return {"message": {"role": message.role, "body": message.body, "stage": message.stage}}
+
+
+@router.post("/{job_id}/profile")
+def post_profile(job_id: str, payload: ProfileChoice, db=Depends(get_db)):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if job_is_busy(job.id):
+        raise HTTPException(status_code=409, detail="这一步还在进行")
+    try:
+        message = select_profile(db, job, payload.profile_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "profile_id": job.profile_id or "",
+        "agree_enabled": agree_enabled(db, job),
+        "message": {"role": message.role, "body": message.body, "card_json": message.card_json},
+    }
 
 
 @router.post("/{job_id}/agree")
@@ -228,6 +566,69 @@ def post_agree(job_id: str, db=Depends(get_db)):
         "notice": notice,
         "agree_enabled": agree_enabled(db, job),
     }
+
+
+class PublishCopyGenerateBody(BaseModel):
+    llm: bool = False
+
+
+@router.get("/{job_id}/content-studio")
+def get_content_studio(job_id: str, db=Depends(get_db)):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    plan = _load(job.plan_json)
+    from services.premium_video.cover_brief import sync_content_studio
+
+    studio = sync_content_studio(plan, str(job.id), persist=True)
+    plan["content_studio"] = studio
+    from services.premium_video.content_studio_suggest import run_studio_suggest
+
+    suggest = run_studio_suggest(job).get("studio_suggest") or {}
+    studio["suggestions"] = suggest
+    plan["content_studio"] = studio
+    from services.premium_video.jobs import update_plan
+
+    update_plan(job, plan)
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    return {"content_studio": studio, "plan_json": _plan_json_for_client(job.plan_json)}
+
+
+@router.get("/{job_id}/publish-copy")
+def get_publish_copy(job_id: str, db=Depends(get_db)):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    from services.premium_video.publish_copy import sync_publish_copy
+
+    payload = sync_publish_copy(db, job, persist=False, llm=False)
+    return {"publish_copy": payload}
+
+
+@router.post("/{job_id}/publish-copy/generate")
+def post_publish_copy_generate(job_id: str, payload: PublishCopyGenerateBody, db=Depends(get_db)):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    from services.premium_video.publish_copy import sync_publish_copy
+
+    result = sync_publish_copy(db, job, persist=True, llm=bool(payload.llm))
+    db.commit()
+    db.refresh(job)
+    return {"publish_copy": result, "plan_json": _plan_json_for_client(job.plan_json)}
+
+
+@router.delete("/{job_id}")
+def delete_job_route(job_id: str, db=Depends(get_db)):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    from services.premium_video.cleanup import delete_job
+
+    delete_job(db, job)
+    return {"ok": True}
 
 
 @router.post("/{job_id}/abandon")

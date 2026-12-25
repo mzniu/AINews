@@ -66,6 +66,7 @@ def advance_after_agree(session: Session, job: PremiumVideoJob, previous: str) -
     from services.premium_video.jobs import narration_matches_plan
 
     ran_narration = False
+    ran_avatar = False
     needs_narration = job.stage == "narration" and (
         previous == "plan" or not narration_matches_plan(job) or not _has_audio(job)
     )
@@ -74,15 +75,33 @@ def advance_after_agree(session: Session, job: PremiumVideoJob, previous: str) -
         if module is not None and hasattr(module, "apply_narration"):
             module.apply_narration(session, job)
             ran_narration = True
-    if previous == "narration" and job.stage == "avatar":
+    if job.stage == "avatar":
+        from services.premium_video.jobs import production_mode_for_job
+        from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE
+
+        digital_news = production_mode_for_job(job) == DIGITAL_HUMAN_NEWS_MODE
         module = _load_optional("avatar")
-        if module is not None and hasattr(module, "apply_avatar"):
+        if (previous == "narration" or digital_news) and module is not None and hasattr(module, "apply_avatar"):
             module.apply_avatar(session, job)
-    needs_render = job.stage == "render" and (previous != "render" or not (job.video_path or "").strip())
+            ran_avatar = True
+            if job.error:
+                return job.error
+            if digital_news and previous == "render":
+                job.stage = "render"
+    needs_render = job.stage == "render" and (
+        previous != "render"
+        or ran_avatar
+        or not (job.video_path or "").strip()
+        or job.status == "qa_failed"
+    )
     if needs_render:
         module = _load_optional("qa")
         if module is not None and hasattr(module, "apply_render"):
-            module.apply_render(session, job)
+            try:
+                module.apply_render(session, job)
+            except (RuntimeError, OSError) as exc:
+                job.error = str(exc)
+                return job.error
     notice = _narration_notice(job) if ran_narration or job.stage == "narration" else ""
     if ran_narration:
         _remember(session, job, notice)

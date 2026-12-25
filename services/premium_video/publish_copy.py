@@ -313,7 +313,9 @@ def sync_publish_copy(
             payload = refined
     if persist:
         plan["publish_copy"] = payload
-        job.plan_json = json.dumps(plan, ensure_ascii=False)
+        from services.premium_video.jobs import update_plan
+
+        update_plan(job, plan)
         if session is not None:
             session.add(job)
     return payload

@@ -161,8 +161,14 @@ def put_article_viral_ref_link(article_id: str, body: LinkRequest, db: Session =
 def get_article_viral_ref_link(article_id: str, db: Session = Depends(get_db)):
     data = viral_links.get_link(db, article_id=article_id)
     if not data:
-        raise HTTPException(status_code=404, detail="未绑定参考任务")
-    return data
+        return {
+            "linked": False,
+            "article_id": article_id,
+            "aligned": False,
+            "job_id": None,
+            "job": None,
+        }
+    return {**data, "linked": True}
 
 
 @router.delete("/articles/{article_id}/link")

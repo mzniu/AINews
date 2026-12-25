@@ -1,32 +1,23 @@
-"""Refuse director skills that the current mode and stage do not allow."""
+"""Director skills are gated so broken plans do not narrate or render."""
 from __future__ import annotations
 
-_PLAN_BLOCKED = {
-    "describe_images",
-    "open_article",
-    "open_related",
-    "find_related",
-    "exclude_related",
-    "narrate",
-    "avatar",
-    "render",
-    "studio",
-    "remotion_add",
-}
-_STAGE = {
-    "narrate": "narration",
-    "avatar": "avatar",
-    "render": "render",
-    "studio": "render",
-    "remotion_add": "render",
-}
+import json
+
+from services.premium_video.plan_readiness import narrate_block_reason, render_block_reason
+
+
+def _load_plan(job) -> dict:
+    try:
+        data = json.loads(getattr(job, "plan_json", None) or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def block_reason(job, skill: str) -> str:
-    name = str(skill or "")
-    if (getattr(job, "mode", None) or "execute") == "plan" and name in _PLAN_BLOCKED:
-        return "计划模式不执行这一步"
-    required = _STAGE.get(name)
-    if required and job.stage != required:
-        return "这一阶段还没有同意"
+    plan = _load_plan(job)
+    if skill == "narrate":
+        return narrate_block_reason(plan)
+    if skill == "render":
+        return render_block_reason(job, plan)
     return ""

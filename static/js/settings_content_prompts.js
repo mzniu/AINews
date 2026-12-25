@@ -2,7 +2,7 @@
     const SECTIONS = [
         {
             title: '角色与宪法',
-            desc: '系统角色与字段长度/格式约束。网友锐评、副标题句式等已移至默认打法（config/default_copy_playbook.yaml）或打法学习。',
+            desc: '系统角色与字段长度/格式约束。方法论核心、六大标题技法可留空；口播结构由打法决定。',
             fields: [
                 { key: 'system_role', label: '系统角色', rows: 6, large: true },
                 { key: 'methodology_core', label: '方法论核心', rows: 8, large: true },

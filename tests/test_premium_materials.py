@@ -85,6 +85,9 @@ def test_pack_keeps_entry_and_primary_and_dedupes_images(session):
     assert entry.id in loaded and primary.id in loaded
     assert len(pack["images"]) == 1
     assert pack["images"][0]["id"] == first.id
+    assert pack["images"][0]["source_title"] == "入口"
+    assert pack["images"][0]["source_url"] == "https://e"
+    assert pack["articles"][0]["source_url"] == "https://e"
     extra_row = next(row for row in pack["articles"] if row["id"] == extra.id)
     assert extra_row["loaded"] is True
     assert extra_row["truncated"] is True

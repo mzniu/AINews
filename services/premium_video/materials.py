@@ -4,6 +4,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from services.knowledge_graph.related import related_stories
+from services.premium_video.watermark import inspect_path
 from src.db.models.ingestion import (
     ArticleImage,
     ImageRelevanceEvaluation,
@@ -94,6 +95,7 @@ def _article_row(article, links, raw, text, loaded, truncated) -> dict:
     return {
         "id": article.id,
         "title": article.title or "",
+        "source_url": article.canonical_url or "",
         "raw_text": raw,
         "text": text if loaded else "",
         "truncated": bool(truncated and loaded),
@@ -111,6 +113,10 @@ def _images(session: Session, article_ids: list[str], is_renderable) -> list[dic
         .filter(ArticleImage.article_id.in_(article_ids), ArticleImage.download_status == "ok")
         .all()
     )
+    articles = {
+        row.id: row
+        for row in session.query(IngestedArticle).filter(IngestedArticle.id.in_(article_ids)).all()
+    }
     order = {article_id: index for index, article_id in enumerate(article_ids)}
     rows.sort(key=lambda image: (order.get(image.article_id, 999), image.sort_order, image.id))
     evals = {
@@ -138,8 +144,11 @@ def _images(session: Session, article_ids: list[str], is_renderable) -> list[dic
         images.append({
             "id": image.id,
             "article_id": image.article_id,
+            "source_title": str(getattr(articles.get(image.article_id), "title", "") or ""),
+            "source_url": str(getattr(articles.get(image.article_id), "canonical_url", "") or ""),
             "score": score,
             "description": description,
+            **inspect_path(image.local_path),
         })
     return images
 

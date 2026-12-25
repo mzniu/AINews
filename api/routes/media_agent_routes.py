@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from functools import wraps
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -31,6 +33,7 @@ from services.media_agent.works import (
     open_for_article,
     refresh_status,
 )
+from services.premium_video.plan import DEFAULT_PRODUCTION_MODE
 from src.db.models.ingestion import IngestedArticle
 from src.db.models.media_agent import MediaAgentMessage, MediaAgentWork
 
@@ -49,6 +52,29 @@ def get_db():
         raise
     finally:
         db.close()
+
+
+def _commit_before_response(fn):
+    """Commit before the handler returns.
+
+    This FastAPI build sends the response before a yield-dependency exits, so a
+    follow-up request can run before get_db() commits.
+    """
+
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        db = kwargs.get("db")
+        try:
+            result = fn(*args, **kwargs)
+            if isinstance(db, Session):
+                db.commit()
+            return result
+        except Exception:
+            if isinstance(db, Session):
+                db.rollback()
+            raise
+
+    return wrapper
 
 
 class ArticleBody(BaseModel):
@@ -81,6 +107,7 @@ class CoverBody(BaseModel):
 class PasteBody(BaseModel):
     url: str
     work_id: str = ""
+    production_mode: Literal["narrated_cut", "digital_human_news"] = DEFAULT_PRODUCTION_MODE
 
 
 class MessageBody(BaseModel):
@@ -164,11 +191,13 @@ def _card(article: IngestedArticle) -> dict:
 
 
 @router.post("/works")
+@_commit_before_response
 def post_work(db: Session = Depends(get_db)):
     return serialize_work(db, create_work(db))
 
 
 @router.get("/works")
+@_commit_before_response
 def get_works(db: Session = Depends(get_db)):
     rows = []
     for work in list_works(db):
@@ -186,11 +215,13 @@ def get_works(db: Session = Depends(get_db)):
 
 
 @router.get("/works/{work_id}")
+@_commit_before_response
 def get_one(work_id: str, db: Session = Depends(get_db)):
     return serialize_work(db, _work_or_404(db, work_id))
 
 
 @router.post("/works/open")
+@_commit_before_response
 def post_open(body: ArticleBody, db: Session = Depends(get_db)):
     try:
         work, created = open_for_article(db, body.article_id)
@@ -202,6 +233,7 @@ def post_open(body: ArticleBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/bind")
+@_commit_before_response
 def post_bind(work_id: str, body: ArticleBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     try:
@@ -212,6 +244,7 @@ def post_bind(work_id: str, body: ArticleBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/mode")
+@_commit_before_response
 def post_mode(work_id: str, body: ModeBody, db: Session = Depends(get_db)):
     if body.mode not in ("plan", "execute"):
         raise HTTPException(status_code=400, detail="模式只能是计划或执行")
@@ -221,6 +254,7 @@ def post_mode(work_id: str, body: ModeBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/edited-fields")
+@_commit_before_response
 def post_edited(work_id: str, body: FieldBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     try:
@@ -232,6 +266,7 @@ def post_edited(work_id: str, body: FieldBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/restore")
+@_commit_before_response
 def post_restore(work_id: str, body: FieldBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     try:
@@ -242,6 +277,7 @@ def post_restore(work_id: str, body: FieldBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/rewrite-field")
+@_commit_before_response
 def post_rewrite(work_id: str, body: FieldBody, db: Session = Depends(get_db)):
     if body.field not in DRAFT_FIELDS:
         raise HTTPException(status_code=400, detail="未知字段")
@@ -257,6 +293,7 @@ def post_rewrite(work_id: str, body: FieldBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/switch-playbook")
+@_commit_before_response
 def post_switch(work_id: str, body: SwitchBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     generated = body.generated
@@ -280,6 +317,7 @@ def post_switch(work_id: str, body: SwitchBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/images")
+@_commit_before_response
 def post_images(work_id: str, body: ImagesBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     try:
@@ -290,6 +328,7 @@ def post_images(work_id: str, body: ImagesBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/cover")
+@_commit_before_response
 def post_cover(work_id: str, body: CoverBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     set_cover(db, work, body.local_path, body.template_id)
@@ -297,6 +336,7 @@ def post_cover(work_id: str, body: CoverBody, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/render")
+@_commit_before_response
 def post_render(work_id: str, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     result = enqueue_work_render(db, work)
@@ -307,8 +347,9 @@ def post_render(work_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/paste")
+@_commit_before_response
 def post_paste(body: PasteBody, db: Session = Depends(get_db)):
-    result = paste_url(db, body.url, fetch=fetch_page)
+    result = paste_url(db, body.url, fetch=fetch_page, production_mode=body.production_mode)
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return {
@@ -319,6 +360,7 @@ def post_paste(body: PasteBody, db: Session = Depends(get_db)):
 
 
 @router.get("/articles")
+@_commit_before_response
 def get_articles(q: str = "", db: Session = Depends(get_db)):
     query = db.query(IngestedArticle)
     if q:
@@ -328,18 +370,24 @@ def get_articles(q: str = "", db: Session = Depends(get_db)):
 
 
 @router.get("/hot")
+@_commit_before_response
 def get_hot(db: Session = Depends(get_db)):
     from services.ingestion.hot_radar_service import get_hot_radar_snapshot_view
 
     view = get_hot_radar_snapshot_view(db)
-    titles = []
+    items = []
     for item in view.get("items") or []:
         if isinstance(item, dict) and item.get("title"):
-            titles.append({"title": item["title"]})
-    return {"items": titles}
+            items.append({
+                "title": item["title"],
+                "url": item.get("url") or "",
+                "article_id": item.get("matched_article_id") or "",
+            })
+    return {"items": items}
 
 
 @router.post("/works/{work_id}/messages")
+@_commit_before_response
 def post_message(work_id: str, body: MessageBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     run_turn(db, work, body.text, complete=default_complete, tools=build_tools(db, work))
@@ -347,6 +395,7 @@ def post_message(work_id: str, body: MessageBody, db: Session = Depends(get_db))
 
 
 @router.post("/works/{work_id}/stop")
+@_commit_before_response
 def post_stop(work_id: str, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     work.stop_requested = True
@@ -354,6 +403,7 @@ def post_stop(work_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/works/{work_id}/playbook")
+@_commit_before_response
 def post_playbook(work_id: str, body: PlaybookBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     work.playbook_version_id = body.playbook_version_id
@@ -361,6 +411,7 @@ def post_playbook(work_id: str, body: PlaybookBody, db: Session = Depends(get_db
 
 
 @router.post("/works/{work_id}/fix-facts")
+@_commit_before_response
 def post_fix(work_id: str, body: SwitchBody, db: Session = Depends(get_db)):
     work = _work_or_404(db, work_id)
     note = rewrite_unedited_violations(db, work, body.generated)

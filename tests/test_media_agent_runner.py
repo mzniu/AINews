@@ -5,6 +5,25 @@ from src.db.models.media_agent import MediaAgentMessage
 from tests.media_agent_fakes import make_article, memory_session
 
 
+def test_turn_gives_the_model_the_user_text():
+    from services.media_agent.runner import run_turn
+    from services.media_agent.works import create_work
+
+    session = memory_session()
+    work = create_work(session)
+    seen = {}
+
+    def complete(messages):
+        seen["messages"] = messages
+        return json.dumps({"say": "开始写文案", "plan": [], "tool": {"name": "draft_copy", "arguments": {}}})
+
+    run_turn(session, work, "按这篇写文案", complete=complete, tools={"draft_copy": lambda **kwargs: {"detail": "已写文案"}})
+    blob = json.dumps(seen["messages"], ensure_ascii=False)
+    assert "按这篇写文案" in blob
+    assert "draft_copy" in blob
+    assert session.query(MediaAgentMessage).filter_by(role="user").one().body == "按这篇写文案"
+
+
 def test_plan_mode_stores_plan_and_ignores_tools():
     from services.media_agent.runner import run_turn
     from services.media_agent.works import create_work

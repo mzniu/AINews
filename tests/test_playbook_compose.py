@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from services.copy_agent.compose import compose_copy_messages
+from services.copy_agent.default_playbook import load_default_playbook_body
 
 
 def test_compose_uses_default_playbook_when_none():
@@ -10,8 +11,9 @@ def test_compose_uses_default_playbook_when_none():
     )
     assert msgs[0]["content"] == "SYS"
     assert msgs[1]["content"].startswith("USER")
-    assert "【默认打法】" in msgs[1]["content"]
-    assert "社交货币" in msgs[1]["content"]
+    default_body = load_default_playbook_body()
+    assert default_body
+    assert msgs[1]["content"].startswith(f"USER\n\n【默认打法】\n{default_body}\n\n")
 
 
 def test_compose_omits_playbook_when_explicit_empty():
@@ -27,7 +29,8 @@ def test_compose_appends_playbook_to_user_only():
     )
     assert msgs[0]["content"] == "SYS"
     assert msgs[1]["content"].startswith("USER")
-    assert msgs[1]["content"].endswith("\n\n【打法】\n对照放前三秒")
+    assert "\n\n【打法】\n对照放前三秒\n\n" in msgs[1]["content"]
+    assert msgs[1]["content"].rstrip().endswith("标题五行以宪法为准") or "标题五行以宪法为准" in msgs[1]["content"].split("【打法】", 1)[-1]
 
 
 def test_generate_video_content_leaves_constitution_message_unchanged(monkeypatch):
@@ -56,4 +59,6 @@ def test_generate_video_content_leaves_constitution_message_unchanged(monkeypatc
     assert "【默认打法】" in captured["messages"][1]["content"]
     generate_video_content(title="原标题", content="正文", playbook_body="对照放前三秒")
     assert captured["messages"][0]["content"] == system
-    assert captured["messages"][1]["content"] == constitution + "\n\n【打法】\n对照放前三秒"
+    played = captured["messages"][1]["content"]
+    assert played.startswith(constitution + "\n\n【打法】\n对照放前三秒")
+    assert played.index("【打法】") < played.index("标题五行以宪法为准")

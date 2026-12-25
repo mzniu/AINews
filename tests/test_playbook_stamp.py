@@ -96,8 +96,17 @@ def test_stamp_playbook_requires_draft_id():
     from services.publishing.playbook_stamp import stamp_playbook
 
     job = PublishJob(account_id="a", video_path="v.mp4", title="t")
-    with pytest.raises(ValueError):
-        stamp_playbook(
-            job,
-            {"playbook_attribution": "playbook", "playbook_version_id": "ver1"},
-        )
+    stamp_playbook(
+        job,
+        {"playbook_attribution": "playbook", "playbook_version_id": "ver1"},
+    )
+    assert job.playbook_attribution == "regenerated"
+    assert job.playbook_version_id is None
+    assert job.copy_draft_id is None
+
+
+def test_sanitize_playbook_source_edited_without_lineage():
+    from services.publishing.playbook_stamp import sanitize_playbook_source
+
+    out = sanitize_playbook_source({"playbook_attribution": "edited"})
+    assert out["playbook_attribution"] == "regenerated"

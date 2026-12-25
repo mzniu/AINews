@@ -203,5 +203,6 @@ def enrich_blueprint(video_path: Path, blueprint: dict[str, Any]) -> dict[str, A
     blueprint["segments"] = segments
     blueprint["segment_count"] = len(segments)
     blueprint["notes"] = notes
-    blueprint["analyzer"] = "ffmpeg_scene_v1+asr_vl"
+    base = str(blueprint.get("analyzer") or "motion_diff_v1")
+    blueprint["analyzer"] = f"{base}+asr_vl"
     return blueprint

@@ -36,10 +36,10 @@ look_review_frame：用**视觉模型**看一张抽帧 JPEG。参数 path（revi
 write_copy：按 skills/viral_writer.md 留下公众号长文、小红书笔记、视频号口播和生图提示词。公众号卡兹克风见 skills/khazix_wechat.md（wechat.style=khazix）。写口播之前分四次交稿，每次只传一个平台或一份生图提示词；四次凑齐后落盘，程序做人性化与标题/封面 brief。channels 含 hook、segments、cta，每段分开写 visual 和 dialogue。image_prompts 里至少一条 ratio 为 9:16。事实、金额和极限说法必须来自已装入的文章。不改资讯库文案。打招呼和闲聊不要调用。
 export_podcast：只要音频包、不要视频时调用。参数 title 可选。需先 narrate。产物在 premium-videos/{job}/podcast/。不创建发布任务。用户没要求播客时不要调用。
 studio_suggest：只读。返回内容工作室阶段、建议技能序列与 next 一步（对应 premium_studio_suggest）。不写 plan、不排队、不执行。写口播与多平台文案前或路线卡住时可调用。可选 user_intent 复述用户本轮意图。
-insert_motion：给一句口播嵌 3 到 8 秒竖屏小动画。参数 line_id、kind、duration，可选 provider（huashu 默认、remotion）。kind 可为 number、chart、mechanism、compare、timeline、quote、list。provider=remotion 时用 MotionMicro 模板（如 kinetic_counter、quote、compare）。数字必须来自已装入文章。出镜句、打招呼和闲聊不要调用。见 skills/motion_clip.md。
+insert_motion：给一句口播嵌 3 到 8 秒竖屏小动画。参数 line_id、kind、duration，可选 provider（普通口播默认 huashu，数字人口播默认 remotion）。kind 可为 number、chart、mechanism、compare、timeline、quote、list。数字必须来自已装入文章。数字人口播的无图数据卡自带 Remotion 动效，可用本技能为非证据镜头补充机制或对比，主播继续同屏。打招呼和闲聊不要调用。见 skills/motion_clip.md。
 narrate：按当前计划生成配音。
-avatar：只在有出镜句时，为出镜句做数字人。
-render：用已经按计划生成好的配音出片。默认走 NarratedCut + plan 里的镜头；若在 plan.render 里写了 composition 和 props_path（相对 video-project 工程根目录），则按自定义 Composition 和 props 文件出片。没写 template_id 时用内置快讯竖屏 flash_news_portrait。有出镜句时要先完成 avatar。
+avatar：数字人口播用已试听通过的头像方案生成一条覆盖全片的口型轨道。普通口播按出镜句生成。
+render：使用当前计划的配音出片。数字人口播走 DigitalHumanNews，缺少连续口型时会先做 avatar。普通口播默认走 NarratedCut，有出镜句时先做 avatar。普通口播可用 plan.render.composition 和 props_path 指定自定义 Composition 和工程内的 props 文件，或用 template_id 选择内置画面。
 create_publish：把当前成片放进发布队列。参数 title，可选 description、tags、account_id、platform、scheduled_at。platform 可以是平台 id 或中文名。scheduled_at 是北京时间，格式 YYYY-MM-DDTHH:MM:SS；不写就尽快发布。用户没要求发布时不要调用。成片还没有时不要调用。发布前看任务 qa_json：releaseReady 为 false 时须在 reply 列出 warnings，除非用户仍明确要求发布。
 studio：在本任务可写的出片工程里启动 Studio 预览（参数 composition 可选）。返回本地预览地址。
 remotion_add：在出片工程里安装官方扩展包，actions 里写 package，例如 @remotion/transitions。装好后可改 Composition 并写入 plan.render。转场、质感、逐词字幕、数字弹出不要靠这个技能，用下面的特效技能。
@@ -175,7 +175,9 @@ def apply_effect_actions(job, actions: list[dict]) -> list[str]:
         notes.append(note)
         changed = changed or did
     if changed:
-        job.plan_json = json.dumps(plan, ensure_ascii=False)
+        from services.premium_video.jobs import update_plan
+
+        update_plan(job, plan)
     return notes
 
 
@@ -343,9 +345,12 @@ def production_requests(actions: list[dict]) -> list[dict]:
 
 
 def run_production(session: Session, job: PremiumVideoJob, actions: list[dict]) -> list[str]:
+    from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE
+
     notes: list[str] = []
     plan = _load(job.plan_json)
-    on_camera = any(isinstance(line, dict) and line.get("on_camera") for line in plan.get("lines") or [])
+    digital_news = plan.get("production_mode") == DIGITAL_HUMAN_NEWS_MODE
+    on_camera = digital_news or any(isinstance(line, dict) and line.get("on_camera") for line in plan.get("lines") or [])
     for action in actions:
         skill = str(action.get("skill") or "")
         if skill == "narrate":
@@ -380,7 +385,7 @@ def run_production(session: Session, job: PremiumVideoJob, actions: list[dict]) 
                 continue
             _call("avatar", "apply_avatar", session, job)
             job.stage = "avatar"
-            notes.append("已做出镜")
+            notes.append(f"技能没有完成：{job.error}" if job.error else "已做出镜")
         elif skill == "studio":
             from services.premium_video.remotion_studio import start_studio
             from services.premium_video.remotion_workspace import ensure_job_remotion
@@ -407,12 +412,18 @@ def run_production(session: Session, job: PremiumVideoJob, actions: list[dict]) 
                 notes.append("技能没有完成：配音还没按当前计划生成，先生成配音")
                 continue
             if on_camera and not _avatar_ready(job, plan):
-                notes.append("出镜句还没有数字人")
-                continue
+                if not digital_news:
+                    notes.append("出镜句还没有数字人")
+                    continue
+                _call("avatar", "apply_avatar", session, job)
+                if job.error or not _avatar_ready(job, plan):
+                    notes.append(f"技能没有完成：{job.error or '全片数字人口型还没有生成。'}")
+                    continue
             job.stage = "render"
+            job.error = ""
             try:
                 _call("qa", "apply_render", session, job)
-            except RuntimeError as exc:
+            except (RuntimeError, OSError) as exc:
                 job.error = str(exc)
                 notes.append(f"技能没有完成：{exc}")
                 continue
@@ -445,18 +456,32 @@ def _call(module_name: str, attr: str, session: Session, job: PremiumVideoJob) -
 
 
 def _avatar_ready(job: PremiumVideoJob, plan: dict) -> bool:
+    from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE
+
+    if plan.get("production_mode") == DIGITAL_HUMAN_NEWS_MODE:
+        from services.premium_video.avatar import continuous_avatar_ready
+
+        return continuous_avatar_ready(job)
     timeline = _load(job.timeline_json)
-    ready = {
-        str(line.get("id") or "")
+    avatar_paths = {
+        str(line.get("id") or ""): str(line.get("avatar_path") or "")
         for line in timeline.get("lines") or []
-        if isinstance(line, dict) and line.get("avatar_path")
+        if isinstance(line, dict)
     }
     needed = [
         str(line.get("id") or "")
         for line in plan.get("lines") or []
         if isinstance(line, dict) and line.get("on_camera")
     ]
-    return bool(needed) and all(line_id in ready for line_id in needed)
+    if not needed:
+        return False
+    from src.utils.paths import resolve_local_asset_path
+
+    for line_id in needed:
+        resolved = resolve_local_asset_path(avatar_paths.get(line_id) or "")
+        if resolved is None or not resolved.is_file():
+            return False
+    return True
 
 
 def _load(raw: str | None) -> dict:

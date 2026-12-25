@@ -14,8 +14,10 @@ def test_media_agent_page_is_in_the_make_group():
     assert make.index("自媒体 Agent") < make.index("打法学习")
     assert "href: '/media-agent'" in make
     assert '"/media-agent": "自媒体 Agent"' in tabs
-    assert "把一篇资讯做成成片" in html
-    assert "从资讯库选一篇" in html and "从热榜选一条" in html and "粘贴链接" in html
+    header = html.split('<header class="ma-lead">', 1)[1].split("</header>", 1)[0]
+    assert "把一篇资讯做成成片" not in header
+    assert "从资讯库选一篇" in header and "从热榜选一条" in header and "粘贴链接" in header
+    assert "ma-lead-actions" in header
     assert "用 Agent 做这条" in library
     assert "做精品视频" not in library
     assert "继续精品" not in library
@@ -28,8 +30,72 @@ def test_media_agent_page_is_in_the_make_group():
     assert "/api/media-agent/works" not in script
     assert "/api/premium-videos" in script
     assert "/agree" in script
+    assert "job.error" in script
+    assert "stageLabel" in script
+    assert "productionModeLabel" in script
+    assert "digital_human_news" in script
     assert "ainews-media-agent-work" in script
     assert "window.confirm" not in script
+    assert 'id="mode"' not in html
+    assert "计划模式" not in script
+    assert "/mode" not in script
+    assert "current.pending = '正在思考'" in script
+    assert "ma-artifacts" in script
+    assert "ma-shots" in script
+    assert "function planPlaybook" in script
+    assert "function scriptBody" in script
+    assert "function openHot" in script
+    assert "function renderTools" in script
+    assert "current.activity" in script
+    assert "ma-tool" in html
+    assert "chapter.copy" in script
+    assert "ma-chapter-copy" in script
+    assert "data-article-id" in script
+    assert "/api/media-agent/paste" in script
+    assert "正在打开这条热榜" in script
+    assert "articles?q=" not in script
+    assert "selectedShots" in script
+    assert "panel('images'" in script
+    assert "work-delete" in script
+    assert "method: 'DELETE'" in script
+    assert "配图" in script
+    assert "/lines/" in script
+    assert 'id="template"' in script
+    assert "背景模板" in script
+    assert "/activity" in script
+    assert "function formatMessage" in script
+    assert "function renderInline" in script
+    assert "ma-md-title" in script
+    assert "ma-md-title" in html
+    assert "function linkifyPaths" in script
+    assert "/open-path" in script
+    assert "contextmenu" in script
+    assert "右键打开所在文件夹" in script
+    assert "listKind" in script
+    assert "ma-status-line" in script
+    assert "<p>${escapeText(message.body)}</p>" not in script
+    assert 'media_agent.js?v=20261223a' in html
+
+
+def test_media_agent_restores_and_finishes_activity_after_reload():
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "static/js/media_agent.js").read_text(encoding="utf-8")
+    open_work = script.split("async function openWork(id", 1)[1].split("threadHost.addEventListener", 1)[0]
+    activity_watch = script.split("async function watchActivity(jobId", 1)[1].split("async function send(text)", 1)[0]
+
+    assert "startActivityWatch(id)" in open_work
+    assert "activity.busy" in activity_watch
+    assert "observedBusy" in activity_watch
+    assert "setSending(true)" in activity_watch
+    assert "setSending(false)" in activity_watch
+    assert "activityMonitor.waitForStart = activityMonitor.waitForStart || waitForStart" in activity_watch
+    assert "openWork(jobId, {watchActivity: false})" in activity_watch
+    assert "error.status = response.status" in script
+    send = script.split("async function send(text)", 1)[1].split("document.getElementById('composer')", 1)[0]
+    assert "error.status === 409" in send
+    assert "await openWork(jobId)" in send
+    assert "input.value = cleaned" in send
+    assert "if (!recoveredBusyTurn) setSending(false)" in send
 
 
 def test_old_premium_page_redirects_to_the_agent():

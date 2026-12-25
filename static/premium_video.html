@@ -8,34 +8,153 @@
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20261020">
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20261017" defer></script>
-    <script src="/static/js/premium_video.js?v=20261020" defer></script>
+    <script src="/static/js/premium_video.js?v=20261220c" defer></script>
     <style>
-        .pv-shell { margin-left: var(--nav-width, 240px); min-height: 100vh; display: flex; flex-direction: column; }
-        .pv-stages { display: flex; gap: 8px; padding: 16px 24px 0; }
-        .pv-stage { padding: 6px 12px; border-radius: 999px; background: var(--color-surface); }
-        .pv-stage.active { background: var(--color-accent, #3b82f6); color: #fff; }
-        #thread { flex: 1; overflow: auto; padding: 16px 24px 96px; display: flex; flex-direction: column; gap: 12px; }
-        .pv-msg { max-width: 720px; padding: 12px 14px; border-radius: 14px; background: var(--color-surface); }
-        .pv-msg.user { align-self: flex-end; }
-        .pv-card { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,0.06); white-space: pre-wrap; }
-        .pv-composer { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 12px 24px 20px; background: var(--color-bg, #fff); }
-        .pv-composer input { flex: 1; }
+        body { margin: 0; min-height: 100vh; font-family: var(--font-ui); color: var(--color-text); background: var(--color-bg); background-attachment: fixed; }
+        .pv-shell, .pv-shell * { box-sizing: border-box; }
+        .pv-shell { margin-left: var(--nav-width, 240px); min-height: 100vh; display: flex; flex-direction: column; color: var(--color-text); }
+        .pv-layout { flex: 1; display: flex; min-height: 0; align-items: stretch; }
+        .pv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+        .pv-stages { display: flex; gap: 8px; padding: 16px 24px 0; flex: none; }
+        .pv-stage { padding: 8px 14px; border-radius: 999px; background: var(--shell-nav-chip-bg); color: var(--shell-nav-chip-text); border: 1px solid var(--shell-nav-chip-border); }
+        .pv-stage.active { background: var(--color-brand-vibrant); color: var(--color-text-on-primary); border-color: transparent; }
+        #thread { flex: 1; overflow: auto; padding: 20px 24px 120px; display: flex; flex-direction: column; gap: 16px; }
+        .pv-msg { max-width: min(720px, 100%); padding: 12px 16px; border-radius: 16px; background: var(--color-surface-raised); border: 1px solid var(--color-border); }
+        .pv-msg.user { align-self: flex-end; background: var(--shell-badge-info-bg); }
+        .pv-role { font-size: 12px; letter-spacing: 0.04em; color: var(--color-text-soft); margin-bottom: 4px; }
+        .pv-body { white-space: pre-wrap; line-height: 1.55; }
+        .pv-card { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+        .pv-line { margin: 0; padding-top: 8px; border-top: 1px solid var(--color-border); display: flex; gap: 12px; align-items: flex-start; }
+        .pv-line p { margin: 0; }
+        .pv-line small { color: var(--color-text-soft); }
+        .pv-shot { width: 96px; height: 128px; object-fit: contain; background: #111; border-radius: 10px; flex: none; }
+        .pv-calls { list-style: none; margin: 12px 0 0; padding: 2px 0 0; display: flex; flex-direction: column; }
+        .pv-call { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 12px; }
+        .pv-call-rail { position: relative; }
+        .pv-call-rail::before { content: ""; position: absolute; left: 4px; top: 16px; bottom: 0; width: 1px; background: var(--color-border); }
+        .pv-call:last-child .pv-call-rail::before { display: none; }
+        .pv-call-rail::after { content: ""; position: absolute; left: 0; top: 6px; width: 9px; height: 9px; border-radius: 999px; background: var(--color-surface-raised); border: 2px solid var(--color-text-soft); }
+        .pv-call[data-state="running"] .pv-call-rail::after { border-color: var(--color-brand-vibrant); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-brand-vibrant) 22%, transparent); }
+        .pv-call[data-state="done"] .pv-call-rail::after { background: var(--color-brand-vibrant); border-color: var(--color-brand-vibrant); }
+        .pv-call[data-state="error"] .pv-call-rail::after { background: var(--color-error); border-color: var(--color-error); }
+        .pv-call-name { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.01em; }
+        .pv-call-detail { margin: 2px 0 12px; color: var(--color-text-soft); font-size: 13px; line-height: 1.45; }
+        .pv-call:last-child .pv-call-detail { margin-bottom: 0; }
+        .pv-skill { margin-top: 8px; }
+        .pv-skill-bar { height: 4px; margin-top: 8px; border-radius: 999px; background: var(--color-surface-inset); overflow: hidden; }
+        .pv-skill-bar > span { display: block; height: 100%; width: var(--pct, 0%); background: var(--color-brand-vibrant); }
+        .pv-skill[data-state="running"] .pv-skill-bar > span { width: 40%; animation: pv-run 1.1s ease-in-out infinite; }
+        html[data-embed="1"] .pv-shell { margin-left: 0; height: 100vh; }
+        .pv-cut-panel { flex: none; width: min(360px, 38vw); display: flex; flex-direction: column; border-left: 1px solid var(--color-border); background: var(--color-surface-raised); transition: width 220ms ease; }
+        .pv-cut-panel[hidden] { display: none; }
+        .pv-plan { width: 100%; }
+        .pv-plan-note { margin: 0 0 8px; font-size: 13px; color: var(--color-warning, #b45309); }
+        .pv-plan-empty { margin: 0; font-size: 13px; color: var(--color-text-soft); line-height: 1.45; }
+        .pv-evidence-editor { width: 100%; padding: 12px; border: 1px solid var(--color-border); border-radius: 12px; display: flex; flex-direction: column; gap: 10px; }
+        .pv-evidence-editor > label { display: flex; flex-direction: column; gap: 5px; color: var(--color-text-soft); font-size: 12px; }
+        .pv-evidence-editor select, .pv-evidence-editor input { width: 100%; min-height: 34px; padding: 5px 8px; border: 1px solid var(--color-border-strong); border-radius: 8px; background: var(--shell-input-bg); color: var(--shell-input-text); }
+        .pv-evidence-source { display: flex; gap: 10px; align-items: flex-start; min-width: 0; font-size: 12px; line-height: 1.4; }
+        .pv-evidence-source img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: #111; flex: none; }
+        .pv-evidence-source div { min-width: 0; overflow-wrap: anywhere; }
+        .pv-evidence-source p { margin: 5px 0 0; color: var(--color-text-soft); }
+        .pv-evidence-source a { color: var(--color-brand-vibrant); }
+        .pv-evidence-editor fieldset { margin: 0; padding: 8px; border: 1px solid var(--color-border); border-radius: 8px; }
+        .pv-evidence-editor legend { padding: 0 4px; color: var(--color-text-soft); font-size: 12px; }
+        .pv-evidence-crop { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+        .pv-evidence-crop label { color: var(--color-text-soft); font-size: 11px; }
+        .pv-crop-preview-wrap { display: flex; flex-direction: column; gap: 6px; color: var(--color-text-soft); font-size: 11px; }
+        .pv-crop-preview { position: relative; width: min(160px, 100%); aspect-ratio: 0.915; overflow: hidden; border-radius: 8px; background: #10172c; }
+        .pv-crop-preview [data-crop-window] { position: absolute; overflow: hidden; }
+        .pv-crop-preview [data-crop-image] { position: absolute; max-width: none; }
+        .pv-crop-preview [data-crop-preview-error] { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--color-text-soft); }
+        .pv-crop-preview [data-crop-preview-error][hidden] { display: none; }
+        .pv-evidence-editor button { min-height: 36px; padding: 0 12px; border: 1px solid var(--btn-secondary-border); border-radius: 8px; background: var(--btn-secondary-bg); color: var(--btn-secondary-text); cursor: pointer; }
+        .pv-evidence-editor button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .pv-cut-divider { width: 100%; height: 1px; background: var(--color-border); margin: 4px 0 8px; flex: none; }
+        .pv-cut-panel[data-collapsed="1"] { width: 48px; }
+        .pv-cut-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; flex: none; }
+        .pv-cut-panel[data-collapsed="1"] .pv-cut-head { flex-direction: column; padding: 12px 6px; }
+        .pv-cut-title { margin: 0; font-size: 14px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .pv-cut-panel[data-collapsed="1"] .pv-cut-title { display: none; }
+        .pv-cut-toggle { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 8px; border: 1px solid var(--color-border); background: var(--color-bg-solid, #f0f3fa); color: var(--color-text); cursor: pointer; font-size: 16px; line-height: 1; }
+        .pv-cut-toggle:hover { border-color: var(--color-brand-vibrant); color: var(--color-brand-vibrant); }
+        .pv-cut-toggle:focus-visible { outline: 2px solid var(--color-brand-vibrant); outline-offset: 2px; }
+        .pv-cut-body { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 16px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+        .pv-cut-panel[data-collapsed="1"] .pv-cut-body { display: none; }
+        .pv-cut { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+        .pv-cut video { width: 100%; max-width: 280px; height: auto; max-height: min(72vh, 640px); object-fit: contain; border-radius: 16px; background: #000; }
+        .pv-cut a { color: var(--color-brand-vibrant); font-size: 13px; text-align: center; }
+        .pv-composer { position: sticky; bottom: 0; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 24px 20px; background: var(--color-bg-solid, #f0f3fa); border-top: 1px solid var(--color-border); }
+        .pv-row { display: flex; gap: 8px; align-items: center; }
+        .pv-composer input, .pv-composer select { flex: 1; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--color-border-strong); background: var(--shell-input-bg); color: var(--shell-input-text); }
+        .pv-composer label { min-width: 4.5em; color: var(--color-text-soft); }
+        .pv-composer button { min-height: 44px; min-width: 72px; padding: 0 16px; border-radius: 12px; border: 1px solid transparent; cursor: pointer; background: var(--btn-primary-bg); color: var(--btn-primary-text); transition: background-color 180ms ease, opacity 180ms ease; }
+        .pv-composer button:hover:not(:disabled) { background: var(--color-brand-soft); }
+        #agree { background: var(--btn-secondary-bg); color: var(--btn-secondary-text); border-color: var(--btn-secondary-border); }
+        .pv-composer button:disabled { opacity: 0.55; cursor: not-allowed; }
+        .pv-composer button:focus-visible, .pv-composer input:focus-visible { outline: 2px solid var(--color-brand-vibrant); outline-offset: 2px; }
+        #pv-status { margin: 0; min-width: 8em; color: var(--color-text-soft); }
+        @media (prefers-reduced-motion: reduce) {
+            .pv-skill[data-state="running"] .pv-skill-bar > span { animation: none; width: var(--pct, 40%); }
+            .pv-call[data-state="running"] .pv-call-rail::after { box-shadow: none; }
+            .pv-composer button { transition: none; }
+        }
+        @keyframes pv-run { 50% { transform: translateX(80%); } }
+        @media (max-width: 768px) {
+            .pv-shell { margin-left: 0; }
+            .pv-layout { flex-direction: column; }
+            .pv-cut-panel { width: 100%; border-left: none; border-top: 1px solid var(--color-border); max-height: 42vh; }
+            .pv-cut-panel[data-collapsed="1"] { width: 100%; max-height: none; }
+            .pv-cut-panel[data-collapsed="1"] .pv-cut-head { flex-direction: row; padding: 8px 16px; }
+            .pv-cut-panel[data-collapsed="1"] .pv-cut-title { display: block; }
+            .pv-stages, #thread, .pv-composer { padding-left: 16px; padding-right: 16px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .pv-cut-panel { transition: none; }
+        }
     </style>
 </head>
 <body>
     <main class="pv-shell">
-        <div class="pv-stages" id="stages">
-            <span class="pv-stage" data-stage="plan">计划</span>
-            <span class="pv-stage" data-stage="narration">配音</span>
-            <span class="pv-stage" data-stage="avatar">数字人</span>
-            <span class="pv-stage" data-stage="render">成片</span>
+        <div class="pv-layout">
+            <div class="pv-main">
+                <div class="pv-stages" id="stages">
+                    <span class="pv-stage" data-stage="plan">计划</span>
+                    <span class="pv-stage" data-stage="narration">配音</span>
+                    <span class="pv-stage" data-stage="avatar">数字人</span>
+                    <span class="pv-stage" data-stage="render">成片</span>
+                </div>
+                <div id="thread"></div>
+                <form class="pv-composer" id="composer">
+                    <p id="pv-status" aria-live="polite"></p>
+                    <div class="pv-row">
+                        <label for="pv-profile">主播方案</label>
+                        <select id="pv-profile"></select>
+                    </div>
+                    <div class="pv-row">
+                        <label class="sr-only" for="draft" style="position:absolute;width:1px;height:1px;overflow:hidden;">对导演说</label>
+                        <input id="draft" type="text" placeholder="说一句，或输入打开文章" autocomplete="off">
+                        <button type="submit">发送</button>
+                        <button type="button" id="agree">同意这一步</button>
+                    </div>
+                </form>
+            </div>
+            <aside class="pv-cut-panel" id="pv-cut-panel" hidden data-collapsed="0" aria-label="计划与成片">
+                <div class="pv-cut-head">
+                    <p class="pv-cut-title">计划与成片</p>
+                    <button type="button" class="pv-cut-toggle" id="pv-cut-toggle" aria-expanded="true" aria-controls="pv-cut-body" title="收起侧栏">›</button>
+                </div>
+                <div class="pv-cut-body" id="pv-cut-body">
+                    <section class="pv-plan" id="pv-plan" aria-label="当前计划"></section>
+                    <div class="pv-cut-divider" id="pv-cut-divider" hidden></div>
+                    <div id="pv-cut" class="pv-cut" hidden>
+                        <p class="pv-cut-title" style="margin:0;width:100%;text-align:left;">成片预览</p>
+                        <video id="pv-player" controls playsinline></video>
+                        <a id="pv-open" target="_blank" rel="noopener">打开成片</a>
+                    </div>
+                </div>
+            </aside>
         </div>
-        <div id="thread"></div>
-        <form class="pv-composer" id="composer">
-            <input id="draft" type="text" placeholder="说一句，或输入打开文章 " autocomplete="off">
-            <button type="submit">发送</button>
-            <button type="button" id="agree">同意</button>
-        </form>
     </main>
 </body>
 </html>

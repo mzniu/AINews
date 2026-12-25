@@ -2,11 +2,111 @@
     const packageHost = document.getElementById('package');
     const listHost = document.getElementById('work-list');
     const threadHost = document.getElementById('thread');
+    const productionMode = document.getElementById('production-mode');
     const WORK_KEY = 'ainews-media-agent-work';
     let current = null;
+    let activityMonitor = null;
+    let pendingDelete = '';
+    let pendingHostDelete = '';
+    let listToken = 0;
 
     function escapeText(value) {
         return String(value || '').replace(/[&<>]/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch]));
+    }
+
+    function escapeAttr(value) {
+        return escapeText(value).replace(/"/g, '&quot;');
+    }
+
+    function listKind(line) {
+        if (/^[-•]\s+/.test(line)) return 'ul';
+        if (/^\d+[.、]\s+/.test(line)) return 'ol';
+        if (/^[A-H][.、]\s+/.test(line)) return 'ol-a';
+        return '';
+    }
+
+    function statusLineClass(line) {
+        if (/^(技能没有完成|这一轮计划已丢弃|这一版没有采纳|导演这一轮没有完成|未检测到)/.test(line)) return 'is-alert';
+        if (/^(计划已更新|这一轮没有改计划)/.test(line)) return 'is-quiet';
+        return '';
+    }
+
+    function linkifyPaths(value) {
+        const text = String(value || '');
+        const pattern = /(?:^|[^A-Za-z0-9])([A-Za-z]:\\(?:[^\\/:*?"<>|\r\n\s']+\\)*[^\\/:*?"<>|\r\n\s']+|[A-Za-z]:\/(?!\/)(?:[^\\/:*?"<>|\r\n\s']+\/)*[^\\/:*?"<>|\r\n\s']+|data[\\/](?:[^\\/:*?"<>|\r\n\s']+[\\/])*[^\s\\/:*?"<>|\r\n']+)/g;
+        let html = '';
+        let last = 0;
+        for (const match of text.matchAll(pattern)) {
+            const start = match.index + match[0].length - match[1].length;
+            let path = match[1].replace(/[.,;:，。、；：)）\]】"'`]+$/u, '');
+            if (path.length < 4 || !/[\\/]/.test(path.slice(2))) continue;
+            html += escapeText(text.slice(last, start));
+            html += `<a class="ma-path" href="#" data-path="${escapeAttr(path)}" title="点击打开，右键打开所在文件夹">${escapeText(path)}</a>`;
+            last = start + path.length;
+        }
+        html += escapeText(text.slice(last));
+        return html;
+    }
+
+    function headingText(line) {
+        const text = String(line || '').trim();
+        const bold = text.match(/^\*\*([^*]+)\*\*$/) || text.match(/^__([^_]+)__$/);
+        if (bold) return bold[1].trim();
+        const hash = text.match(/^#{1,3}\s+(.+)$/);
+        return hash ? hash[1].trim() : '';
+    }
+
+    function renderInline(raw) {
+        const text = String(raw || '');
+        const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__/g;
+        let html = '';
+        let last = 0;
+        for (const match of text.matchAll(pattern)) {
+            html += linkifyPaths(text.slice(last, match.index));
+            if (match[1] != null) {
+                html += `<code>${linkifyPaths(match[1])}</code>`;
+            } else {
+                html += `<strong>${linkifyPaths(match[2] != null ? match[2] : match[3])}</strong>`;
+            }
+            last = match.index + match[0].length;
+        }
+        html += linkifyPaths(text.slice(last));
+        return html;
+    }
+
+    function formatMessage(value) {
+        const text = String(value || '').trim();
+        if (!text) return '';
+        const html = [];
+        text.split(/\n{2,}/).forEach((block) => {
+            const lines = block.split('\n').map((line) => line.trim()).filter(Boolean);
+            let index = 0;
+            while (index < lines.length) {
+                const kind = listKind(lines[index]);
+                if (kind) {
+                    const items = [];
+                    while (index < lines.length && listKind(lines[index]) === kind) {
+                        items.push(lines[index].replace(/^([-*•]|\d+[.、]|[A-H][.、])\s+/, ''));
+                        index += 1;
+                    }
+                    const tag = kind === 'ul' ? 'ul' : 'ol';
+                    const type = kind === 'ol-a' ? ' type="A"' : '';
+                    html.push(`<${tag}${type}>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</${tag}>`);
+                    continue;
+                }
+                const title = headingText(lines[index]);
+                if (title) {
+                    html.push(`<h3 class="ma-md-title">${renderInline(title)}</h3>`);
+                    index += 1;
+                    continue;
+                }
+                const tone = statusLineClass(lines[index]);
+                const line = renderInline(lines[index]);
+                html.push(tone ? `<p class="ma-status-line ${tone}">${line}</p>` : `<p>${line}</p>`);
+                index += 1;
+            }
+        });
+        return html.join('');
     }
 
     async function api(url, options) {
@@ -15,6 +115,7 @@
         if (!response.ok) {
             const error = new Error(data.detail || '请求失败');
             error.detail = data.detail || '请求失败';
+            error.status = response.status;
             throw error;
         }
         return data;
@@ -33,6 +134,14 @@
         return sessionStorage.getItem(WORK_KEY) || '';
     }
 
+    function stageLabel(stage) {
+        return {plan: '计划', narration: '配音', avatar: '数字人', render: '成片'}[stage] || stage || '';
+    }
+
+    function productionModeLabel(mode) {
+        return mode === 'digital_human_news' ? '数字人口播快讯' : '普通精品快讯';
+    }
+
     function statusClass(status) {
         if (status === 'ready') return 'is-ready';
         if (status === 'qa_failed' || status === 'abandoned') return 'is-failed';
@@ -40,33 +149,407 @@
         return '';
     }
 
-    function planLines() {
+    function jobTimeline() {
         try {
-            const plan = JSON.parse((current && current.job && current.job.plan_json) || '{}');
-            return Array.isArray(plan.lines) ? plan.lines : [];
+            return JSON.parse((current && current.job && current.job.timeline_json) || '{}') || {};
+        } catch (error) {
+            return {};
+        }
+    }
+
+    function timelineLines() {
+        const lines = jobTimeline().lines;
+        return Array.isArray(lines) ? lines : [];
+    }
+
+    function artifactBlock() {
+        const job = current.job;
+        const textById = {};
+        planLines().forEach((line) => {
+            if (line && line.id) textById[line.id] = line.text || '';
+        });
+        const clips = timelineLines().filter((line) => line && (line.audio_path || line.avatar_path)).map((line, index) => {
+            const seconds = Number(line.duration);
+            const timing = seconds > 0 ? ` · ${Math.round(seconds * 10) / 10} 秒` : '';
+            const base = '/api/premium-videos/' + encodeURIComponent(job.id) + '/lines/' + encodeURIComponent(line.id);
+            const audio = line.audio_path ? `<audio controls preload="none" src="${base}/audio"></audio>` : '';
+            const avatar = line.avatar_path ? `<video controls preload="none" src="${base}/avatar"></video>` : '';
+            return `<li><strong>第 ${index + 1} 句${timing}</strong><p>${escapeText(textById[line.id] || '')}</p>${audio}${avatar}</li>`;
+        }).join('');
+        const track = jobTimeline().avatar;
+        const preview = job.production_mode === 'digital_human_news' && track && track.path
+            ? `<div class="ma-artifacts" data-avatar-preview><strong>全片数字人口型</strong><video controls preload="none" src="/api/premium-videos/${encodeURIComponent(job.id)}/avatar"></video></div>`
+            : '';
+        return preview + (clips ? `<ol class="ma-artifacts">${clips}</ol>` : '<p class="ma-note">还没有配音。</p>');
+    }
+
+    function materialImages() {
+        try {
+            const data = JSON.parse((current && current.job && current.job.materials_json) || '{}');
+            return Array.isArray(data.images) ? data.images : [];
         } catch (error) {
             return [];
         }
     }
 
+    function selectedShots() {
+        const catalog = {};
+        materialImages().forEach((row) => {
+            if (row && row.id) catalog[String(row.id)] = row;
+        });
+        const shots = [];
+        planLines().forEach((line, index) => {
+            const visual = line && line.visual;
+            if (!visual || visual.type !== 'image' || !visual.image_id) return;
+            const meta = catalog[String(visual.image_id)] || {};
+            shots.push({
+                key: String(visual.image_id) + ':' + index,
+                lineIndex: index,
+                imageId: String(visual.image_id),
+                text: line.text || '',
+                description: meta.description || visual.reason || '',
+                watermark: meta.watermark === true,
+            });
+        });
+        return shots;
+    }
+
+    function shotPreview(shot) {
+        const jobId = current.job.id;
+        const src = '/api/premium-videos/' + encodeURIComponent(jobId) + '/images/' + encodeURIComponent(shot.imageId);
+        const mark = shot.watermark ? '<span class="ma-watermark">有水印</span>' : '';
+        return `<figure class="ma-shot-preview">
+            <img src="${src}" alt="${escapeText(shot.description || ('第 ' + (shot.lineIndex + 1) + ' 句配图'))}">
+            <figcaption>${mark}<strong>第 ${shot.lineIndex + 1} 句</strong><p>${escapeText(shot.text || shot.description || '')}</p></figcaption>
+        </figure>`;
+    }
+
+    function imageBoard() {
+        const shots = selectedShots();
+        if (!shots.length) return '<p class="ma-note">还没有选进镜头的配图。</p>';
+        const selected = shots.some((shot) => shot.key === current.selectedShot) ? current.selectedShot : shots[0].key;
+        current.selectedShot = selected;
+        const cards = shots.map((shot) => {
+            const src = '/api/premium-videos/' + encodeURIComponent(current.job.id) + '/images/' + encodeURIComponent(shot.imageId);
+            const on = shot.key === selected;
+            return `<button type="button" class="ma-shot${on ? ' is-selected' : ''}" data-key="${escapeText(shot.key)}" aria-pressed="${on ? 'true' : 'false'}">
+                <img src="${src}" alt="">
+                <small>第 ${shot.lineIndex + 1} 句${shot.watermark ? ' · 有水印' : ''}</small>
+            </button>`;
+        }).join('');
+        const active = shots.find((shot) => shot.key === selected) || shots[0];
+        return `<div class="ma-shots">${cards}</div>${shotPreview(active)}`;
+    }
+
+    function filmBlock() {
+        const job = current.job;
+        if (!job.video_url) return '<p class="ma-note">成片还没出来。</p>';
+        return `<video controls preload="metadata" src="${escapeText(job.video_url)}"></video>`;
+    }
+
+    function publishCopyData() {
+        const job = current && current.job;
+        if (job && job.publish_copy && Array.isArray(job.publish_copy.platforms)) {
+            return job.publish_copy;
+        }
+        const plan = currentPlan();
+        if (plan.publish_copy && Array.isArray(plan.publish_copy.platforms)) {
+            return plan.publish_copy;
+        }
+        return {platforms: []};
+    }
+
+    function publishCopyBlock() {
+        const data = publishCopyData();
+        const platforms = data.platforms || [];
+        if (!current.job.video_url) {
+            return '<p class="ma-note">出片后会按已配置平台生成发布文案。</p>';
+        }
+        if (!platforms.length) {
+            return `<p class="ma-note">还没有发布文案。</p>
+            <div class="ma-copy-toolbar">
+                <button type="button" class="ma-btn" id="publish-copy-refresh">生成文案</button>
+            </div>`;
+        }
+        const cards = platforms.map((row) => {
+            const tags = (row.tags || []).map((tag) => `<code>#${escapeText(String(tag).replace(/^#/, ''))}</code>`).join('');
+            const limits = row.limits || {};
+            const meta = [
+                row.hint || '',
+                limits.max_title_length ? `标题 ≤ ${limits.max_title_length} 字` : '',
+                limits.max_tags ? `标签 ≤ ${limits.max_tags} 个` : '',
+            ].filter(Boolean).join(' · ');
+            return `<article class="ma-copy-card" data-platform="${escapeAttr(row.platform_id || '')}">
+                <h4>${escapeText(row.display_name || row.platform_id || '平台')}</h4>
+                ${meta ? `<p class="ma-copy-meta">${escapeText(meta)}</p>` : ''}
+                <div class="ma-copy-row"><strong>标题</strong><span>${escapeText(row.title || '—')}</span>
+                <button type="button" class="ma-btn ma-copy-clip" data-field="title">复制</button></div>
+                <div class="ma-copy-row"><strong>摘要</strong><span>${escapeText(row.summary || '—')}</span>
+                <button type="button" class="ma-btn ma-copy-clip" data-field="summary">复制</button></div>
+                <div class="ma-copy-row"><strong>标签</strong><div class="ma-copy-tags">${tags || '<span>—</span>'}</div>
+                <button type="button" class="ma-btn ma-copy-clip" data-field="tags">复制</button></div>
+            </article>`;
+        }).join('');
+        return `<div class="ma-copy-toolbar">
+            <button type="button" class="ma-btn" id="publish-copy-refresh">刷新</button>
+            <button type="button" class="ma-btn" id="publish-copy-llm">按平台润色</button>
+        </div>${cards}`;
+    }
+
+    async function refreshPublishCopy(llm) {
+        if (!current || !current.id) return;
+        const url = '/api/premium-videos/' + encodeURIComponent(current.id) + '/publish-copy/generate';
+        const data = await api(url, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({llm: Boolean(llm)}),
+        });
+        if (data.plan_json) current.job.plan_json = data.plan_json;
+        if (data.publish_copy) current.job.publish_copy = data.publish_copy;
+        paint();
+    }
+
+    function contentStudioData() {
+        const job = current && current.job;
+        if (job && job.content_studio) return job.content_studio;
+        const plan = currentPlan();
+        return plan.content_studio || {};
+    }
+
+    function contentStudioBlock() {
+        const data = contentStudioData();
+        const titles = data.title_suggestions || {};
+        const brief = data.cover_brief || {};
+        const candidates = (titles.candidates || []).slice(0, 8);
+        const list = candidates.length
+            ? `<ol class="ma-studio-titles">${candidates.map((row) => (
+                `<li>${escapeText(row.text || '')}${row.strategy ? ' · ' + escapeText(row.strategy) : ''}</li>`
+            )).join('')}</ol>`
+            : '<p class="ma-note">写完多平台文案后会生成标题建议。</p>';
+        const sizes = (brief.sizes || []).map((row) => escapeText((row.label || '') + ' ' + (row.ratio || ''))).join(' · ');
+        const sug = data.suggestions || {};
+        const nxt = sug.next || {};
+        const suggestLine = nxt.tool
+            ? `<p class="ma-note">导演建议 · ${escapeText(sug.phase || '')}：下一轮 <strong>${escapeText(nxt.tool)}</strong> — ${escapeText(nxt.reason || '')}</p>`
+            : '';
+        return `<div class="ma-copy-toolbar">
+            <button type="button" class="ma-btn" id="content-studio-refresh">刷新</button>
+        </div>
+        ${suggestLine}
+        <p class="ma-note">标题候选</p>${list}
+        <p class="ma-note">封面 brief</p>
+        <div class="ma-copy-card">
+            <div class="ma-copy-row"><strong>主标</strong><span>${escapeText(brief.title_line || '—')}</span></div>
+            <div class="ma-copy-row"><strong>Hook</strong><span>${escapeText(brief.hook || '—')}</span></div>
+            ${sizes ? `<p class="ma-copy-meta">${sizes}</p>` : ''}
+            <p class="ma-copy-meta">${escapeText(brief.notes || '按 guizang_cover 技能出图')}</p>
+        </div>`;
+    }
+
+    async function refreshContentStudio() {
+        if (!current || !current.id) return;
+        const data = await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/content-studio');
+        if (data.plan_json) current.job.plan_json = data.plan_json;
+        if (data.content_studio) current.job.content_studio = data.content_studio;
+        paint();
+    }
+
+    function bindContentStudioActions() {
+        const btn = document.getElementById('content-studio-refresh');
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+            btn.disabled = true;
+            refreshContentStudio().catch((error) => {
+                btn.textContent = error.detail || error.message;
+            }).finally(() => {
+                if (btn.isConnected) btn.disabled = false;
+            });
+        });
+    }
+
+    function bindPublishCopyActions() {
+        const refresh = document.getElementById('publish-copy-refresh');
+        if (refresh) {
+            refresh.addEventListener('click', () => {
+                refresh.disabled = true;
+                refreshPublishCopy(false).catch((error) => {
+                    refresh.textContent = error.detail || error.message;
+                }).finally(() => {
+                    if (refresh.isConnected) refresh.disabled = false;
+                });
+            });
+        }
+        const llm = document.getElementById('publish-copy-llm');
+        if (llm) {
+            llm.addEventListener('click', () => {
+                llm.disabled = true;
+                refreshPublishCopy(true).catch((error) => {
+                    llm.textContent = error.detail || error.message;
+                }).finally(() => {
+                    if (llm.isConnected) llm.disabled = false;
+                });
+            });
+        }
+        packageHost.querySelectorAll('.ma-copy-clip').forEach((button) => {
+            button.addEventListener('click', () => {
+                const card = button.closest('.ma-copy-card');
+                if (!card) return;
+                const field = button.dataset.field;
+                let text = '';
+                if (field === 'title' || field === 'summary') {
+                    const row = button.closest('.ma-copy-row');
+                    const span = row && row.querySelector('span');
+                    text = span ? span.textContent.trim() : '';
+                } else if (field === 'tags') {
+                    const platformId = card.dataset.platform;
+                    const row = publishCopyData().platforms.find((item) => item.platform_id === platformId);
+                    text = (row && row.tags || []).map((tag) => '#' + String(tag).replace(/^#/, '')).join(' ');
+                }
+                if (!text || text === '—') return;
+                navigator.clipboard.writeText(text).then(() => {
+                    const label = button.textContent;
+                    button.textContent = '已复制';
+                    setTimeout(() => { button.textContent = label; }, 1200);
+                });
+            });
+        });
+    }
+
+    function panel(id, title, body, openByDefault) {
+        const existing = document.getElementById('panel-' + id);
+        const open = existing ? existing.open : openByDefault;
+        return `<details class="ma-panel" id="panel-${id}"${open ? ' open' : ''}>
+            <summary>${escapeText(title)}</summary>
+            <div class="ma-panel-body">${body}</div>
+        </details>`;
+    }
+
+    function currentPlan() {
+        try {
+            return JSON.parse((current && current.job && current.job.plan_json) || '{}');
+        } catch (error) {
+            return {};
+        }
+    }
+
+    function planLines() {
+        const plan = currentPlan();
+        return Array.isArray(plan.lines) ? plan.lines : [];
+    }
+
+    function scriptBody() {
+        const lines = planLines();
+        if (!lines.length) return '<p class="ma-note">还没有口播。</p>';
+        const labels = {
+            image_entrance: '配图入场',
+            kinetic_title: '节拍大字',
+            magazine_split: '杂志分栏',
+            paper_compare: '纸面对照',
+            blur_reveal: '模糊揭示',
+            iris_open: '圆窗打开',
+            light_leak: '漏光',
+            flash_cut: '闪切',
+            scanline: '扫描线',
+            duotone: '双色',
+            lower_third: '下三分',
+            stagger_title: '逐字弹出',
+            wipe_reveal: '横向擦开',
+            clock_wipe: '时钟擦除',
+            zoom_punch: '冲击推进',
+            flip_in: '翻转入场',
+            blinds: '百叶窗',
+            film_burn: '胶片灼烧',
+            halftone: '网点',
+            quote_card: '引语卡',
+        };
+        const chapters = currentPlan().chapters;
+        const byLine = {};
+        if (Array.isArray(chapters)) {
+            chapters.forEach((chapter) => {
+                (chapter.line_ids || []).forEach((id) => { byLine[id] = chapter; });
+            });
+        }
+        let html = planPlaybook();
+        let lastId = '';
+        lines.forEach((line, index) => {
+            const chapter = byLine[line.id];
+            if (chapter && chapter.id !== lastId) {
+                const name = labels[chapter.effect] || '配图入场';
+                html += `<p class="ma-note">${escapeText(chapter.title || '本章')} · ${escapeText(name)}</p>`;
+                if (chapter.copy) html += `<p class="ma-chapter-copy">${escapeText(chapter.copy)}</p>`;
+                lastId = chapter.id;
+            }
+            html += `<label class="ma-field">第 ${index + 1} 句
+                <textarea id="line-${index}" data-index="${index}">${escapeText(line.text || '')}</textarea>
+                <span class="ma-error" id="line-error-${index}" role="alert"></span>
+            </label>`;
+        });
+        return html;
+    }
+
+    function planPlaybook() {
+        const playbook = currentPlan().playbook;
+        if (!playbook || !playbook.name) return '';
+        const reason = playbook.fallback ? '推荐不明显，用的是当前打法。' : (playbook.reason || '');
+        return `<p class="ma-note">打法：${escapeText(playbook.name)}${reason ? '。' + escapeText(reason) : ''}</p>`;
+    }
+
     async function loadList() {
+        const token = ++listToken;
         const data = await api('/api/premium-videos/works');
+        if (token !== listToken) return;
         const works = data.works || [];
         const activeId = current && current.id;
         listHost.innerHTML = (works.length ? '' : '<p class="ma-note">还没有作品。</p>')
             + works.map((work) => {
                 const stage = work.status === 'active' ? ' · ' + (work.stage_label || '') : '';
-                return `<button type="button" class="work-link${work.id === activeId ? ' is-active' : ''}" data-id="${escapeText(work.id)}" ${work.id === activeId ? 'aria-current="true"' : ''}>
-                    <span>${escapeText(work.title)}</span>
-                    <small class="ma-status ${statusClass(work.status)}">${escapeText(work.status_label || '')}${escapeText(stage)}</small>
-                </button>`;
+                const mode = work.production_mode ? ' · ' + productionModeLabel(work.production_mode) : '';
+                const confirming = pendingDelete === work.id;
+                return `<div class="work-row">
+                    <button type="button" class="work-link${work.id === activeId ? ' is-active' : ''}" data-id="${escapeText(work.id)}" ${work.id === activeId ? 'aria-current="true"' : ''}>
+                        <span>${escapeText(work.title)}</span>
+                        <small class="ma-status ${statusClass(work.status)}">${escapeText(work.status_label || '')}${escapeText(stage)}${escapeText(mode)}</small>
+                    </button>
+                    <button type="button" class="work-delete${confirming ? ' is-confirm' : ''}" data-id="${escapeText(work.id)}" aria-label="${confirming ? '确认删除选题' : '删除选题'}">${confirming ? '确认删除' : '删除'}</button>
+                </div>`;
             }).join('');
         listHost.querySelectorAll('.work-link').forEach((button) => {
-            button.addEventListener('click', () => openWork(button.dataset.id));
+            button.addEventListener('click', () => {
+                pendingDelete = '';
+                openWork(button.dataset.id);
+            });
+        });
+        listHost.querySelectorAll('.work-delete').forEach((button) => {
+            button.addEventListener('click', (event) => {
+                event.stopPropagation();
+                deleteWork(button.dataset.id).catch((error) => {
+                    button.textContent = error.detail || error.message;
+                });
+            });
         });
     }
 
-    async function openWork(id) {
+    async function deleteWork(id) {
+        if (pendingDelete !== id) {
+            pendingDelete = id;
+            await loadList();
+            return;
+        }
+        pendingDelete = '';
+        try {
+            await api('/api/premium-videos/' + encodeURIComponent(id), {method: 'DELETE'});
+        } catch (error) {
+            if (!/不存在/.test(error.detail || '')) throw error;
+        }
+        if (current && current.id === id) {
+            current = null;
+            sessionStorage.removeItem(WORK_KEY);
+            starters();
+        }
+        await loadList();
+    }
+
+    async function openWork(id, {watchActivity: shouldWatchActivity = true} = {}) {
         remember(id);
         const data = await api('/api/premium-videos/' + encodeURIComponent(id));
         current = {
@@ -75,28 +558,55 @@
             agree_enabled: data.agree_enabled,
             profiles: data.profiles || [],
             messages: data.messages || [],
+            templates: [],
+            templateId: '',
         };
-        const mode = document.getElementById('mode');
-        if (mode && data.job.mode) mode.value = data.job.mode;
+        if (data.job.video_url && !(data.job.publish_copy && (data.job.publish_copy.platforms || []).length)) {
+            try {
+                const copied = await api('/api/premium-videos/' + encodeURIComponent(id) + '/publish-copy/generate', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({llm: false}),
+                });
+                if (copied.plan_json) current.job.plan_json = copied.plan_json;
+                if (copied.publish_copy) current.job.publish_copy = copied.publish_copy;
+            } catch (error) {
+                /* keep client-side build from plan */
+            }
+        }
+        try {
+            const plan = JSON.parse(data.job.plan_json || '{}');
+            current.templateId = plan.template_id || 'flash_news_portrait';
+            const listed = await api('/api/ingestion/render-templates');
+            current.templates = listed.templates || [];
+        } catch (error) {
+            current.templateId = 'flash_news_portrait';
+        }
+        try {
+            const hosts = await api('/api/digital-human/profiles');
+            current.hosts = hosts.profiles || [];
+        } catch (error) {
+            current.hosts = current.profiles || [];
+        }
         paint();
         loadList();
+        if (shouldWatchActivity) startActivityWatch(id);
+    }
+
+    function starterHost() {
+        const host = document.getElementById('starter-results');
+        host.hidden = false;
+        return host;
     }
 
     function starters() {
-        packageHost.innerHTML = `<p>把一篇资讯做成成片</p>
-            <button type="button" id="start-library">从资讯库选一篇</button>
-            <button type="button" id="start-hot">从热榜选一条</button>
-            <button type="button" id="start-paste">粘贴链接</button>
-            <div id="starter-results"></div>`;
-        threadHost.innerHTML = '<div class="ma-empty"><strong>对话会写在这里</strong><p>先在右边选定一篇资讯。计划模式只改计划，执行模式才会配音和出片。</p></div>';
-        document.getElementById('start-library').addEventListener('click', showArticles);
-        document.getElementById('start-hot').addEventListener('click', showHot);
-        document.getElementById('start-paste').addEventListener('click', () => document.getElementById('draft').focus());
+        packageHost.innerHTML = '<p class="ma-note">选定资讯后，成片内容会显示在这里。</p>';
+        threadHost.innerHTML = '<div class="ma-empty"><strong>对话会写在这里</strong><p>先在页头选定一篇资讯。说一句就能改脚本、配音或出片。</p></div>';
     }
 
     async function showArticles() {
         const data = await api('/api/media-agent/articles');
-        const host = document.getElementById('starter-results');
+        const host = starterHost();
         host.innerHTML = (data.articles || []).map((article) => (
             `<button type="button" class="pick" data-id="${escapeText(article.id)}">${escapeText(article.title)}</button>`
         )).join('') || '<p class="ma-note">没有可选的资讯。</p>';
@@ -107,32 +617,98 @@
 
     async function showHot() {
         const data = await api('/api/media-agent/hot');
-        const host = document.getElementById('starter-results');
+        const host = starterHost();
         host.innerHTML = (data.items || []).map((item) => (
-            `<button type="button" class="pick" data-title="${escapeText(item.title)}">${escapeText(item.title)}</button>`
+            `<button type="button" class="pick" data-article-id="${escapeAttr(item.article_id || '')}" data-url="${escapeAttr(item.url || '')}">${escapeText(item.title)}</button>`
         )).join('') || '<p class="ma-note">热榜是空的。</p>';
         host.querySelectorAll('.pick').forEach((button) => {
-            button.addEventListener('click', async () => {
-                const found = await api('/api/media-agent/articles?q=' + encodeURIComponent(button.dataset.title));
-                const articles = found.articles || [];
-                if (articles.length === 1) chooseArticle(articles[0].id);
-                else host.innerHTML = articles.map((article) => (
-                    `<button type="button" class="pick" data-id="${escapeText(article.id)}">${escapeText(article.title)}</button>`
-                )).join('') || '<p class="ma-note">没有对应资讯。</p>';
-                host.querySelectorAll('.pick').forEach((next) => {
-                    next.addEventListener('click', () => chooseArticle(next.dataset.id));
-                });
-            });
+            button.addEventListener('click', () => openHot(button));
         });
+    }
+
+    async function openHot(button) {
+        const host = starterHost();
+        const articleId = button.dataset.articleId || '';
+        const url = button.dataset.url || '';
+        host.innerHTML = '<p class="ma-note">正在打开这条热榜…</p>';
+        try {
+            if (articleId) {
+                await chooseArticle(articleId);
+                return;
+            }
+            if (!url) {
+                host.innerHTML = '<p class="ma-note">这条热榜没有链接，没法开新对话。</p>';
+                return;
+            }
+            const created = await pasteArticle(url);
+            host.innerHTML = '';
+            await openWork(created.job_id);
+        } catch (error) {
+            host.innerHTML = `<p class="ma-note">${escapeText(error.detail || error.message || '打开失败')}</p>`;
+        }
     }
 
     async function chooseArticle(articleId) {
         const created = await api('/api/premium-videos', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({article_id: articleId}),
+            body: JSON.stringify({article_id: articleId, production_mode: productionMode.value}),
         });
+        document.getElementById('starter-results').innerHTML = '';
         await openWork(created.job_id);
+    }
+
+    function pasteArticle(url) {
+        return api('/api/media-agent/paste', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({url, production_mode: productionMode.value}),
+        });
+    }
+
+    function hostStatus(profile) {
+        return {untested: '未试听', testing: '正在试听', passed: '试听已通过', failed: '试听未通过'}[profile.test_status] || '未试听';
+    }
+
+    function hostKind(profile) {
+        if (profile.avatar_kind === 'none' || profile.voice_only) return '只配音';
+        if (profile.avatar_kind === 'image') return '出镜 · 图片';
+        return '出镜 · 视频';
+    }
+
+    async function deleteHost(id) {
+        if (pendingHostDelete !== id) {
+            pendingHostDelete = id;
+            paint();
+            return;
+        }
+        pendingHostDelete = '';
+        await api('/api/digital-human/profiles/' + encodeURIComponent(id), {method: 'DELETE'});
+        await openWork(current.id);
+    }
+
+    function openHost(id) {
+        const href = '/digital-human' + (id ? '?profile=' + encodeURIComponent(id) : '');
+        if (window.parent && window.parent !== window) {
+            window.parent.postMessage({type: 'ainews-open', href: href}, window.location.origin);
+            return;
+        }
+        location.href = href;
+    }
+
+    function hostList(hosts) {
+        if (!hosts.length) return '<p class="ma-note">还没有主播。点「配置主播」去添加。</p>';
+        return hosts.map((profile) => {
+            const confirming = pendingHostDelete === profile.id;
+            return `<div class="host-row">
+            <strong>${escapeText(profile.name || '未命名方案')}</strong>
+            <div class="host-actions">
+                <button type="button" class="ma-btn host-config" data-id="${escapeText(profile.id)}">修改</button>
+                <button type="button" class="ma-btn host-delete${confirming ? ' is-confirm' : ''}" data-id="${escapeText(profile.id)}">${confirming ? '确认删除' : '删除'}</button>
+            </div>
+            <small>${escapeText(hostKind(profile))} · ${escapeText(hostStatus(profile))}</small>
+        </div>`;
+        }).join('');
     }
 
     function paint() {
@@ -141,25 +717,47 @@
             return;
         }
         const job = current.job;
-        threadHost.innerHTML = (current.messages || []).map((message) => (
-            `<article class="ma-msg is-${escapeText(message.role)}"><strong>${message.role === 'user' ? '你' : 'Agent'}</strong><p>${escapeText(message.body)}</p></article>`
-        )).join('') || '<div class="ma-empty"><p>说一句，导演会改计划。</p></div>';
+        renderThread();
         const lines = planLines();
-        const profiles = current.profiles || [];
-        packageHost.innerHTML = `<div class="ma-package-head"><h2>${escapeText(job.entry_article_id ? '当前作品' : '未选素材')}</h2><span class="ma-status ${statusClass(job.status)}">${escapeText(job.stage || '')}</span></div>
-            <label class="ma-field">主播方案
+        const profiles = (current.profiles || []).filter((profile) => profile.id);
+        const hosts = current.hosts || profiles;
+        const shots = selectedShots();
+        const spoken = timelineLines().filter((line) => line && (line.audio_path || line.avatar_path));
+        packageHost.innerHTML = `<div class="ma-package-head"><h2>${escapeText(job.entry_article_id ? '当前作品' : '未选素材')}</h2><span class="ma-status ${statusClass(job.status)}">${escapeText(productionModeLabel(job.production_mode))} · ${escapeText(stageLabel(job.stage))}</span></div>
+            ${panel('images', '配图' + (shots.length ? ' · ' + shots.length : ''), imageBoard(), true)}
+            ${panel('template', '模板', `<label class="ma-field">背景模板
+                <select id="template">${(current.templates || []).map((item) => `<option value="${escapeText(item.id)}" ${item.id === current.templateId ? 'selected' : ''}>${escapeText(item.label || item.id)}</option>`).join('')}</select>
+            </label>`, false)}
+            ${panel('narration', '配音' + (spoken.length ? ' · ' + spoken.length : ''), `<label class="ma-field">这条作品使用
                 <select id="profile">${profiles.map((profile) => `<option value="${escapeText(profile.id)}" ${profile.id === job.profile_id ? 'selected' : ''}>${escapeText(profile.name)}</option>`).join('')}<option value="">不选</option></select>
             </label>
-            ${lines.map((line, index) => `<label class="ma-field">第 ${index + 1} 句
-                <textarea id="line-${index}" data-index="${index}">${escapeText(line.text || '')}</textarea>
-                <span class="ma-error" id="line-error-${index}" role="alert"></span>
-            </label>`).join('')}
-            <p class="ma-note" id="render-reason"></p>
-            ${job.video_url ? `<video controls src="${escapeText(job.video_url)}"></video>` : ''}
+            <div class="host-list">${hostList(hosts)}</div>
+            <button type="button" class="ma-btn" id="host-new">配置主播</button>
+            ${artifactBlock()}`, spoken.length > 0 || hosts.length > 0)}
+            ${panel('script', '口播 · ' + lines.length, scriptBody(), true)}
+            ${panel('film', '成片', filmBlock(), Boolean(job.video_url))}
+            ${panel('content-studio', '内容工作室', contentStudioBlock(), true)}
+            ${panel('publish-copy', '发布文案', publishCopyBlock(), Boolean(job.video_url))}
+            <p class="ma-error" id="render-reason" role="alert">${escapeText(job.error || '')}</p>
             <div class="ma-actions">
                 <button type="button" class="ma-btn ma-btn-primary" id="agree" ${current.agree_enabled ? '' : 'disabled'}>同意</button>
                 <button type="button" class="ma-btn" id="abandon">放弃</button>
             </div>`;
+        const newHost = document.getElementById('host-new');
+        if (newHost) newHost.addEventListener('click', () => openHost(''));
+        packageHost.querySelectorAll('.host-config').forEach((button) => {
+            button.addEventListener('click', () => {
+                pendingHostDelete = '';
+                openHost(button.dataset.id);
+            });
+        });
+        packageHost.querySelectorAll('.host-delete').forEach((button) => {
+            button.addEventListener('click', () => {
+                deleteHost(button.dataset.id).catch((error) => {
+                    button.textContent = error.detail || error.message;
+                });
+            });
+        });
         const profile = document.getElementById('profile');
         if (profile) {
             profile.addEventListener('change', async () => {
@@ -171,11 +769,54 @@
                 await openWork(current.id);
             });
         }
+        const template = document.getElementById('template');
+        if (template) {
+            template.addEventListener('change', () => saveTemplate(template.value));
+        }
         packageHost.querySelectorAll('textarea').forEach((field) => {
             field.addEventListener('change', () => saveLines(field));
         });
+        bindPublishCopyActions();
+        bindContentStudioActions();
         document.getElementById('agree').addEventListener('click', agree);
         document.getElementById('abandon').addEventListener('click', abandon);
+        packageHost.querySelectorAll('.ma-shot').forEach((button) => {
+            button.addEventListener('click', () => selectShot(button.dataset.key));
+        });
+    }
+
+    function selectShot(key) {
+        const shots = selectedShots();
+        const shot = shots.find((item) => item.key === key);
+        if (!shot) return;
+        current.selectedShot = key;
+        packageHost.querySelectorAll('.ma-shot').forEach((button) => {
+            const on = button.dataset.key === key;
+            button.classList.toggle('is-selected', on);
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const preview = packageHost.querySelector('.ma-shot-preview');
+        if (preview) preview.outerHTML = shotPreview(shot);
+    }
+
+    function templateValue() {
+        const chosen = document.getElementById('template');
+        return chosen ? chosen.value : (current.templateId || '');
+    }
+
+    async function saveTemplate(templateId) {
+        const lines = planLines().map((line, index) => {
+            const editor = document.getElementById('line-' + index);
+            return Object.assign({}, line, {text: editor ? editor.value : line.text});
+        });
+        const profile = document.getElementById('profile');
+        current.templateId = templateId;
+        await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/plan', {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({profile_id: profile ? profile.value : '', lines: lines, template_id: templateId}),
+        });
+        await openWork(current.id);
     }
 
     async function saveLines(field) {
@@ -188,7 +829,7 @@
             await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/plan', {
                 method: 'PUT',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({profile_id: profile ? profile.value : '', lines: lines}),
+                body: JSON.stringify({profile_id: profile ? profile.value : '', lines: lines, template_id: templateValue()}),
             });
             await openWork(current.id);
         } catch (error) {
@@ -217,40 +858,174 @@
         await openWork(current.id);
     }
 
-    async function send(text) {
-        const cleaned = String(text || '').trim();
-        if (!cleaned) return;
-        if (/^https?:\/\//i.test(cleaned)) {
-            const data = await api('/api/media-agent/paste', {
+    function messageTools(message) {
+        if (!message || !message.card_json) return [];
+        try {
+            const card = JSON.parse(message.card_json);
+            return Array.isArray(card.tools) ? card.tools : [];
+        } catch (error) {
+            return [];
+        }
+    }
+
+    function renderTools(steps) {
+        return (steps || []).map((step) => {
+            const failed = step.state === 'error';
+            const input = step.input ? `<pre class="ma-tool-io">${linkifyPaths(step.input)}</pre>` : '';
+            const output = step.output
+                ? `<p class="ma-tool-title">${failed ? '失败' : '输出'}</p><pre class="ma-tool-io">${linkifyPaths(step.output)}</pre>`
+                : '';
+            return `<div class="ma-tool${failed ? ' is-error' : ''}"><p class="ma-tool-title">${escapeText(step.title || step.name || '')}</p>${input}${output}</div>`;
+        }).join('');
+    }
+
+    function renderThread() {
+        const messages = (current && current.messages) || [];
+        const liveSteps = (current && current.activity) || [];
+        const running = liveSteps.some((step) => step.state === 'running');
+        const pending = current && current.pending
+            ? `<article class="ma-msg is-agent ma-pending" aria-live="polite"><strong>Agent</strong><div class="ma-body">${renderTools(liveSteps)}${running ? '' : formatMessage(current.pending)}</div></article>`
+            : '';
+        const body = messages.map((message) => {
+            const role = message.role === 'user' ? 'user' : 'agent';
+            const tools = role === 'agent' ? renderTools(messageTools(message)) : '';
+            return `<article class="ma-msg is-${role}"><strong>${role === 'user' ? '你' : 'Agent'}</strong><div class="ma-body">${tools}${formatMessage(message.body)}</div></article>`;
+        }).join('');
+        threadHost.innerHTML = (body + pending) || '<div class="ma-empty"><p>说一句，导演会改计划。</p></div>';
+        threadHost.scrollTop = threadHost.scrollHeight;
+    }
+
+    async function openConversationPath(path, reveal) {
+        if (!current || !current.id || !path) return;
+        try {
+            await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/open-path', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({url: cleaned}),
+                body: JSON.stringify({path: path, reveal: Boolean(reveal)}),
             });
+            const note = threadHost.querySelector('.ma-path-note');
+            if (note) note.remove();
+        } catch (error) {
+            const note = threadHost.querySelector('.ma-path-note');
+            if (note) note.remove();
+            threadHost.insertAdjacentHTML('beforeend', `<p class="ma-error ma-path-note" role="alert">${escapeText(error.detail || error.message || '打不开这个文件')}</p>`);
+        }
+    }
+
+    threadHost.addEventListener('click', (event) => {
+        const link = event.target.closest('.ma-path');
+        if (!link) return;
+        event.preventDefault();
+        openConversationPath(link.dataset.path, false);
+    });
+
+    threadHost.addEventListener('contextmenu', (event) => {
+        const link = event.target.closest('.ma-path');
+        if (!link) return;
+        event.preventDefault();
+        openConversationPath(link.dataset.path, true);
+    });
+
+    function setSending(sending) {
+        const button = document.querySelector('#composer button[type="submit"]');
+        const input = document.getElementById('draft');
+        if (button) button.disabled = sending;
+        if (input) input.disabled = sending;
+    }
+
+    async function watchActivity(jobId, stop) {
+        while (!stop.done && current && current.id === jobId) {
+            try {
+                const activity = await api('/api/premium-videos/' + encodeURIComponent(jobId) + '/activity');
+                if (activity.busy) {
+                    stop.observedBusy = true;
+                    if (!stop.done && current && current.id === jobId) {
+                        setSending(true);
+                        current.pending = activity.label || current.pending;
+                        current.activity = activity.steps || [];
+                        renderThread();
+                    }
+                } else if (stop.observedBusy && current && current.id === jobId) {
+                    setSending(false);
+                    await openWork(jobId, {watchActivity: false});
+                    stop.done = true;
+                    if (activityMonitor === stop) activityMonitor = null;
+                    return;
+                } else if (stop.observedBusy || !stop.waitForStart) {
+                    setSending(false);
+                    stop.done = true;
+                    return;
+                }
+            } catch (error) {
+                /* Retry transient activity endpoint failures while this work is open. */
+            }
+            if (!stop.done) await new Promise((resolve) => setTimeout(resolve, 700));
+        }
+        if (activityMonitor === stop) activityMonitor = null;
+    }
+
+    function startActivityWatch(jobId, waitForStart = false) {
+        if (activityMonitor && !activityMonitor.done && activityMonitor.jobId === jobId) {
+            activityMonitor.waitForStart = activityMonitor.waitForStart || waitForStart;
+            return activityMonitor;
+        }
+        if (activityMonitor) activityMonitor.done = true;
+        const stop = {jobId, done: false, observedBusy: false, waitForStart};
+        activityMonitor = stop;
+        stop.promise = watchActivity(jobId, stop);
+        return stop;
+    }
+
+    async function send(text) {
+        const cleaned = String(text || '').trim();
+        if (!cleaned || (current && current.pending)) return;
+        if (/^https?:\/\//i.test(cleaned)) {
+            const data = await pasteArticle(cleaned);
             await openWork(data.job_id);
             return;
         }
         if (!current) return;
-        const mode = document.querySelector('#composer select').value;
-        await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/mode', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({mode: mode}),
-        });
-        const data = await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/messages', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({text: cleaned}),
-        });
-        current.messages = (current.messages || []).concat([{role: 'user', body: cleaned}, data.message]);
-        await openWork(current.id);
+        const jobId = current.id;
+        current.messages = (current.messages || []).concat([{role: 'user', body: cleaned}]);
+        current.pending = '正在思考';
+        current.activity = [];
+        renderThread();
+        setSending(true);
+        const stop = startActivityWatch(jobId, true);
+        let recoveredBusyTurn = false;
+        try {
+            await api('/api/premium-videos/' + encodeURIComponent(jobId) + '/messages', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({text: cleaned}),
+            });
+            stop.done = true;
+            if (current && current.id === jobId) {
+                current.pending = '';
+                current.activity = [];
+            }
+            await openWork(jobId);
+        } catch (error) {
+            stop.done = true;
+            if (error.status === 409) {
+                recoveredBusyTurn = true;
+                await openWork(jobId);
+                const input = document.getElementById('draft');
+                if (input) input.value = cleaned;
+                return;
+            }
+            if (current && current.id === jobId) {
+                current.pending = '';
+                current.activity = [];
+            }
+            renderThread();
+            throw error;
+        } finally {
+            stop.done = true;
+            if (!recoveredBusyTurn) setSending(false);
+            await stop.promise;
+        }
     }
-
-    document.getElementById('mode').addEventListener('change', () => {
-        const button = document.getElementById('agree');
-        if (!button) return;
-        const planning = document.getElementById('mode').value === 'plan';
-        button.disabled = planning || !(current && current.agree_enabled);
-    });
 
     document.getElementById('composer').addEventListener('submit', (event) => {
         event.preventDefault();
@@ -260,6 +1035,13 @@
         send(text).catch((error) => {
             threadHost.insertAdjacentHTML('beforeend', `<p class="ma-error" role="alert">${escapeText(error.detail || error.message)}</p>`);
         });
+    });
+
+    document.getElementById('start-library').addEventListener('click', showArticles);
+    document.getElementById('start-hot').addEventListener('click', showHot);
+    document.getElementById('start-paste').addEventListener('click', () => {
+        document.getElementById('starter-results').innerHTML = '';
+        document.getElementById('draft').focus();
     });
 
     const boot = bootWorkId();

@@ -113,12 +113,37 @@ def _outside(raw: str, roots: list[Path]) -> str | None:
         return _outside_absolute(raw, roots)
     if ".." not in path.parts:
         return None
+    if _is_unresolved_module_specifier(raw, roots):
+        return None
     try:
         if any((root / path).resolve().is_relative_to(root) for root in roots):
             return None
     except (OSError, ValueError):
         return raw
     return raw
+
+
+def _is_unresolved_module_specifier(raw: str, roots: list[Path]) -> bool:
+    """A TS/JS import such as ../lib/fonts is not a file the tool opened.
+
+    A backslash path, or a forward-slash path that resolves to a real file
+    outside the roots, is still an escape.
+    """
+    if "\\" in raw or "/" not in raw:
+        return False
+    parts = [part for part in raw.split("/") if part not in {".", ""}]
+    if ".." not in parts:
+        return False
+    if any(not re.fullmatch(r"(?:\.\.|[\w.-]+)", part) for part in parts):
+        return False
+    for root in roots:
+        try:
+            resolved = (root / raw).resolve()
+            if resolved.exists() and not resolved.is_relative_to(root):
+                return False
+        except (OSError, ValueError):
+            return False
+    return True
 
 
 def _outside_absolute(raw: str, roots: list[Path]) -> str | None:

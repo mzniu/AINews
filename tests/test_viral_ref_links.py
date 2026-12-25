@@ -93,7 +93,9 @@ def test_upsert_replace_and_unbind(client, monkeypatch):
 
     un = client.delete("/api/viral-ref/articles/art1/link")
     assert un.status_code == 200
-    assert client.get("/api/viral-ref/articles/art1/link").status_code == 404
+    empty = client.get("/api/viral-ref/articles/art1/link")
+    assert empty.status_code == 200
+    assert empty.json()["linked"] is False
 
 
 def test_snapshot_aligned_requires_revision_and_live_link():

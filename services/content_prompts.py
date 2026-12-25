@@ -45,8 +45,21 @@ TITLE_PROMPT_KEYS = (
     "comment_reply_patterns",
 )
 
+# These blocks ship empty: style lives in the playbook, and the settings form
+# submits every field. An empty value means "keep the bundled default".
 OPTIONAL_EMPTY_PROMPT_KEYS = frozenset(
-    {"first_comment_patterns", "summary_patterns", "comment_reply_patterns"}
+    {
+        "first_comment_patterns",
+        "summary_patterns",
+        "comment_reply_patterns",
+        "methodology_core",
+        "six_techniques_note",
+        "praise_tag_candidates",
+        "netizen_comment_examples",
+        "main_line2_patterns",
+        "subtitle_patterns",
+        "traffic_hook_patterns",
+    }
 )
 
 _SUMMARY_LENGTH_RE = re.compile(r"(\d+)\s*[-~～]\s*(\d+)\s*字")
@@ -217,12 +230,19 @@ def save_title_prompts(updates: dict[str, Any]) -> dict[str, str]:
     }
     if not present:
         raise ValueError("没有可保存的标题提示词字段")
+    allowed: dict[str, str] = {}
+    cleared: list[str] = []
     for key, value in present.items():
-        if key not in OPTIONAL_EMPTY_PROMPT_KEYS and not value:
+        if value:
+            allowed[key] = value
+            continue
+        if key not in OPTIONAL_EMPTY_PROMPT_KEYS:
             raise ValueError(f"{key} 不能为空")
-    allowed = present
+        cleared.append(key)
     local = _load_yaml(PROMPTS_LOCAL_PATH)
     title = local.setdefault("title", {})
+    for key in cleared:
+        title.pop(key, None)
     title.update(allowed)
     merged = _deep_merge(_load_yaml(PROMPTS_BASE_PATH), local)
     merged_title = merged.setdefault("title", {})

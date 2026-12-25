@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/static/css/app_shell.css">
     <script src="/static/js/shared/theme.js"></script>
     <script src="/static/js/shared/app_nav.js" defer></script>
-    <script src="/static/js/media_agent.js?v=20261114a" defer></script>
+    <script src="/static/js/media_agent.js?v=20261223a" defer></script>
     <style>
         body { margin: 0; height: 100vh; font-family: var(--font-ui); color: var(--color-text); background: var(--color-bg-solid, #f0f3fa); }
         button, input, textarea, select { font: inherit; color: inherit; }
@@ -16,11 +16,17 @@
         button:disabled { opacity: 0.5; cursor: not-allowed; }
         :focus-visible { outline: 2px solid var(--color-brand-vibrant); outline-offset: 2px; }
         .ma-shell { height: 100vh; display: flex; flex-direction: column; min-width: 0; }
-        .ma-lead { margin: 0; padding: 16px 20px 12px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-raised); }
-        .ma-lead h1 { margin: 0 0 4px; font-family: var(--font-display); font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
-        .ma-lead p { margin: 0; color: var(--color-text-soft); font-size: 14px; }
+        .ma-lead { margin: 0; padding: 16px 20px 12px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-raised); display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+        .ma-lead h1 { margin: 0; font-family: var(--font-display); font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+        .ma-lead-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+        .ma-lead-actions button { width: auto; margin: 0; text-align: center; }
+        .ma-lead-mode { display: inline-flex; align-items: center; gap: 8px; color: var(--color-text-muted); }
+        .ma-lead-mode select { padding: 6px 8px; border-radius: var(--radius-control); border: 1px solid var(--color-border-strong); background: var(--btn-surface-bg); color: var(--btn-surface-text); }
+        #starter-results { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow: auto; padding: 8px 20px 12px; background: var(--color-surface-raised); border-bottom: 1px solid var(--color-border); }
+        #starter-results:empty { display: none; }
         .ma-layout { flex: 1; display: flex; min-height: 0; }
         .ma-list, .ma-package { min-width: 0; background: var(--color-surface-raised); }
+        #work-list { min-height: 0; overflow: auto; }
         .ma-list { width: 232px; border-right: 1px solid var(--color-border); display: flex; flex-direction: column; padding: 12px; gap: 8px; overflow: auto; }
         .ma-thread { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 16px 16px; }
         .ma-package { width: 380px; border-left: 1px solid var(--color-border); overflow: auto; padding: 16px; }
@@ -38,7 +44,26 @@
         }
         #new-work, #render-button, #composer button[type="submit"] { width: 100%; text-align: center; }
         #composer button[type="submit"] { width: auto; background: var(--btn-primary-bg); color: var(--btn-primary-text); border-color: transparent; }
-        .work-link { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+        .work-row { position: relative; }
+        .work-link { display: flex; flex-direction: column; gap: 2px; width: 100%; padding-right: 8px; }
+        .work-delete {
+            display: none; position: absolute; right: 6px; top: 8px; z-index: 1;
+            min-height: 22px; padding: 0 8px; border-radius: var(--radius-pill);
+            border: 1px solid var(--btn-danger-bg); background: var(--btn-danger-bg); color: var(--btn-danger-text);
+            font-size: 12px; line-height: 20px;
+        }
+        .work-row:hover .work-delete, .work-row:focus-within .work-delete, .work-delete.is-confirm { display: inline-flex; }
+        .host-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+        .host-row {
+            display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center;
+            padding: 8px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-control);
+            background: var(--color-surface-raised);
+        }
+        .host-row strong { font-size: 14px; }
+        .host-row small { grid-column: 1 / -1; color: var(--color-text-soft); font-size: 12px; }
+        .host-actions { display: flex; gap: 6px; }
+        .host-row button, #host-new { min-height: 32px; padding: 4px 10px; }
+        .host-delete { border-color: var(--btn-danger-bg); background: var(--btn-danger-bg); color: var(--btn-danger-text); }
         .work-link.is-active { border-color: var(--color-brand-vibrant); background: var(--color-brand-tint, var(--color-info-bg)); }
         .work-link small, .ma-status { font-size: 12px; color: var(--color-text-soft); white-space: nowrap; }
         .ma-status { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: var(--radius-pill); background: var(--color-surface-inset); }
@@ -46,10 +71,32 @@
         .ma-status.is-rendering { color: var(--color-warning); background: var(--color-warning-bg); }
         .ma-status.is-failed { color: var(--color-error); background: var(--color-error-bg); }
         .ma-empty, .ma-msg { border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface-raised); padding: 12px 14px; }
-        .ma-empty p, .ma-msg p { margin: 4px 0 0; }
-        .ma-msg strong { font-size: 12px; color: var(--color-text-muted); }
-        .ma-msg.is-user { margin-left: 18%; background: var(--color-info-bg); }
-        .ma-msg.is-agent { margin-right: 8%; }
+        .ma-msg { max-width: 38rem; line-height: 1.65; font-size: 15px; overflow-wrap: break-word; }
+        .ma-msg > strong { display: block; margin-bottom: 6px; font-size: 12px; color: var(--color-text-muted); font-weight: 650; }
+        .ma-body strong { font-weight: 680; }
+        .ma-md-title { margin: 1em 0 0.35em; font-size: 15px; font-weight: 680; letter-spacing: -0.01em; line-height: 1.4; }
+        .ma-body > .ma-md-title:first-child { margin-top: 0; }
+        .ma-md-title::before { content: ""; display: inline-block; width: 3px; height: 0.85em; margin-right: 8px; border-radius: 2px; background: var(--color-brand-vibrant); vertical-align: -1px; }
+        .ma-body code { font-family: ui-monospace, Consolas, monospace; font-size: 0.86em; padding: 1px 6px; border-radius: 6px; background: var(--color-surface-inset); overflow-wrap: anywhere; }
+        .ma-body p, .ma-body ul, .ma-body ol { margin: 0 0 0.7em; }
+        .ma-body p:last-child, .ma-body ul:last-child, .ma-body ol:last-child { margin-bottom: 0; }
+        .ma-body ul, .ma-body ol { padding-left: 1.3em; }
+        .ma-body li { margin: 0.15em 0; }
+        .ma-body li::marker { color: var(--color-text-muted); }
+        .ma-status-line { padding: 8px 10px; border-radius: 10px; background: var(--color-surface-inset); font-size: 13px; }
+        .ma-status-line.is-alert { color: var(--color-error); background: var(--color-error-bg); }
+        .ma-status-line.is-quiet { color: var(--color-text-soft); }
+        .ma-msg.is-user { margin-left: auto; max-width: min(24rem, 85%); background: var(--color-info-bg); }
+        .ma-msg.is-agent, .ma-pending { margin-right: auto; }
+        .ma-pending p { color: var(--color-text-soft); }
+        .ma-tool { margin: 0 0 10px; }
+        .ma-tool-title { margin: 0 0 4px; font-size: 12px; color: var(--color-text-muted); }
+        .ma-tool.is-error .ma-tool-title { color: var(--color-danger, #b42318); }
+        .ma-tool-io { margin: 0 0 8px; padding: 8px 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; border-radius: 8px; background: var(--color-bg-solid, #f4f6fb); color: var(--color-text); font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.45; }
+        @media (prefers-reduced-motion: no-preference) {
+            .ma-pending p { animation: ma-pulse 1.4s ease-in-out infinite; }
+        }
+        @keyframes ma-pulse { 50% { opacity: 0.45; } }
         .ma-composer { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border); }
         .ma-composer select, .ma-composer input { min-height: 36px; border-radius: var(--radius-control); border: 1px solid var(--color-border-strong); background: var(--shell-input-bg); padding: 0 10px; }
         .ma-composer input { flex: 1; min-width: 0; }
@@ -63,19 +110,54 @@
         .ma-error { color: var(--color-error); font-size: 12px; }
         .ma-error:empty { display: none; }
         .ma-callout { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--color-surface-inset); font-size: 13px; }
+        .ma-panel { margin: 0 0 10px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface, transparent); }
+        .ma-panel > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; font-size: 13px; font-weight: 650; }
+        .ma-panel > summary::-webkit-details-marker { display: none; }
+        .ma-panel > summary::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid var(--color-text-muted); border-bottom: 1.5px solid var(--color-text-muted); transform: rotate(45deg); }
+        .ma-panel[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
+        .ma-panel-body { padding: 0 12px 12px; }
+        .ma-panel-body .ma-field:last-child { margin-bottom: 0; }
+        .ma-shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+        .ma-shot { display: flex; flex-direction: column; gap: 4px; width: 100%; margin: 0; padding: 4px; border-radius: 10px; border: 1px solid var(--color-border); background: var(--color-surface-inset); text-align: left; }
+        .ma-shot.is-selected { border-color: var(--color-brand-vibrant); }
+        .ma-shot img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; background: #111; display: block; }
+        .ma-shot small { color: var(--color-text-soft); font-size: 11px; line-height: 1.3; }
+        .ma-shot-preview { margin: 10px 0 0; }
+        .ma-shot-preview img { width: 100%; max-height: 320px; object-fit: contain; border-radius: 12px; background: #111; display: block; }
+        .ma-shot-preview figcaption { margin-top: 8px; font-size: 13px; }
+        .ma-shot-preview p { margin: 4px 0 0; color: var(--color-text-soft); }
+        .ma-watermark { display: inline-flex; margin-right: 6px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--color-warning-bg); color: var(--color-warning); font-size: 11px; }
+        .ma-artifacts { margin: 0; }
+        .ma-artifacts ol, .ma-artifacts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+        .ma-artifacts li { border: 1px solid var(--color-border); border-radius: 12px; padding: 8px 10px; }
+        .ma-artifacts audio, .ma-artifacts video, .ma-package video { display: block; width: 100%; margin-top: 6px; }
         .ma-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
         .ma-actions .ma-btn { width: auto; }
-        .pick, #start-library, #start-hot, #start-paste { display: block; width: 100%; margin-top: 8px; }
+        .pick { display: block; width: 100%; margin-top: 0; }
         .ma-note { margin: 8px 0 0; color: var(--color-text-soft); font-size: 13px; }
+        .ma-chapter-copy { margin: 0 0 8px; color: var(--color-text); font-size: 13px; line-height: 1.55; }
+        .ma-copy-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+        .ma-copy-card { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface-inset); }
+        .ma-copy-card h4 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+        .ma-copy-meta { margin: 0 0 8px; color: var(--color-text-soft); font-size: 11px; line-height: 1.4; }
+        .ma-copy-row { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 0; font-size: 12px; line-height: 1.45; }
+        .ma-copy-row strong { flex: 0 0 2.5em; color: var(--color-text-muted); font-weight: 600; }
+        .ma-copy-row span { flex: 1; word-break: break-word; }
+        .ma-copy-tags { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+        .ma-copy-tags code { font-size: 11px; padding: 2px 6px; border-radius: 999px; background: var(--color-surface, transparent); border: 1px solid var(--color-border); }
+        .ma-copy-row .ma-btn { flex: 0 0 auto; padding: 2px 8px; font-size: 11px; min-height: 0; }
+        .ma-studio-titles { margin: 0 0 12px; padding-left: 1.2em; font-size: 12px; line-height: 1.5; color: var(--color-text); }
         a { color: var(--shell-link); }
+        .ma-path { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
         @media (prefers-reduced-motion: reduce) {
             .ma-btn, .work-link, .pick { transition: none; }
         }
         @media (max-width: 960px) {
+            .ma-lead { align-items: flex-start; }
             .ma-layout { flex-direction: column; overflow: auto; }
             .ma-list, .ma-package { width: auto; border: none; }
             .ma-shell { height: auto; min-height: 100vh; }
-            .ma-msg.is-user { margin-left: 0; }
+            .ma-msg, .ma-msg.is-user { max-width: none; margin-left: 0; }
         }
     </style>
 </head>
@@ -83,30 +165,32 @@
     <main class="ma-shell">
         <header class="ma-lead">
             <h1>自媒体 Agent</h1>
-            <p>把一篇资讯做成成片</p>
+            <div class="ma-lead-actions">
+                <label class="ma-lead-mode">制作模式
+                    <select id="production-mode">
+                        <option value="narrated_cut">普通精品快讯</option>
+                        <option value="digital_human_news">数字人口播快讯</option>
+                    </select>
+                </label>
+                <button type="button" id="start-library">从资讯库选一篇</button>
+                <button type="button" id="start-hot">从热榜选一条</button>
+                <button type="button" id="start-paste">粘贴链接</button>
+            </div>
         </header>
+        <div id="starter-results"></div>
         <div class="ma-layout">
-            <aside class="ma-list" id="work-list" aria-label="作品"></aside>
+            <aside class="ma-list" aria-label="作品">
+                <div id="work-list"></div>
+            </aside>
             <section class="ma-thread" aria-label="对话">
                 <div id="thread"></div>
                 <form class="ma-composer" id="composer">
-                    <label class="ma-kicker" for="mode">模式</label>
-                    <select id="mode">
-                        <option value="execute">执行</option>
-                        <option value="plan">计划</option>
-                    </select>
                     <input id="draft" type="text" placeholder="说一句，或用 @ 选择资讯、打法" autocomplete="off">
                     <button type="submit">发送</button>
                     <button type="button" id="stop">停止</button>
                 </form>
             </section>
-            <aside class="ma-package" id="package" aria-label="成片内容">
-                <p>把一篇资讯做成成片</p>
-                <button type="button" id="start-library">从资讯库选一篇</button>
-                <button type="button" id="start-hot">从热榜选一条</button>
-                <button type="button" id="start-paste">粘贴链接</button>
-                <div id="starter-results"></div>
-            </aside>
+            <aside class="ma-package" id="package" aria-label="成片内容"></aside>
         </div>
     </main>
 </body>

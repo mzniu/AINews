@@ -59,7 +59,7 @@ def build_video_content_messages(
 {{
   "target_audience": "推断的目标受众（≤12个汉字）",
   "praise_tags": ["夸赞标签，可选0到3个，禁止识货有前瞻性套话"],
-  "traffic_hook": "流量钩子类型中文名（优先「观众想看看真假」或「观众想证明自己」），可空字符串",
+  "traffic_hook": "sub_title2 所用钩子类型中文名；sub_title2 为空则空字符串，不要默认观众想看看真假",
   "main_line1": "{json_main_line1_hint()}",
   "short_title": "{json_short_title_hint()}",
   "main_line2": "{json_main_line2_hint()}",

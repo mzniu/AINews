@@ -717,24 +717,35 @@ def render_spec(spec: dict, out: Path) -> str:
 
 
 def insert_motion(session, job, params: dict | None, *, source_text: str = "", render=None) -> dict:
+    from services.premium_video.jobs import loaded_article_text
+    from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE
+
     params = params or {}
     line_id = _text(params.get("line_id"))
-    provider = _text(params.get("provider") or "huashu")
+    plan = _load(getattr(job, "plan_json", None))
+    digital_news = plan.get("production_mode") == DIGITAL_HUMAN_NEWS_MODE
+    provider = _text(params.get("provider") or ("remotion" if digital_news else "huashu"))
     if provider not in _PROVIDERS:
         return {"ok": False, "note": "provider 只能是 huashu 或 remotion。"}
-    plan = _load(getattr(job, "plan_json", None))
     lines = [line for line in plan.get("lines") or [] if isinstance(line, dict)]
     target = next((line for line in lines if str(line.get("id") or "") == line_id), None)
     if target is None:
         return {"ok": False, "note": "计划里没有这句口播。"}
-    if target.get("on_camera"):
+    if target.get("on_camera") and not digital_news:
         return {"ok": False, "note": "出镜的那一句继续用数字人。"}
+    if digital_news and (target.get("chapter") == "evidence" or target.get("evidence_asset_id")):
+        return {"ok": False, "note": "保留这一句关联的证据图片，请给无图镜头做动画。"}
+    source = source_text.strip()
+    if not source and digital_news:
+        sources = loaded_article_text(_load(getattr(job, "materials_json", None)))
+        source = sources.get(str(target.get("source_article_id") or "")) or ""
+    elif not source:
+        source = _article_text(session, job)
     kind = _text(params.get("kind"))
     if provider == "remotion":
         remotion_props, shown, error = build_remotion_props(params)
         if error:
             return {"ok": False, "note": error}
-        source = source_text.strip() or _article_text(session, job)
         if not source:
             return {"ok": False, "note": "还没有来源正文。先装入文章再做小动画。"}
         missing = [number for number in _shown_numbers(shown) if number not in source]
@@ -753,7 +764,6 @@ def insert_motion(session, job, params: dict | None, *, source_text: str = "", r
         spec, shown, error = build_spec(params)
         if error:
             return {"ok": False, "note": error}
-        source = source_text.strip() or _article_text(session, job)
         if not source:
             return {"ok": False, "note": "还没有来源正文。先装入文章再做小动画。"}
         missing = [number for number in _shown_numbers(shown) if number not in source]
@@ -775,10 +785,13 @@ def insert_motion(session, job, params: dict | None, *, source_text: str = "", r
         "template": _text(params.get("template")) or _REMOTION_TEMPLATE.get(kind, ""),
         "motion_id": line_id,
         "caption": shown,
+        "duration": _duration(params.get("duration"))[0],
     }
     target["visual"] = visual
     plan["lines"] = lines
-    job.plan_json = json.dumps(plan, ensure_ascii=False)
+    from services.premium_video.jobs import update_plan
+
+    update_plan(job, plan)
     return {
         "ok": True,
         "note": (
