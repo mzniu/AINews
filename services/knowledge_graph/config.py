@@ -43,17 +43,28 @@ def load_knowledge_graph_config() -> dict[str, Any]:
     return merged
 
 
-def set_knowledge_graph_enabled(enabled: bool) -> dict[str, Any]:
+def _write_local(updates: dict[str, Any]) -> dict[str, Any]:
     local: dict[str, Any] = {}
     if LOCAL_PATH.is_file():
         local = yaml.safe_load(LOCAL_PATH.read_text(encoding="utf-8")) or {}
-    local["enabled"] = bool(enabled)
+    local.update(updates)
     LOCAL_PATH.parent.mkdir(parents=True, exist_ok=True)
     LOCAL_PATH.write_text(
         yaml.safe_dump(local, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
     return load_knowledge_graph_config()
+
+
+def set_knowledge_graph_enabled(enabled: bool) -> dict[str, Any]:
+    return _write_local({"enabled": bool(enabled)})
+
+
+def set_daily_extract_cap(cap: int) -> dict[str, Any]:
+    value = int(cap)
+    if value < 1 or value > 500:
+        raise ValueError("daily extract cap must be from 1 to 500")
+    return _write_local({"daily_extract_cap": value})
 
 
 def status_payload(session=None) -> dict[str, Any]:

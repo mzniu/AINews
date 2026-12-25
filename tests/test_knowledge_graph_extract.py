@@ -60,6 +60,38 @@ def _payload():
     }
 
 
+def test_loose_model_shape_is_stored():
+    session = kg_session()
+    article = make_article(
+        session,
+        title="任职",
+        summary="",
+        content_text="库克担任苹果公司首席执行官，并于今日确认。",
+    )
+    result = apply_extraction(
+        session,
+        article,
+        {
+            "nodes": [
+                {"id": "n1", "type": "person", "name": "蒂姆·库克", "aliases": ["库克"]},
+                {"id": "n2", "type": "organization", "name": "苹果", "aliases": ["苹果公司"]},
+            ],
+            "relations": [
+                {
+                    "source": "n1",
+                    "target": "n2",
+                    "type": "任职于",
+                    "span": "库克担任苹果公司首席执行官",
+                    "confidence": "high",
+                }
+            ],
+        },
+    )
+    assert result["nodes"] == 2
+    assert result["accepted_edges"] == 1
+    assert session.query(KgNode).filter_by(node_type="organization").one().subtype == "other"
+
+
 def test_span_must_be_in_input_and_medium_stays_proposed():
     session = kg_session()
     article = make_article(

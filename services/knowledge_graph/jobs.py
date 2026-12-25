@@ -133,7 +133,9 @@ def process_one_extraction(session, *, complete) -> dict:
         payload = json.loads(raw)
         if not isinstance(payload, dict) or not payload.get("nodes"):
             raise ValueError("extractor returned no nodes")
-        apply_extraction(session, article, payload)
+        stored = apply_extraction(session, article, payload)
+        if int(stored.get("nodes") or 0) <= 0:
+            raise ValueError("extractor resolved no nodes")
     except Exception as exc:
         job.last_error = str(exc)[:500]
         job.status = "failed" if job.attempt >= 3 else "pending"
@@ -162,7 +164,7 @@ def production_extract_complete(prompt: str) -> str:
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.1,
-            "max_tokens": 4096,
+            "max_tokens": 16384,
             "response_format": {"type": "json_object"},
             "timeout": 60,
         },

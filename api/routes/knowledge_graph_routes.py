@@ -4,9 +4,19 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from services.knowledge_graph.config import set_knowledge_graph_enabled, status_payload
+from services.knowledge_graph.config import (
+    set_daily_extract_cap,
+    set_knowledge_graph_enabled,
+    status_payload,
+)
 from services.knowledge_graph.jobs import enqueue_backfill, enqueue_manual
-from services.knowledge_graph.query import get_node_detail, list_candidates, neighbor_edges, search_nodes
+from services.knowledge_graph.query import (
+    get_node_detail,
+    graph_snapshot,
+    list_candidates,
+    neighbor_edges,
+    search_nodes,
+)
 from services.knowledge_graph.store import dismiss_candidate, merge_nodes, reject_edge
 from src.db.engine import get_session_factory, session_scope
 
@@ -14,7 +24,8 @@ router = APIRouter(prefix="/api/knowledge-graph", tags=["知识图谱"])
 
 
 class SettingsBody(BaseModel):
-    enabled: bool
+    enabled: bool | None = None
+    daily_extract_cap: int | None = None
 
 
 class MergeBody(BaseModel):
@@ -49,7 +60,15 @@ def knowledge_graph_status():
 
 @router.put("/settings")
 def knowledge_graph_settings(body: SettingsBody):
-    set_knowledge_graph_enabled(body.enabled)
+    if body.enabled is None and body.daily_extract_cap is None:
+        raise HTTPException(status_code=400, detail="nothing to update")
+    if body.daily_extract_cap is not None:
+        try:
+            set_daily_extract_cap(body.daily_extract_cap)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if body.enabled is not None:
+        set_knowledge_graph_enabled(body.enabled)
     return knowledge_graph_status()
 
 
@@ -71,6 +90,13 @@ def knowledge_graph_extract(article_id: str):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/graph")
+def knowledge_graph_graph(include_proposed: bool = False, limit: int = 400):
+    return _using_session(
+        lambda session: graph_snapshot(session, include_proposed=include_proposed, limit=limit)
+    )
 
 
 @router.get("/nodes")

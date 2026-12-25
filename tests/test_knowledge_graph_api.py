@@ -20,6 +20,39 @@ def test_enable_writes_local_file_only(tmp_path, monkeypatch):
     assert "enabled: false" in base.read_text(encoding="utf-8")
 
 
+def test_daily_cap_writes_local_file_only(tmp_path, monkeypatch):
+    from services.knowledge_graph.config import set_daily_extract_cap
+
+    base = tmp_path / "knowledge_graph.yaml"
+    local = tmp_path / "knowledge_graph.local.yaml"
+    base.write_text("enabled: false\ndaily_extract_cap: 40\n", encoding="utf-8")
+    local.write_text("enabled: true\n", encoding="utf-8")
+    monkeypatch.setattr(kg_config, "BASE_PATH", base)
+    monkeypatch.setattr(kg_config, "LOCAL_PATH", local)
+    cfg = set_daily_extract_cap(80)
+    text = local.read_text(encoding="utf-8")
+    assert "daily_extract_cap: 80" in text
+    assert "enabled: true" in text
+    assert "daily_extract_cap: 40" in base.read_text(encoding="utf-8")
+    assert cfg["daily_extract_cap"] == 80
+
+
+def test_settings_route_updates_daily_cap(monkeypatch, tmp_path):
+    from api.routes.knowledge_graph_routes import knowledge_graph_settings, SettingsBody
+
+    base = tmp_path / "knowledge_graph.yaml"
+    local = tmp_path / "knowledge_graph.local.yaml"
+    base.write_text(
+        "enabled: true\ndaily_extract_cap: 40\nmax_pending: 100\nmin_content_chars: 200\nmin_alias_chars: 3\nseed_organizations: []\nembedding:\n  dimensions: 1536\n  candidate_cosine: 0.92\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(kg_config, "BASE_PATH", base)
+    monkeypatch.setattr(kg_config, "LOCAL_PATH", local)
+    body = knowledge_graph_settings(SettingsBody(daily_extract_cap=120))
+    assert body["daily_extract_cap"] == 120
+    assert "daily_extract_cap: 120" in local.read_text(encoding="utf-8")
+
+
 def test_status_endpoint_reports_disabled(monkeypatch, tmp_path):
     base = tmp_path / "knowledge_graph.yaml"
     base.write_text(
@@ -236,6 +269,64 @@ def test_neighbors_hide_proposed_and_rejected():
     assert neighbor_edges(session, person.id, include_proposed=False) == []
 
 
+def test_graph_snapshot_hides_rejected_and_proposed():
+    from services.knowledge_graph.query import graph_snapshot
+    from services.knowledge_graph.store import apply_extraction, reject_edge
+    from src.db.models.knowledge_graph import KgEdge
+    from tests.kg_support import kg_session, make_article
+
+    session = kg_session()
+    article = make_article(session, content_text="库克担任苹果公司首席执行官")
+    apply_extraction(
+        session,
+        article,
+        {
+            "nodes": [
+                {
+                    "temp_id": "n1",
+                    "node_type": "person",
+                    "subtype": "",
+                    "canonical_name": "蒂姆·库克",
+                    "aliases": [],
+                    "summary": "",
+                },
+                {
+                    "temp_id": "n2",
+                    "node_type": "organization",
+                    "subtype": "company",
+                    "canonical_name": "苹果",
+                    "aliases": [],
+                    "summary": "",
+                },
+            ],
+            "edges": [
+                {
+                    "src": "n1",
+                    "dst": "n2",
+                    "relation": "employed_by",
+                    "confidence": "high",
+                    "span": "库克担任苹果公司首席执行官",
+                    "props": {},
+                },
+                {
+                    "src": "n1",
+                    "dst": "n2",
+                    "relation": "founded",
+                    "confidence": "low",
+                    "span": "库克担任苹果公司首席执行官",
+                    "props": {},
+                },
+            ],
+        },
+    )
+    shown = graph_snapshot(session, include_proposed=False)
+    assert {node["canonical_name"] for node in shown["nodes"]} == {"蒂姆·库克", "苹果"}
+    assert [edge["relation"] for edge in shown["edges"]] == ["employed_by"]
+    assert shown["truncated"] is False
+    reject_edge(session, session.query(KgEdge).filter_by(relation="employed_by").one().id)
+    assert graph_snapshot(session, include_proposed=False)["edges"] == []
+
+
 def test_routes_return_404_and_400(monkeypatch):
     import pytest
     import api.routes.knowledge_graph_routes as kg_routes
@@ -251,54 +342,6 @@ def test_routes_return_404_and_400(monkeypatch):
     with pytest.raises(HTTPException) as bad:
         kg_routes.knowledge_graph_merge("missing", kg_routes.MergeBody(into_id="also-missing"))
     assert bad.value.status_code in (404, 400)
-
-def test_knowledge_graph_batch_search_matches_legacy_and_reduces_queries(monkeypatch):
-    from services.knowledge_graph.query import search_nodes
-    from tests.kg_support import kg_session
-
-    session = kg_session()
-    _seed_kg_read_paths(session)
-    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "off")
-    legacy, legacy_count = _measure_kg_query_count(
-        session,
-        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
-    )
-    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "on")
-    batched, batch_count = _measure_kg_query_count(
-        session,
-        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
-    )
-    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "shadow")
-    shadow, _ = _measure_kg_query_count(
-        session,
-        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
-    )
-
-    assert batched == legacy == shadow
-    assert legacy_count >= 120
-    assert batch_count <= 8
-    session.close()
-
-def test_knowledge_graph_batch_neighbors_match_legacy(monkeypatch):
-    from services.knowledge_graph.query import neighbor_edges
-    from tests.kg_support import kg_session
-
-    session = kg_session()
-    node_id = _seed_kg_read_paths(session, node_count=40, edge_count=30)
-    responses = {}
-    counts = {}
-    for mode in ("off", "on", "shadow"):
-        monkeypatch.setenv("AINEWS_KG_BATCH_READS", mode)
-        neighbor, neighbor_count = _measure_kg_query_count(
-            session,
-            lambda: neighbor_edges(session, node_id, include_proposed=True),
-        )
-        responses[mode] = neighbor
-        counts[mode] = neighbor_count
-
-    assert responses["on"] == responses["off"] == responses["shadow"]
-    assert counts["on"] < counts["off"]
-    session.close()
 
 
 def _seed_kg_read_paths(session, *, node_count=120, edge_count=30):
@@ -371,3 +414,53 @@ def _measure_kg_query_count(session, call):
     finally:
         event.remove(session.bind, "before_cursor_execute", capture)
     return response, sum(statement.lstrip().upper().startswith("SELECT") for statement in statements)
+
+
+def test_knowledge_graph_batch_search_matches_legacy_and_reduces_queries(monkeypatch):
+    from services.knowledge_graph.query import search_nodes
+    from tests.kg_support import kg_session
+
+    session = kg_session()
+    _seed_kg_read_paths(session)
+    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "off")
+    legacy, legacy_count = _measure_kg_query_count(
+        session,
+        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
+    )
+    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "on")
+    batched, batch_count = _measure_kg_query_count(
+        session,
+        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
+    )
+    monkeypatch.setenv("AINEWS_KG_BATCH_READS", "shadow")
+    shadow, _ = _measure_kg_query_count(
+        session,
+        lambda: search_nodes(session, q="needle", node_type="organization", limit=20),
+    )
+
+    assert batched == legacy == shadow
+    assert legacy_count >= 120
+    assert batch_count <= 8
+    session.close()
+
+
+def test_knowledge_graph_batch_neighbors_match_legacy(monkeypatch):
+    from services.knowledge_graph.query import neighbor_edges
+    from tests.kg_support import kg_session
+
+    session = kg_session()
+    node_id = _seed_kg_read_paths(session, node_count=40, edge_count=30)
+    responses = {}
+    counts = {}
+    for mode in ("off", "on", "shadow"):
+        monkeypatch.setenv("AINEWS_KG_BATCH_READS", mode)
+        neighbor, neighbor_count = _measure_kg_query_count(
+            session,
+            lambda: neighbor_edges(session, node_id, include_proposed=True),
+        )
+        responses[mode] = neighbor
+        counts[mode] = neighbor_count
+
+    assert responses["on"] == responses["off"] == responses["shadow"]
+    assert counts["on"] < counts["off"]
+    session.close()

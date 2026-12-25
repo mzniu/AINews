@@ -17,6 +17,8 @@ def test_knowledge_graph_page_and_nav():
     assert 'id="kg-backfill"' in text
     assert 'id="kg-search"' in text
     assert 'id="kg-graph"' in text
+    assert 'id="kg-open-graph"' in text
+    assert 'id="kg-modal"' in text
     assert 'id="kg-candidates"' in text
     assert "/static/js/knowledge_graph.js" in text
     nav = (ROOT / "static/js/shared/app_nav.js").read_text(encoding="utf-8")
@@ -25,5 +27,8 @@ def test_knowledge_graph_page_and_nav():
     assert library < graph
     labels = (ROOT / "static/js/shared/tab_session.js").read_text(encoding="utf-8")
     assert '"/knowledge-graph": "知识图谱"' in labels
+    settings = (ROOT / "static/settings.html").read_text(encoding="utf-8")
+    assert 'id="kgDailyCap"' in settings
+    assert 'data-tab="knowledge-graph"' in settings
     boot = (ROOT / "api/routes/main_routes.py").read_text(encoding="utf-8")
     assert "/knowledge-graph" in boot.split("ALLOW", 1)[1].split(";", 1)[0]

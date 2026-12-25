@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from services.knowledge_graph.catalog import NODE_TYPES, RELATIONS, SUBTYPES
+from services.knowledge_graph.catalog import NODE_TYPES, RELATION_LABELS, RELATIONS, SUBTYPES
 from services.knowledge_graph.config import load_knowledge_graph_config
 from services.knowledge_graph.normalize import normalize_alias
 from src.db.models.ingestion import IngestedArticle
@@ -142,21 +142,92 @@ def build_extract_prompt(title: str, summary: str, content: str) -> str:
     types = ", ".join(NODE_TYPES)
     relations = ", ".join(RELATIONS)
     return (
-        "从下面的资讯中抽出产业节点和关系，只输出一个 JSON 对象。"
-        f"节点类型只能是：{types}。关系只能是：{relations}。"
-        "aliases 和 span 必须是原文里的连续文字。\n\n"
+        "从下面的资讯中抽出产业节点和关系，只输出一个 JSON 对象，不要解释。"
+        "必须使用这些字段名：nodes[].temp_id、nodes[].node_type、nodes[].subtype、"
+        "nodes[].canonical_name、nodes[].aliases、edges[].src、edges[].dst、"
+        "edges[].relation、edges[].span、edges[].confidence。"
+        f"node_type 只能是：{types}。"
+        "organization 的 subtype 用 company、lab、university、regulator、fund、media、other 之一。"
+        "event 的 subtype 用 release、funding、personnel、acquisition、incident、lawsuit、open_source、policy_action、other 之一。"
+        f"relation 只能是：{relations}。confidence 只能是 high 或 low。"
+        "aliases 和 span 必须是原文里的连续文字。\n"
+        '{"nodes":[{"temp_id":"n1","node_type":"person","subtype":"","canonical_name":"蒂姆·库克","aliases":["库克"]}],'
+        '"edges":[{"src":"n1","dst":"n2","relation":"employed_by","confidence":"high","span":"库克担任苹果"}]}'
+        "\n\n"
         f"{input_text(title, summary, content)}"
     )
 
 
+def _coerce_payload(payload: dict) -> dict:
+    """Accept the closed schema and the looser id/type/name shape models actually return."""
+    if not isinstance(payload, dict):
+        return {"nodes": [], "edges": []}
+    raw_nodes = payload.get("nodes")
+    if not isinstance(raw_nodes, list):
+        raw_nodes = payload.get("entities") if isinstance(payload.get("entities"), list) else []
+    raw_edges = payload.get("edges")
+    if not isinstance(raw_edges, list):
+        for key in ("relations", "relationships"):
+            if isinstance(payload.get(key), list):
+                raw_edges = payload[key]
+                break
+        else:
+            raw_edges = []
+    nodes = [_coerce_node(item) for item in raw_nodes if isinstance(item, dict)]
+    edges = [_coerce_edge(item) for item in raw_edges if isinstance(item, dict)]
+    return {"nodes": nodes, "edges": edges}
+
+
+def _coerce_node(item: dict) -> dict:
+    node_type = str(item.get("node_type") or item.get("type") or "").strip()
+    subtype = str(item.get("subtype") or "").strip()
+    allowed = SUBTYPES.get(node_type)
+    if allowed is not None and not subtype and "other" in allowed:
+        subtype = "other"
+    return {
+        "temp_id": str(item.get("temp_id") or item.get("id") or item.get("name") or ""),
+        "node_type": node_type,
+        "subtype": subtype,
+        "canonical_name": str(item.get("canonical_name") or item.get("name") or item.get("label") or ""),
+        "aliases": list(item.get("aliases") or []),
+        "summary": str(item.get("summary") or ""),
+    }
+
+
+def _coerce_edge(item: dict) -> dict:
+    relation = str(item.get("relation") or item.get("predicate") or item.get("rel") or "").strip()
+    if not relation:
+        relation = str(item.get("type") or item.get("label") or "").strip()
+    relation = _RELATION_BY_LABEL.get(relation, relation)
+    confidence = str(item.get("confidence") or "low").strip().lower()
+    if confidence not in {"high", "low"}:
+        confidence = "low"
+    return {
+        "src": _first_text(item, "src", "source", "from", "subject"),
+        "dst": _first_text(item, "dst", "target", "to", "object"),
+        "relation": relation,
+        "confidence": confidence,
+        "span": _first_text(item, "span", "evidence", "quote", "text"),
+        "props": item.get("props") if isinstance(item.get("props"), dict) else {},
+    }
+
+
+def _first_text(item: dict, *keys: str) -> str:
+    for key in keys:
+        value = item.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return ""
+
+
+_RELATION_BY_LABEL = {label: key for key, label in RELATION_LABELS.items()}
+
+
 def apply_extraction(session, article, payload: dict) -> dict:
     source = input_text(article.title or "", article.summary or "", article.content_text or "")
-    nodes = payload.get("nodes") if isinstance(payload, dict) else []
-    edges = payload.get("edges") if isinstance(payload, dict) else []
-    if not isinstance(nodes, list):
-        nodes = []
-    if not isinstance(edges, list):
-        edges = []
+    payload = _coerce_payload(payload)
+    nodes = payload["nodes"]
+    edges = payload["edges"]
     resolved: dict[str, str] = {}
     event_cache: dict[tuple, str] = {}
     for item in nodes:
@@ -170,8 +241,13 @@ def apply_extraction(session, article, payload: dict) -> dict:
             aliases=list(item.get("aliases") or []),
             summary=str(item.get("summary") or ""),
         )
-        if node_id and item.get("temp_id"):
-            resolved[str(item["temp_id"])] = node_id
+        if node_id:
+            temp_id = str(item.get("temp_id") or "")
+            if temp_id:
+                resolved[temp_id] = node_id
+            name = str(item.get("canonical_name") or "")
+            if name:
+                resolved[name] = node_id
     for item in nodes:
         if not isinstance(item, dict) or item.get("node_type") != "event":
             continue
@@ -179,6 +255,8 @@ def apply_extraction(session, article, payload: dict) -> dict:
         node_id = _resolve_event(session, article, item, edges, resolved, source, event_cache)
         if node_id and temp_id:
             resolved[temp_id] = node_id
+        if node_id and item.get("canonical_name"):
+            resolved[str(item["canonical_name"])] = node_id
     accepted = proposed = dropped = 0
     for item in edges:
         if not isinstance(item, dict):

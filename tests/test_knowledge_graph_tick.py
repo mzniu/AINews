@@ -66,6 +66,22 @@ def test_tick_uses_injected_complete_and_marks_done(monkeypatch):
     assert job.attempt == 1
 
 
+def test_unresolved_payload_is_not_marked_done(monkeypatch):
+    session = kg_session()
+    article = make_article(session, content_text="库克担任苹果公司首席执行官")
+    session.add(KgExtractionJob(article_id=article.id, reason="manual", status="pending"))
+    session.commit()
+    monkeypatch.setattr("services.knowledge_graph.jobs.load_knowledge_graph_config", lambda: _CFG)
+    monkeypatch.setattr("services.knowledge_graph.embeddings.embed_pending_nodes", lambda *args, **kwargs: 0)
+    result = process_one_extraction(
+        session,
+        complete=lambda prompt: json.dumps({"nodes": [{"type": "not-a-type", "name": "库克"}]}),
+    )
+    session.commit()
+    assert result["status"] == "pending"
+    assert session.query(KgNode).count() == 0
+
+
 def test_invalid_json_retries_then_fails(monkeypatch):
     session = kg_session()
     article = make_article(session, content_text="甲" * 200)
