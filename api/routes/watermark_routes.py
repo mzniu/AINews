@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 from datetime import datetime
 from services.image_watermark_detect import merge_regions
 from services.watermark_inpaint import get_lama_model, inpaint_regions
+from src.utils.paths import get_data_dir, resolve_local_asset_path, to_data_url_path
 from ..schemas.request_models import (
     RemoveWatermarkRequest, DetectWatermarkRequest, DrawBordersRequest, CropImageRequest,
     DrawImageTextRequest,
@@ -15,13 +16,35 @@ from ..schemas.request_models import (
 
 router = APIRouter(prefix="/api", tags=["去水印"])
 
+
+def _image_file(raw_path: str) -> Path:
+    found = resolve_local_asset_path(raw_path)
+    if found is None:
+        raise HTTPException(status_code=404, detail="图片不存在")
+    return found
+
+
+def _public_path(path: Path) -> str:
+    try:
+        path.resolve().relative_to(get_data_dir().resolve())
+    except ValueError:
+        return str(path).replace("\\", "/")
+    return to_data_url_path(path)
+
+
+@router.post("/watermark-runtime/install")
+def install_watermark_runtime_route():
+    """安装去水印依赖并下载 LaMa 模型。首次可能需要数分钟。"""
+    from services.watermark_runtime import install_watermark_runtime
+
+    return install_watermark_runtime()
+
+
 @router.post("/detect-watermark")
 async def detect_watermark(request: DetectWatermarkRequest):
     """自动检测图片中可能的水印区域"""
     try:
-        image_path = Path(request.image_path.lstrip('/'))
-        if not image_path.exists():
-            raise HTTPException(status_code=404, detail="图片不存在")
+        image_path = _image_file(request.image_path)
 
         from services.image_watermark_detect import detect_watermark_regions_with_options
 
@@ -54,10 +77,8 @@ async def detect_watermark(request: DetectWatermarkRequest):
 async def remove_watermark(request: RemoveWatermarkRequest):
     """使用LaMa模型去除图片水印"""
     try:
-        image_path = Path(request.image_path.lstrip('/'))
-        if not image_path.exists():
-            raise HTTPException(status_code=404, detail="图片不存在")
-        
+        image_path = _image_file(request.image_path)
+
         if not request.regions or len(request.regions) == 0:
             return {"success": False, "message": "请至少框选一个水印区域"}
 
@@ -67,21 +88,28 @@ async def remove_watermark(request: RemoveWatermarkRequest):
             request.regions,
             output_stem_suffix=f"_clean_{timestamp}",
             expand_px=5,
-            allow_mock=True,
+            allow_mock=False,
         )
-        try:
-            relative_path = str(output_path.relative_to(Path(".").resolve())).replace("\\", "/")
-        except ValueError:
-            relative_path = str(output_path).replace("\\", "/")
         logger.success(f"水印去除成功: {output_path}")
-        
+
         return {
             "success": True,
             "message": "水印去除成功",
-            "original_path": request.image_path,
-            "cleaned_path": f"/{relative_path}",
+            "original_path": _public_path(image_path),
+            "cleaned_path": _public_path(output_path),
             "regions_count": len(request.regions)
         }
+    except HTTPException:
+        raise
+    except RuntimeError as exc:
+        if "lama_unavailable" in str(exc):
+            return {
+                "success": False,
+                "code": "lama_unavailable",
+                "message": "去水印组件未安装。可点击「安装去水印组件」。",
+            }
+        logger.error(f"水印去除失败：{exc}")
+        return {"success": False, "message": f"水印去除失败：{exc}"}
     except Exception as e:
         logger.error(f"水印去除失败：{e}")
         import traceback
@@ -95,20 +123,15 @@ async def replace_edited_image(request: dict):
         import shutil
         from pathlib import Path
         
-        original_path = request.get('original_path', '').lstrip('/')
-        new_path = request.get('new_path', '').lstrip('/')
-        
-        original_file = Path(original_path)
-        new_file = Path(new_path)
-        
-        # 验证文件是否存在
-        if not original_file.exists():
-            logger.error(f"原文件不存在：{original_path}")
-            return {"success": False, "message": "原文件不存在"}
-        
-        if not new_file.exists():
-            logger.error(f"新文件不存在：{new_path}")
-            return {"success": False, "message": "新文件不存在"}
+        original_path = request.get('original_path', '')
+        new_path = request.get('new_path', '')
+
+        try:
+            original_file = _image_file(original_path)
+            new_file = _image_file(new_path)
+        except HTTPException:
+            logger.error(f"原文件或新文件不存在：{original_path} / {new_path}")
+            return {"success": False, "message": "原文件或新文件不存在"}
         
         # 生成新文件名（带时间戳，避免冲突）
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -140,7 +163,7 @@ async def replace_edited_image(request: dict):
             new_file.unlink()
             logger.info(f"已删除临时文件：{new_file}")
             
-            result_path = str(original_file).replace("\\", "/")
+            result_path = _public_path(original_file)
             
         except Exception as e:
             logger.error(f"文件操作失败：{e}")

@@ -17,6 +17,9 @@ from src.db.models.ingestion import (
     IngestionSource,
     Story,
     StoryArticle,
+    StoryAsset,
+    StoryClusterCorrection,
+    StoryClusterFeedback,
 )
 
 
@@ -146,6 +149,98 @@ def selection_db(tmp_path, monkeypatch):
     yield session
     session.close()
     get_data_dir.cache_clear()
+
+
+def test_manual_split_feedback_excludes_articles_from_video_image_pool(selection_db):
+    from services.ingestion.video_image_selection import _title_related_article_ids
+
+    separated_story = Story(
+        id="story-separated",
+        canonical_title="英伟达发布新 GPU 架构",
+        cluster_method="manual",
+        cluster_score=1.0,
+        article_count=1,
+    )
+    separated_article = IngestedArticle(
+        id="art_separated",
+        source_id="src1",
+        canonical_url="https://example.com/separated",
+        title="英伟达发布新 GPU 架构",
+        industry_id="tech/ai",
+        story_id=separated_story.id,
+    )
+    correction = StoryClusterCorrection(id="separate-for-video", action="split")
+    selection_db.add_all([separated_story, separated_article, correction])
+    selection_db.flush()
+    selection_db.add_all(
+        [
+            StoryArticle(
+                story_id=separated_story.id,
+                article_id=separated_article.id,
+                role="primary",
+                similarity_score=1.0,
+            ),
+            StoryClusterFeedback(
+                correction_id=correction.id,
+                separated_article_id=separated_article.id,
+                story_id="story1",
+                active=True,
+            ),
+        ]
+    )
+    selection_db.flush()
+
+    source_ids = _title_related_article_ids(selection_db, selection_db.get(IngestedArticle, "art_main"))
+    separated_ids = _title_related_article_ids(selection_db, separated_article)
+
+    assert separated_article.id not in source_ids
+    assert "art_main" not in separated_ids
+
+
+def test_stale_story_membership_and_assets_are_excluded_from_story_image_pool(selection_db):
+    from services.ingestion.bridge import _story_merged_images
+    from services.ingestion.video_image_selection import _related_story_article_ids
+
+    stale_article = IngestedArticle(
+        id="art_stale_story_link",
+        source_id="src1",
+        canonical_url="https://example.com/stale-story-link",
+        title="Unrelated stale article",
+        industry_id="tech/ai",
+        story_id="story-other",
+    )
+    selection_db.add(stale_article)
+    selection_db.flush()
+    selection_db.add(
+        StoryArticle(
+            story_id="story1",
+            article_id=stale_article.id,
+            role="related",
+            similarity_score=0.9,
+        )
+    )
+    stale_asset = StoryAsset(
+        id="asset-from-stale-article",
+        story_id="story1",
+        asset_type="image",
+        source_article_id=stale_article.id,
+        payload_json='{"original_url":"https://cdn.example/stale.jpg","local_path":"data/stale.jpg"}',
+        is_selected=True,
+    )
+    selection_db.add(stale_asset)
+    selection_db.flush()
+
+    main_article = selection_db.get(IngestedArticle, "art_main")
+    related_ids = _related_story_article_ids(selection_db, main_article)
+    merged = _story_merged_images(
+        selection_db,
+        "story1",
+        exclude_article_id=main_article.id,
+        evaluations={},
+    )
+
+    assert stale_article.id not in related_ids
+    assert all(image.get("source_id") != stale_asset.id for image in merged)
 
 
 def test_selection_skips_cd_and_uses_story_before_library(selection_db):

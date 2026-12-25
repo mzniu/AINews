@@ -387,11 +387,24 @@ def compute_final_score(
         recorded.append({**item, "points": float(points or 0)})
 
     spread = max(0.0, min(100.0, float(artifact.get("spread_score") or 0) + bonus_total))
+    role = str((artifact.get("editorial") or {}).get("image_role") or "")
+    media_bonus = sum(
+        float(item.get("points") or 0)
+        for item in all_bonuses
+        if str(item.get("reason") or "") in _ANIMATED_BONUS_REASONS
+    )
+    editorial_total = float(artifact.get("editorial_total") or 0)
+    if media_bonus and role not in BLOCKED_ROLES:
+        editorial_total = max(0.0, min(100.0, editorial_total + media_bonus))
+        artifact["editorial_total"] = round(editorial_total, 1)
     grade = str(artifact.get("editorial_grade") or "D")
     if artifact.get("meaning_missing") and not vl_payload.get("reject"):
         grade = grade_from_total(spread, cfg)
         artifact["editorial_grade"] = grade
         artifact["editorial_unscored"] = True
+    elif media_bonus and role not in BLOCKED_ROLES:
+        grade = grade_from_total(editorial_total, cfg)
+        artifact["editorial_grade"] = grade
     artifact.update(
         {
             "bonuses": all_bonuses,

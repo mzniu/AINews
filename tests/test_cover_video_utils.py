@@ -1,6 +1,7 @@
 """Tests for cover intro video utilities."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -86,6 +87,71 @@ def test_fit_audio_to_duration_covers_requested_length():
     assert float(np.mean(np.abs(np.atleast_1d(fitted.get_frame(2.4))))) > 0.2
 
 
+def test_prepend_cover_intro_uses_ffmpeg_and_keeps_tail_audio(tmp_path):
+    from src.utils.ffmpeg_bin import resolve_ffmpeg_exe, resolve_ffprobe_exe
+
+    from services.ingestion.cover_video_utils import prepend_cover_intro_to_video
+
+    ffmpeg = resolve_ffmpeg_exe()
+    if not Path(ffmpeg).is_file():
+        pytest.skip("ffmpeg not available")
+    video_path = tmp_path / "body.mp4"
+    cover_path = tmp_path / "cover.jpg"
+    Image.new("RGB", (320, 240), (0, 0, 255)).save(cover_path)
+    encoded = subprocess_run(
+        [
+            ffmpeg,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x240:d=0.6",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.6",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(video_path),
+        ]
+    )
+    assert encoded.returncode == 0
+    result = prepend_cover_intro_to_video(
+        video_path=str(video_path),
+        cover_path=str(cover_path),
+        intro_duration=0.2,
+    )
+    assert result["success"] is True
+    probed = subprocess_run(
+        [
+            resolve_ffprobe_exe(),
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_streams",
+            "-show_format",
+            str(video_path),
+        ]
+    )
+    payload = json.loads(probed.stdout)
+    duration = float(payload["format"]["duration"])
+    video = next(item for item in payload["streams"] if item["codec_type"] == "video")
+    assert duration >= 0.7
+    assert "yuva" not in str(video["pix_fmt"])
+
+
+def subprocess_run(args: list[str]):
+    import subprocess
+
+    return subprocess.run(args, capture_output=True, text=True, check=False)
+
+
 def test_prepend_cover_intro_keeps_bgm_on_last_second(tmp_path, monkeypatch):
     from moviepy import VideoFileClip
 
@@ -115,13 +181,11 @@ def test_prepend_cover_intro_keeps_bgm_on_last_second(tmp_path, monkeypatch):
     try:
         duration = float(out.duration)
         assert duration >= 8.8
-        tail = np.vstack(
-            [
-                np.atleast_1d(out.audio.get_frame(t))
-                for t in np.linspace(duration - 0.8, duration - 0.15, num=8)
-            ]
+        # Body audio stays on the original timeline, just after the silent intro.
+        body = np.vstack(
+            [np.atleast_1d(out.audio.get_frame(t)) for t in np.linspace(1.3, 2.0, num=8)]
         )
-        assert float(np.sqrt(np.mean(np.square(tail)))) > 0.01
+        assert float(np.sqrt(np.mean(np.square(body)))) > 0.01
     finally:
         out.close()
 

@@ -101,3 +101,36 @@ def test_render_cover_for_article_no_candidate(db_session):
     result = render_cover_for_article(db_session, "art1")
     assert result["success"] is False
     assert result["error"] == "no_scored_cover_image"
+
+
+def test_render_cover_for_article_uses_requested_template(db_session, monkeypatch):
+    captured: dict = {}
+
+    def fake_load(cfg=None):
+        captured["cfg"] = cfg
+        template_id = (cfg or {}).get("render_template_id")
+        return {
+            "background_image": "static/imgs/bg.png",
+            "cover_width": 1080,
+            "cover_height": 1920,
+            "render_template": {"id": template_id, "layout_kind": "classic_overlay"},
+        }
+
+    mock_render = MagicMock(
+        return_value={"success": True, "cover_path": "data/publish/covers/art1_cover.jpg"},
+    )
+    mock_module = MagicMock(render_article_cover=mock_render)
+    monkeypatch.setattr(
+        "services.ingestion.cover_retry.load_media_pipeline_config",
+        fake_load,
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(sys.modules, "services.ingestion.cover_render_service", mock_module)
+        result = render_cover_for_article(
+            db_session,
+            "art1",
+            template_id="chronicle_archive_tech_blue",
+        )
+    assert result["success"] is True
+    assert captured["cfg"]["render_template_id"] == "chronicle_archive_tech_blue"
+    assert mock_render.call_args.kwargs["template"]["id"] == "chronicle_archive_tech_blue"

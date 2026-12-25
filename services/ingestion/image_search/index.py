@@ -29,6 +29,7 @@ def knn_image_evaluations(
     limit: int = 80,
     min_relevance_score: float | None = None,
     admit_by_verdict: bool = False,
+    any_industry: bool = False,
 ) -> list[ImageSearchHit]:
     if get_image_search_capability() != "pgvector":
         return []
@@ -37,17 +38,18 @@ def knn_image_evaluations(
     if admit_by_verdict and min_relevance_score is None:
         raise ValueError("admit_by_verdict requires min_score")
 
-    industry = resolve_list_industry_id(industry_id)
     vec_literal = "[" + ",".join(f"{v:.8f}" for v in query_vector) + "]"
 
     # Avoid ``(:param IS NULL OR col != :param)`` — psycopg cannot infer param types.
     optional_filters = ""
     params: dict[str, Any] = {
         "qvec": vec_literal,
-        "industry_id": industry,
         "grade": grade.upper(),
         "lim": int(limit),
     }
+    if not any_industry:
+        optional_filters += "          AND a.industry_id = :industry_id\n"
+        params["industry_id"] = resolve_list_industry_id(industry_id)
     if exclude_article_id:
         optional_filters += "          AND e.article_id != :exclude_id\n"
         params["exclude_id"] = exclude_article_id
@@ -73,8 +75,7 @@ def knn_image_evaluations(
             a.title AS source_article_title
         FROM image_relevance_evaluations e
         INNER JOIN ingested_articles a ON a.id = e.article_id
-        WHERE a.industry_id = :industry_id
-          AND e.relevance_grade = :grade
+        WHERE e.relevance_grade = :grade
           AND e.search_embedding IS NOT NULL
 {optional_filters}        ORDER BY e.search_embedding <=> CAST(:qvec AS vector)
         LIMIT :lim

@@ -75,52 +75,119 @@ def promote_file_to_content_store(source: Path) -> str | None:
     return path_relative_to_data(dest)
 
 
-def load_reusable_candidates(session, *, config: dict | None = None) -> list[ImageCandidate]:
-    from sqlalchemy import or_
+def _candidate_from_row(row) -> ImageCandidate:
+    return ImageCandidate(
+        image_id=row.id,
+        article_id=row.article_id,
+        original_url=row.original_url,
+        local_path=row.local_path,
+        content_sha256=row.content_sha256,
+        image_dhash=row.image_dhash,
+        linked_image_id=row.linked_image_id,
+    )
 
-    from services.ingestion.image_intake import screen_image_intake
-    from src.db.models.ingestion import ArticleImage
+
+def _first_existing(rows) -> ImageCandidate | None:
     from src.utils.paths import resolve_local_asset_path
+
+    viable = [
+        _candidate_from_row(row)
+        for row in rows
+        if row.local_path and row.content_sha256
+    ]
+    for item in sorted(viable, key=_rank):
+        path = resolve_local_asset_path(item.local_path)
+        if path is not None and path.is_file():
+            return item
+    return None
+
+
+def _first_existing_candidates(candidates: list[ImageCandidate]) -> ImageCandidate | None:
+    from src.utils.paths import resolve_local_asset_path
+
+    for item in sorted(candidates, key=_rank):
+        path = resolve_local_asset_path(item.local_path)
+        if path is not None and path.is_file():
+            return item
+    return None
+
+
+def load_near_dhash_index(session) -> list[ImageCandidate]:
+    """Load passed near-duplicate fingerprints once for a crawl task."""
+    from src.db.models.ingestion import ArticleImage
 
     rows = (
         session.query(ArticleImage)
         .filter(
             ArticleImage.download_status == "ok",
             ArticleImage.local_path.isnot(None),
+            ArticleImage.screen_status == "passed",
             ArticleImage.content_sha256.isnot(None),
-            or_(ArticleImage.screen_status.is_(None), ArticleImage.screen_status == "passed"),
+            ArticleImage.image_dhash.isnot(None),
         )
         .all()
     )
-    found: list[ImageCandidate] = []
-    for row in rows:
-        path = resolve_local_asset_path(row.local_path)
-        if path is None or not path.is_file():
-            continue
-        if row.screen_status is None:
-            screened = screen_image_intake(
-                original_url=row.original_url,
-                local_path=row.local_path,
-                width=row.width,
-                height=row.height,
-                byte_size=row.byte_size,
-                download_status="ok",
-                config=config,
-            )
-            if not screened.passed:
-                continue
-        found.append(
-            ImageCandidate(
-                image_id=row.id,
-                article_id=row.article_id,
-                original_url=row.original_url,
-                local_path=row.local_path,
-                content_sha256=row.content_sha256,
-                image_dhash=row.image_dhash,
-                linked_image_id=row.linked_image_id,
-            )
-        )
-    return found
+    return [_candidate_from_row(row) for row in rows]
+
+
+def find_reusable_match(
+    session,
+    *,
+    sha256: str,
+    dhash: str | None,
+    max_distance: int,
+    near_index: list[ImageCandidate] | None = None,
+) -> ImageCandidate | None:
+    """Exact hash uses the sha256 index. Near-duplicates use the preloaded list when given."""
+    from src.db.models.ingestion import ArticleImage
+
+    passed = (
+        ArticleImage.download_status == "ok",
+        ArticleImage.local_path.isnot(None),
+        ArticleImage.screen_status == "passed",
+        ArticleImage.content_sha256.isnot(None),
+    )
+    sha_rows = (
+        session.query(ArticleImage)
+        .filter(*passed, ArticleImage.content_sha256 == sha256)
+        .all()
+    )
+    sha_match = _first_existing(sha_rows)
+    if sha_match is not None:
+        return sha_match
+    if not dhash:
+        return None
+    if near_index is not None:
+        near = [
+            item
+            for item in near_index
+            if item.image_dhash and hamming_distance(item.image_dhash, dhash) <= max_distance
+        ]
+        return _first_existing_candidates(near)
+    dhash_rows = (
+        session.query(ArticleImage)
+        .filter(*passed, ArticleImage.image_dhash.isnot(None))
+        .all()
+    )
+    near_rows = [
+        row
+        for row in dhash_rows
+        if row.image_dhash and hamming_distance(row.image_dhash, dhash) <= max_distance
+    ]
+    return _first_existing(near_rows)
+
+
+def _stored_path_keys(local_path: str | None) -> list[str]:
+    raw = str(local_path or "").strip()
+    if not raw:
+        return []
+    norm = raw.replace("\\", "/")
+    keys = {raw, norm}
+    if norm.startswith("/"):
+        keys.add(norm[1:])
+    else:
+        keys.add("/" + norm)
+    return [key for key in keys if key]
 
 
 def retarget_rows_to_store(
@@ -130,21 +197,25 @@ def retarget_rows_to_store(
     sha256: str,
     dhash: str | None,
 ) -> None:
-    from src.db.models.ingestion import ArticleImage
-    from src.utils.paths import resolve_local_asset_path
+    """Point rows that share this hash or stored path at the content-store file."""
+    from sqlalchemy import or_
 
-    old_resolved = resolve_local_asset_path(old_local_path)
-    if old_resolved is None:
+    from src.db.models.ingestion import ArticleImage
+
+    filters = []
+    if sha256:
+        filters.append(ArticleImage.content_sha256 == sha256)
+    keys = _stored_path_keys(old_local_path)
+    if keys:
+        filters.append(ArticleImage.local_path.in_(keys))
+    if not filters:
         return
-    old_resolved = old_resolved.resolve()
-    rows = session.query(ArticleImage).filter(ArticleImage.local_path.isnot(None)).all()
+    rows = session.query(ArticleImage).filter(or_(*filters)).all()
     for row in rows:
-        resolved = resolve_local_asset_path(row.local_path)
-        if resolved is not None and resolved.resolve() == old_resolved:
-            row.local_path = store_path
-            row.content_sha256 = sha256
-            if dhash:
-                row.image_dhash = dhash
+        row.local_path = store_path
+        row.content_sha256 = sha256
+        if dhash:
+            row.image_dhash = dhash
 
 
 def _delete_new_file(local_path: str | None) -> None:
@@ -156,6 +227,75 @@ def _delete_new_file(local_path: str | None) -> None:
             path.unlink()
         except OSError:
             pass
+
+
+_SHA_MISS = object()
+
+
+def _promote_linked_duplicate(session, match: ImageCandidate, local_path: str | None) -> dict | None:
+    """Move the canonical file into the content store and drop the new copy."""
+    from services.ingestion.image_intake import probe_local_image
+    from src.utils.paths import resolve_local_asset_path
+
+    source = resolve_local_asset_path(match.local_path)
+    store_path = promote_file_to_content_store(source) if source is not None else None
+    if store_path is None:
+        return None
+    store_file = resolve_local_asset_path(store_path)
+    canonical_sha = (file_sha256(store_file) if store_file is not None else None) or match.content_sha256
+    canonical_dhash = (image_dhash(store_file) if store_file is not None else None) or match.image_dhash
+    retarget_rows_to_store(session, match.local_path, store_path, canonical_sha, canonical_dhash)
+    _delete_new_file(local_path)
+    width, height, nbytes = probe_local_image(store_file)
+    return {
+        "width": width if width > 0 else None,
+        "height": height if height > 0 else None,
+        "byte_size": nbytes if nbytes > 0 else None,
+        "screen_status": "passed",
+        "screen_reason": "linked_duplicate",
+        "download_status": "ok",
+        "local_path": store_path,
+        "content_sha256": canonical_sha,
+        "image_dhash": canonical_dhash,
+        "linked_image_id": match.image_id,
+    }
+
+
+def _link_exact_sha(
+    session,
+    *,
+    article_id: str,
+    local_path: str,
+    sha: str,
+    batch: list[ImageCandidate],
+    max_distance: int,
+):
+    """Indexed content_sha256 lookup. Returns _SHA_MISS when the bytes are new."""
+    if _matches_batch(
+        batch,
+        article_id=article_id,
+        sha256=sha,
+        dhash=None,
+        max_distance=max_distance,
+    ):
+        _delete_new_file(local_path)
+        return None
+    match = find_reusable_match(
+        session,
+        sha256=sha,
+        dhash=None,
+        max_distance=max_distance,
+        near_index=(),
+    )
+    if match is None:
+        return _SHA_MISS
+    if match.article_id == article_id:
+        _delete_new_file(local_path)
+        return None
+    linked = _promote_linked_duplicate(session, match, local_path)
+    if linked is None:
+        return _SHA_MISS
+    return linked
 
 
 def _matches_batch(
@@ -186,16 +326,33 @@ def settle_downloaded_image(
     download_status: str,
     batch: list[ImageCandidate],
     config: dict | None = None,
+    near_index: list[ImageCandidate] | None = None,
+    exact_only: bool = False,
 ) -> dict | None:
     from services.ingestion.image_intake import (
         load_image_intake_config,
-        probe_local_image,
         process_post_download_intake,
     )
     from src.utils.paths import resolve_local_asset_path
 
     if download_status != "ok" or not local_path:
         return {}
+    path = resolve_local_asset_path(local_path)
+    sha = sha256 or (file_sha256(path) if path is not None else None)
+    settings = load_image_intake_config(config)
+    if exact_only:
+        near_index = ()
+    if exact_only and settings["dedupe_enabled"] and sha:
+        linked = _link_exact_sha(
+            session,
+            article_id=article_id,
+            local_path=local_path,
+            sha=sha,
+            batch=batch,
+            max_distance=settings["dhash_max_distance"],
+        )
+        if linked is not _SHA_MISS:
+            return linked
     fields = process_post_download_intake(
         original_url=original_url,
         download_status=download_status,
@@ -226,41 +383,24 @@ def settle_downloaded_image(
 
     match = None
     if sha:
-        match = choose_content_match(
-            load_reusable_candidates(session, config=config),
+        match = find_reusable_match(
+            session,
             sha256=sha,
             dhash=dhash,
             max_distance=settings["dhash_max_distance"],
+            near_index=near_index,
         )
     if match is not None and match.article_id == article_id:
         _delete_new_file(local_path)
         return None
     if match is not None:
-        source = resolve_local_asset_path(match.local_path)
-        store_path = promote_file_to_content_store(source) if source is not None else None
-        if store_path is None:
+        linked = _promote_linked_duplicate(session, match, local_path)
+        if linked is None:
             fields["content_sha256"] = sha
             fields["image_dhash"] = dhash
             fields["linked_image_id"] = None
             return fields
-        store_file = resolve_local_asset_path(store_path)
-        canonical_sha = (file_sha256(store_file) if store_file is not None else None) or match.content_sha256
-        canonical_dhash = (image_dhash(store_file) if store_file is not None else None) or match.image_dhash
-        retarget_rows_to_store(session, match.local_path, store_path, canonical_sha, canonical_dhash)
-        _delete_new_file(local_path)
-        width, height, nbytes = probe_local_image(store_file)
-        return {
-            "width": width if width > 0 else None,
-            "height": height if height > 0 else None,
-            "byte_size": nbytes if nbytes > 0 else None,
-            "screen_status": "passed",
-            "screen_reason": "linked_duplicate",
-            "download_status": "ok",
-            "local_path": store_path,
-            "content_sha256": canonical_sha,
-            "image_dhash": canonical_dhash,
-            "linked_image_id": match.image_id,
-        }
+        return linked
 
     fields["content_sha256"] = sha
     fields["image_dhash"] = dhash
@@ -311,13 +451,21 @@ def candidate_from_record(article_id: str, record: dict) -> ImageCandidate | Non
     )
 
 
-def referenced_image_paths(session, *, exclude_article_id: str | None = None) -> set[Path]:
+def referenced_image_paths(
+    session,
+    *,
+    exclude_article_id: str | None = None,
+    path_prefix: str | None = None,
+) -> set[Path]:
     from src.db.models.ingestion import ArticleImage
     from src.utils.paths import resolve_local_asset_path
 
     query = session.query(ArticleImage).filter(ArticleImage.local_path.isnot(None))
     if exclude_article_id:
         query = query.filter(ArticleImage.article_id != exclude_article_id)
+    prefix = (path_prefix or "").replace("\\", "/").strip()
+    if prefix:
+        query = query.filter(ArticleImage.local_path.contains(prefix))
     found: set[Path] = set()
     for row in query:
         path = resolve_local_asset_path(row.local_path)

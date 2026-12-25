@@ -16,12 +16,7 @@ from services.watermark_remover.io_utils import read_image
 @dataclass(frozen=True)
 class DetectConfig:
     mode: Literal["smart", "rect"] = "smart"
-    corners: tuple[str, ...] = (
-        "top-left",
-        "top-right",
-        "bottom-left",
-        "bottom-right",
-    )
+    corners: tuple[str, ...] = ("bottom-right",)
     width_ratio: float = 0.32
     height_ratio: float = 0.20
     padding_px: int = 6
@@ -31,7 +26,7 @@ class DetectConfig:
 
 def detect_config_from_dict(cfg: dict[str, Any] | None = None) -> DetectConfig:
     data = cfg or load_watermark_detect_config()
-    corners_raw = str(data.get("corners") or "all")
+    corners_raw = str(data.get("corners") or "bottom-right")
     corners = tuple(parse_corners(corners_raw))
     mode = str(data.get("mode") or "smart")
     if mode not in ("smart", "rect"):

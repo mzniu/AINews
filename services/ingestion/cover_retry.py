@@ -22,7 +22,11 @@ def _parse_video_draft(article: IngestedArticle) -> dict[str, Any]:
     return {"main_line1": (article.title or "未命名").strip()}
 
 
-def render_cover_for_article(session: Session, article_id: str) -> dict[str, Any]:
+def render_cover_for_article(
+    session: Session,
+    article_id: str,
+    template_id: str | None = None,
+) -> dict[str, Any]:
     """Pick best image and render a video-sized cover. Raises ValueError if article missing."""
     article = session.get(IngestedArticle, article_id)
     if article is None:
@@ -36,7 +40,10 @@ def render_cover_for_article(session: Session, article_id: str) -> dict[str, Any
             "message": "无可用配图，请先运行「评估配图」或确保图片已下载到本地",
         }
 
-    cfg = load_media_pipeline_config()
+    wanted = (template_id or "").strip() or None
+    cfg = load_media_pipeline_config(
+        {"render_template_id": wanted} if wanted else None
+    )
     draft = _parse_video_draft(article)
     from services.ingestion.cover_render_service import render_article_cover
 
@@ -57,6 +64,9 @@ def render_cover_for_article(session: Session, article_id: str) -> dict[str, Any
         }
 
     article.generated_cover_path = result.get("cover_path")
+    from services.publishing.auto_publish import sync_pending_publish_covers
+
+    sync_pending_publish_covers(session, article)
     session.flush()
     return {
         "success": True,

@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-PROMPT_VERSION = "wm_corner_smart_v1"
+PROMPT_VERSION = "wm_bottom_right_v1"
 MAX_EDGE_PX = 1280
 MAX_AREA_RATIO = 0.20
 MIN_BOX_PX = 8
@@ -193,9 +193,9 @@ def _result(
 class _DefaultInpaint:
     def is_available(self) -> bool:
         try:
-            from services.watermark_inpaint import get_lama_model, is_mock_lama
+            from services.watermark_inpaint import lama_packages_available
 
-            return not is_mock_lama(get_lama_model())
+            return lama_packages_available()
         except Exception:
             return False
 
@@ -229,12 +229,13 @@ class _DefaultVision:
         from services.model_config.token_usage import complete_chat
 
         prompt = (
-            "找出图中的台标、来源字、角标、半透明 logo、二维码。"
-            "不要框正文、人脸或图表数字。"
+            "只在图片右下角区域内找台标、来源字、角标、半透明 logo、二维码。"
+            "忽略左上角、右上角、左下角及画面中央的正文、人脸或图表数字。"
+            "若右下角没有水印则 has_watermark 为 false、regions 为空数组。"
             "只返回 JSON："
             '{"has_watermark": true, "regions": '
             '[{"x":0.0,"y":0.0,"width":0.1,"height":0.1,"kind":"logo"}]}。'
-            "坐标相对你看到的图，优先用 0 到 1 的归一化框。"
+            "坐标相对你看到的图，优先用 0 到 1 的归一化框，框必须落在右下角。"
         )
         content = [
             {"type": "text", "text": prompt},

@@ -36,6 +36,7 @@ from src.db.models.ingestion import (
     ArticleImage,
     ImageRelevanceEvaluation,
     IngestedArticle,
+    StoryClusterFeedback,
     StoryArticle,
     StoryAsset,
 )
@@ -168,8 +169,10 @@ def _related_story_article_ids(session: Session, article: IngestedArticle) -> se
     if article.story_id:
         rows = (
             session.query(StoryArticle.article_id)
-            .filter_by(story_id=article.story_id)
+            .join(IngestedArticle, IngestedArticle.id == StoryArticle.article_id)
+            .filter(StoryArticle.story_id == article.story_id)
             .filter(StoryArticle.article_id != article.id)
+            .filter(IngestedArticle.story_id == StoryArticle.story_id)
             .all()
         )
         ids.update(row[0] for row in rows)
@@ -179,6 +182,27 @@ def _related_story_article_ids(session: Session, article: IngestedArticle) -> se
 def _title_related_article_ids(session: Session, article: IngestedArticle) -> set[str]:
     title = (article.title or "").strip()
     ids: set[str] = set()
+    excluded_article_ids = set()
+    excluded_story_ids = set()
+    if article.story_id:
+        excluded_article_ids = {
+            row[0]
+            for row in session.query(StoryClusterFeedback.separated_article_id)
+            .filter(
+                StoryClusterFeedback.active.is_(True),
+                StoryClusterFeedback.story_id == article.story_id,
+            )
+            .all()
+        }
+    excluded_story_ids = {
+        row[0]
+        for row in session.query(StoryClusterFeedback.story_id)
+        .filter(
+            StoryClusterFeedback.active.is_(True),
+            StoryClusterFeedback.separated_article_id == article.id,
+        )
+        .all()
+    }
     for token in _title_search_tokens(title):
         rows = (
             session.query(IngestedArticle)
@@ -189,6 +213,8 @@ def _title_related_article_ids(session: Session, article: IngestedArticle) -> se
             .all()
         )
         for row in rows:
+            if row.id in excluded_article_ids or row.story_id in excluded_story_ids:
+                continue
             if _titles_are_same_topic(row.title or "", title):
                 ids.add(row.id)
     return ids
@@ -855,6 +881,122 @@ def _first_library_for_query(
     return None
 
 
+def poster_visuals(session: Session, article_id: str) -> list[dict[str, str]]:
+    """Expose a bounded list of descriptions, never paths or image URLs, to the copy model."""
+    if session is None or not article_id:
+        return []
+    ev = ImageRelevanceEvaluation
+    rows = (
+        session.query(ev.source_id, ev.caption, ev.content_description)
+        .filter(ev.article_id == article_id, ev.source_type == "article_image", ev.relevance_grade.in_(("A", "B")))
+        .order_by(ev.relevance_grade, ev.relevance_score.desc().nullslast(), ev.source_id)
+        .limit(16)
+    )
+    return [
+        {"source_id": source_id, "caption": str(caption or description)[:110]}
+        for source_id, caption, description in rows if source_id and (caption or description)
+    ]
+
+
+def _poster_match(image: dict[str, Any], headline: str) -> float:
+    """Prefer evidence for the specific headline over a generic high-scoring shot."""
+    caption = str(image.get("caption") or "") + " " + str(image.get("intended_message") or "")
+    terms = set(re.findall(r"[a-z][a-z0-9_-]{1,}|\d+(?:\.\d+)?%", headline.lower()))
+    terms.discard("ai")
+    tokens = set(re.findall(r"[a-z][a-z0-9_-]{1,}|\d+(?:\.\d+)?%", caption.lower()))
+    shared = set(re.findall(r"(?=([\u4e00-\u9fff]{2}))", headline))
+    shared -= {"生成", "可以", "发布", "使用", "已经", "一个", "他们", "公司", "技术"}
+    return 4 * len(terms & tokens) + sum(pair in caption for pair in shared)
+
+
+def rank_poster_images(
+    images: list[dict[str, Any]], copy: dict[str, Any], *, min_count: int, max_count: int,
+) -> list[dict[str, Any]]:
+    """Pick a compact sequence from already vetted candidates. Never insert a model-provided path."""
+    preferred = {key: i for i, key in enumerate(copy.get("shot_ids") or []) if isinstance(key, str)}
+    headline = " ".join(copy.get("title_lines") or []) + " " + " ".join(
+        line.get("text", "") for line in copy.get("cover_lines") or [] if isinstance(line, dict)
+    )
+
+    body = " ".join(copy.get("body_lines") or [])
+    own = [item for item in images if item.get("selection_tier") == "own"]
+    # A feature named in both the lead and another caption is a stronger tie than
+    # a product name shared across an entire article. Index before the pool is capped.
+    caption_tokens = {
+        item.get("source_id"): set(re.findall(r"[a-z][a-z0-9_-]{3,}", str(item.get("caption") or "").lower()))
+        for item in own
+    }
+    lead = next((key for key in preferred if key in caption_tokens), None)
+    anchors = set(re.findall(r"[a-z][a-z0-9_-]{3,}", (headline + " " + body).lower()))
+    anchors.update(caption_tokens.get(lead, set()))
+    groups = [
+        {key for key, tokens in caption_tokens.items() if token in tokens}
+        for token in sorted(anchors)
+    ]
+    focused = min(
+        (group for group in groups if 2 <= len(group) < len(own) and (not lead or lead in group)),
+        key=len, default=set(),
+    )
+
+    def key(item):
+        tier = item.get("selection_tier")
+        source = item.get("source_id")
+        rank = preferred.get(source, len(preferred)) if tier == "own" else len(preferred)
+        return (
+            tier == "library", tier == "story", source not in focused,
+            rank, -_poster_match(item, headline), -_poster_match(item, body),
+        )
+
+    ranked = sorted(images, key=key)
+    count = sum(item.get("source_id") in preferred for item in own)
+    if focused:
+        count = min(len(focused), max(2, count))
+    if not count:
+        count = sum(item.get("selection_tier") != "library" for item in ranked)
+        count = min(count, max(2, len(copy.get("body_lines") or [])))
+    return ranked[:min(max_count, max(1, min_count, count))]
+
+
+def _poster_topic_terms(copy: dict[str, Any], own: list[dict[str, Any]]) -> list[str]:
+    """Require a link to the story, not just its outlet, research firm or illustration style."""
+    titles = " ".join(copy.get("title_lines") or [])
+    captions = " ".join(str(row.get("caption") or "") for row in own).lower()
+    terms = list(dict.fromkeys(re.findall(r"(?=([\u4e00-\u9fff]{2}))", titles.lower())))
+    names = re.findall(r"[a-z][a-z0-9-]{2,}", titles.lower())
+    generic = {"今年", "首个", "市场", "预计", "领先", "反超", "推出", "发布", "全球", "份额", "营收",
+               "产品", "带来", "可以", "使用", "最新", "最高", "第一", "升级", "数据", "达到", "公司"}
+    return [word for word in dict.fromkeys(names + terms) if word and word in captions and word not in generic][:4]
+
+
+def _poster_library_matches(session, article, terms, industry_id, config, limit):
+    """Try a bounded caption search for the missing shots before the general library search."""
+    from sqlalchemy import or_
+
+    if not terms or limit <= 0:
+        return []
+    ev = ImageRelevanceEvaluation
+    industry = industry_id or getattr(article, "industry_id", None) or resolve_list_industry_id(None)
+    candidates = image_assets_query(
+        session, industry_id=industry, exclude_article_id=article.id,
+        min_score=library_min_relevance_score(config), admit_by_verdict=library_admit_by_verdict(config),
+    ).filter(
+        ev.relevance_grade.in_(("A", "B")),
+        or_(*(ev.caption.ilike(f"%{term}%") for term in terms)),
+    )
+    recent, hard = _recent_library_ids(session, config)
+    rows = _library_rows_fresh_first(candidates, recent=recent, hard_exclude=hard, limit=32)
+    rows.sort(key=lambda row: -sum(term in (row[0].caption or "").lower() for term in terms))
+    matched = []
+    for evaluation, title in rows:
+        entry = _evaluation_entry(session, evaluation, source="library", selection_tier="library")
+        if entry and is_renderable_local_image(entry.get("local_path")):
+            entry.update(library_article_title=title, library_search_mode="poster_topic")
+            matched.append(entry)
+            if len(matched) >= max(6, 2 * limit):
+                break
+    return matched
+
+
 def select_video_flash_images(
     session: Session,
     article: IngestedArticle,
@@ -865,6 +1007,7 @@ def select_video_flash_images(
     industry_id: str | None = None,
     min_own_story_images: int | None = None,
     slot_queries: list[str] | None = None,
+    poster_copy: dict[str, Any] | None = None,
 ) -> VideoImageSelectionResult:
     """Pick up to max_count images using A then B across own → story → library tiers."""
     max_n = max(1, int(max_count))
@@ -889,6 +1032,37 @@ def select_video_flash_images(
     picked: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     queries = [str(q or "").strip() for q in (slot_queries or []) if str(q or "").strip()]
+    if poster_copy and not queries and poster_copy.get("shot_ids"):
+        # Skip cross-article and vector lookups when the article already has its
+        # own usable evidence. A missing file or a duplicate must not count.
+        own = _own_grade_pool(session, article.id, "A") + _own_grade_pool(session, article.id, "B")
+        own = [item for item in own if is_renderable_local_image(item.get("local_path"))]
+        if own:
+            own = rank_poster_images(own, poster_copy, min_count=len(own), max_count=len(own))
+            own = dedupe_image_entries(own, config=load_image_scoring_config())
+        if own and own[0].get("source_id") in poster_copy["shot_ids"]:
+            if len(own) >= max(min_n, min_own_story):
+                picked = rank_poster_images(own, poster_copy, min_count=min_n, max_count=max_n)
+                stats.update(picked_total=len(picked), picked_own_story=len(picked), poster_own_only=True)
+                return VideoImageSelectionResult(ok=True, images=picked, stats=stats)
+            if include_asset_library and len(own) < min_n:
+                terms = _poster_topic_terms(poster_copy, own)
+                candidates = _poster_library_matches(
+                    session, article, terms, industry_id, sel_cfg, min_n - len(own),
+                )
+                if candidates:
+                    supplemental = list(own)
+                    _take_from_pool(
+                        candidates, picked=supplemental,
+                        seen_urls={normalize_image_url(str(x.get("url") or "")) for x in own},
+                        max_count=max_n, stats=stats, stat_key="picked_poster_library",
+                        library_source_counts={}, max_per_source_article=max_per_source_article,
+                    )
+                    supplemental = dedupe_image_entries(supplemental, config=load_image_scoring_config())
+                    if len(supplemental) >= min_n:
+                        picked = rank_poster_images(supplemental, poster_copy, min_count=min_n, max_count=max_n)
+                        stats.update(picked_total=len(picked), picked_own_story=len(own), poster_topic_match=True)
+                        return VideoImageSelectionResult(ok=True, images=picked, stats=stats)
     if queries and include_asset_library:
         stats["slot_queries"] = queries[:max_n]
         for query in queries[:max_n]:
@@ -925,6 +1099,8 @@ def select_video_flash_images(
             industry_id=industry_id,
             library_trace=library_trace,
         )
+        if poster_copy:
+            own_pool = rank_poster_images(own_pool, poster_copy, min_count=len(own_pool), max_count=len(own_pool))
         pools_by_grade[grade] = (own_pool, story_pool, library_pool)
         stats[f"available_{grade.lower()}_own"] = len(own_pool)
         stats[f"available_{grade.lower()}_story"] = len(story_pool)

@@ -25,6 +25,47 @@ def test_inpaint_writes_sidecar(tmp_path, monkeypatch):
     assert out.is_file()
 
 
+def test_get_lama_model_reuses_one_instance(monkeypatch):
+    from services.watermark_inpaint import get_lama_model, reset_lama_model_cache
+
+    reset_lama_model_cache()
+    calls = {"n": 0}
+    sentinel = object()
+
+    def fake_load():
+        calls["n"] += 1
+        return sentinel
+
+    monkeypatch.setattr("services.watermark_inpaint._load_lama_model", fake_load)
+    try:
+        assert get_lama_model() is sentinel
+        assert get_lama_model() is sentinel
+        assert calls["n"] == 1
+    finally:
+        reset_lama_model_cache()
+
+
+def test_get_lama_model_does_not_cache_mock(monkeypatch):
+    from services.watermark_inpaint import _make_mock_lama, get_lama_model, reset_lama_model_cache
+
+    reset_lama_model_cache()
+    calls = {"n": 0}
+
+    def fake_load():
+        calls["n"] += 1
+        return _make_mock_lama()
+
+    monkeypatch.setattr("services.watermark_inpaint._load_lama_model", fake_load)
+    try:
+        first = get_lama_model()
+        second = get_lama_model()
+        assert type(first).__name__ == "MockLamaModel"
+        assert type(second).__name__ == "MockLamaModel"
+        assert calls["n"] == 2
+    finally:
+        reset_lama_model_cache()
+
+
 def test_get_lama_model_without_torch_returns_mock(monkeypatch):
     import builtins
 

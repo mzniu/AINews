@@ -1,0 +1,10 @@
+# 封面文生图默认（可被 cover_image.local.yaml 覆盖）
+provider: auto  # auto | moss | seedance
+videostudio:
+  api_base: "https://videostudio.alading.tech/api"
+  workflow: moss_image_v1
+  aspect_ratio: "9:16 (Vertical)"
+  megapixels: 1.5
+  seed: -1
+  poll_interval_sec: 2.0
+  job_timeout_sec: 180.0

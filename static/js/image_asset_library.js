@@ -221,7 +221,9 @@
         previewWatermarkPending = null;
         const saveBtn = $('imagePreviewSaveReplaceBtn');
         const removeBtn = $('imagePreviewRemoveWatermarkBtn');
+        const installBtn = $('imagePreviewInstallWatermarkBtn');
         if (saveBtn) saveBtn.hidden = true;
+        if (installBtn) installBtn.hidden = true;
         if (removeBtn) {
             removeBtn.disabled = false;
             removeBtn.textContent = '去除水印';
@@ -315,6 +317,8 @@
             const removeData = await removeResp.json();
             if (!removeData.success || !removeData.cleaned_path) {
                 setPreviewRescoreStatus(removeData.message || '去水印失败', true);
+                const installBtn = $('imagePreviewInstallWatermarkBtn');
+                if (installBtn && removeData.code === 'lama_unavailable') installBtn.hidden = false;
                 return;
             }
             const cleanedUrl = urlPathFromStorage(removeData.cleaned_path);
@@ -495,6 +499,28 @@
                 event.preventDefault();
                 event.stopPropagation();
                 removeWatermarkInPreview();
+            });
+        }
+        const installBtn = $('imagePreviewInstallWatermarkBtn');
+        if (installBtn && installBtn.dataset.bound !== '1') {
+            installBtn.dataset.bound = '1';
+            installBtn.addEventListener('click', async (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                installBtn.disabled = true;
+                installBtn.textContent = '安装中…';
+                setPreviewRescoreStatus('正在安装去水印组件并下载模型，首次可能需要几分钟…');
+                try {
+                    const response = await fetch('/api/watermark-runtime/install', { method: 'POST' });
+                    const data = await response.json();
+                    setPreviewRescoreStatus(data.message || (data.success ? '安装完成' : '安装失败'), !data.success);
+                    if (data.success) installBtn.hidden = true;
+                } catch (err) {
+                    setPreviewRescoreStatus(err.message || '安装失败', true);
+                } finally {
+                    installBtn.disabled = false;
+                    installBtn.textContent = '安装去水印组件';
+                }
             });
         }
         const saveReplaceBtn = $('imagePreviewSaveReplaceBtn');

@@ -40,7 +40,7 @@ def detect_watermark_regions_with_options(
     image_path: Path | str,
     *,
     mode: str = "smart",
-    corners: str = "all",
+    corners: str = "bottom-right",
     force_corner: bool = False,
     width_ratio: float | None = None,
     height_ratio: float | None = None,

@@ -10,7 +10,7 @@ import yaml
 _DEFAULTS: dict[str, Any] = {
     "backend": "opencv_smart",
     "mode": "smart",
-    "corners": "all",
+    "corners": "bottom-right",
     "width_ratio": 0.32,
     "height_ratio": 0.20,
     "padding_px": 6,

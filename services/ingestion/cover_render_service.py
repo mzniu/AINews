@@ -66,6 +66,15 @@ def render_article_cover(
         width = int(canvas["width"])
     if canvas.get("height"):
         height = int(canvas["height"])
+    if (template or {}).get("layout_kind") == "poster_news":
+        from services.ingestion.poster_render import render_poster_cover
+
+        return render_poster_cover(
+            article_id=article_id,
+            draft=draft,
+            image_path=image_path,
+            template=template or {},
+        )
     if (template or {}).get("layout_kind") == "chronicle_frame":
         from services.ingestion.chronicle_render import render_chronicle_cover
 

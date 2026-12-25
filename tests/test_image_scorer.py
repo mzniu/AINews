@@ -401,6 +401,49 @@ def test_compute_media_bonuses_gif_boost_when_enabled(tmp_path):
     assert jpg_bonuses == []
 
 
+def test_gif_boost_raises_editorial_grade_and_skips_blocked_roles():
+    cfg = {
+        "editorial_weights": {"topic_relevance": 0.55, "info_value": 0.30, "compliance": 0.15},
+        "grades": {"A": 80, "B": 60, "C": 40},
+        "penalties": {"logo": 20, "chapter_title": 25, "transition_decor": 20},
+        "primary_frame": {"aspect": "9:16", "slot": "chronicle"},
+    }
+    payload = {
+        "editorial": {
+            "topic_relevance": {"score": 6},
+            "info_value": {"score": 6},
+            "compliance": {"score": 8},
+            "image_role": "hero",
+        },
+        "intended_message": "产品现场",
+        "reject": False,
+    }
+    base = compute_final_score(payload, config=cfg, width=800, height=600)
+    boosted = compute_final_score(
+        payload,
+        extra_bonuses=[{"reason": "gif_boost", "points": 25}],
+        config=cfg,
+        width=800,
+        height=600,
+    )
+    assert base.grade == "B"
+    assert boosted.breakdown["editorial_total"] == round(base.breakdown["editorial_total"] + 25, 1)
+    assert boosted.grade == "A"
+
+    blocked = {
+        **payload,
+        "editorial": {**payload["editorial"], "image_role": "logo"},
+    }
+    logo = compute_final_score(
+        blocked,
+        extra_bonuses=[{"reason": "gif_boost", "points": 25}],
+        config=cfg,
+        width=800,
+        height=600,
+    )
+    assert logo.grade == "D"
+
+
 def test_compute_final_score_gif_boost_marks_animated(cfg):
     vl_payload = {
         "dimensions": {
@@ -424,6 +467,9 @@ def test_compute_final_score_gif_boost_marks_animated(cfg):
     )
     assert result.breakdown.get("is_animated") is True
     assert result.total >= 25
+    base = compute_final_score(vl_payload, config=cfg, width=1280, height=720)
+    assert result.breakdown["editorial_total"] == min(100.0, round(float(base.breakdown["editorial_total"]) + 25, 1))
+    assert result.grade == grade_from_total(result.breakdown["editorial_total"], cfg)
 
 
 def test_compute_final_score_applies_animated_bonus(cfg):
@@ -450,6 +496,11 @@ def test_compute_final_score_applies_animated_bonus(cfg):
     )
     assert with_anim.total > base.total
     assert with_anim.breakdown.get("is_animated") is True
+    assert with_anim.breakdown["editorial_total"] == min(
+        100.0,
+        round(float(base.breakdown["editorial_total"]) + cfg["bonuses"]["animated"], 1),
+    )
+    assert with_anim.grade == grade_from_total(with_anim.breakdown["editorial_total"], cfg)
 
 
 def test_rank_does_not_prefer_landscape_when_scores_equal(cfg):
