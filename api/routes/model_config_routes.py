@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Generator
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from api.schemas.model_config_models import ModelsConfigIn, ModelTestResponse, SpeechEnableIn
@@ -113,6 +114,86 @@ def enable_local_speech(body: SpeechEnableIn):
     if not ok:
         raise HTTPException(status_code=400, detail=result.get("message") or "无法启用")
     return {"success": True, **result}
+
+
+class MuseTalkInitIn(BaseModel):
+    root: str = ""
+    python: str = ""
+
+
+@router.get("/lipsync/musetalk")
+def get_musetalk():
+    from services.lip_sync.musetalk_engine import musetalk_status
+
+    return {"success": True, **musetalk_status()}
+
+
+@router.post("/lipsync/musetalk")
+def init_musetalk(body: MuseTalkInitIn):
+    from services.lip_sync.musetalk_engine import initialize_musetalk
+
+    try:
+        saved = initialize_musetalk(body.root, body.python)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, **saved}
+
+
+@router.post("/lipsync/musetalk/python")
+def prepare_musetalk_python(body: MuseTalkInitIn):
+    from services.lip_sync.musetalk_python import start_prepare
+
+    try:
+        started = start_prepare(body.root)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, **started}
+
+
+@router.post("/lipsync/musetalk/python/cancel")
+def cancel_musetalk_python():
+    from services.lip_sync.musetalk_python import cancel_prepare
+
+    return {"success": True, **cancel_prepare()}
+
+
+@router.get("/lipsync")
+def lipsync_overview():
+    from services.lip_sync.wav2lip_setup import engine_overview
+
+    return engine_overview()
+
+
+@router.post("/lipsync/wav2lip/download")
+def lipsync_wav2lip_download():
+    from services.lip_sync.wav2lip_setup import start_download
+
+    return start_download()
+
+
+@router.post("/lipsync/wav2lip/cancel")
+def lipsync_wav2lip_cancel():
+    from services.lip_sync.wav2lip_setup import cancel_download
+
+    return cancel_download()
+
+
+@router.post("/lipsync/echomimic/download")
+def lipsync_echomimic_download():
+    from services.lip_sync.echomimic_setup import start_deploy
+    from services.lip_sync.wav2lip_setup import engine_overview
+
+    start_deploy()
+    return engine_overview()
+
+
+@router.post("/lipsync/echomimic/cancel")
+def lipsync_echomimic_cancel():
+    from services.lip_sync.echomimic_setup import cancel_deploy
+    from services.lip_sync.wav2lip_setup import engine_overview
+
+    cancel_deploy()
+    return engine_overview()
 
 
 @router.get("/usage")

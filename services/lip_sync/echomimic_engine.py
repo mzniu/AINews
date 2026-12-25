@@ -27,13 +27,35 @@ from typing import Any
 
 from loguru import logger
 
-from src.utils.paths import get_resource_dir
+from src.utils.ffmpeg_bin import (
+    configure_ffmpeg_env,
+    find_ffmpeg_exe,
+    find_ffprobe_exe,
+    resolve_ffmpeg_exe,
+)
+from src.utils.paths import get_data_dir, get_resource_dir
 
-PROJECT_ROOT = get_resource_dir()
-ECHOMIMIC_ROOT = PROJECT_ROOT / "third_party" / "echomimic_v2"
-INFER_SCRIPT = ECHOMIMIC_ROOT / "infer_acc.py"
-WEIGHTS_DIR = ECHOMIMIC_ROOT / "pretrained_weights"
-POSE_BASE_DIR = ECHOMIMIC_ROOT / "assets" / "halfbody_demo" / "pose"
+
+def echomimic_root_candidates() -> list[Path]:
+    return [
+        get_data_dir() / "third_party" / "echomimic_v2",
+        get_resource_dir() / "third_party" / "echomimic_v2",
+    ]
+
+
+def resolve_echomimic_root() -> Path | None:
+    for root in echomimic_root_candidates():
+        if (root / "infer_acc.py").is_file():
+            return root
+    return None
+
+
+def _deployed_python() -> Path | None:
+    runtime = get_data_dir() / "echomimic"
+    python = runtime / ("venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python")
+    if python.is_file() and (runtime / "ready.json").is_file():
+        return python
+    return None
 
 # Default pose name (natural standing/talking)
 DEFAULT_POSE = "01"
@@ -44,6 +66,9 @@ DEFAULT_POSE = "01"
 
 def _find_echomimic_python() -> Path | None:
     """Return path to the isolated EchoMimic Python, or None if not found."""
+    deployed = _deployed_python()
+    if deployed is not None:
+        return deployed
     env_val = os.environ.get("ECHOMIMIC_PYTHON", "").strip().strip('"').strip("'")
     if env_val:
         p = Path(env_val)
@@ -98,40 +123,36 @@ class EchoMimicV2Engine:
         global _ECHOMIMIC_PYTHON
         _ECHOMIMIC_PYTHON = _find_echomimic_python()
 
-        if not ECHOMIMIC_ROOT.is_dir():
-            return f"未找到 EchoMimic V2 目录: {ECHOMIMIC_ROOT}，请运行 setup_echomimic_env.bat"
-        if not INFER_SCRIPT.is_file():
-            return f"未找到推理脚本: {INFER_SCRIPT}"
-
-        # Essential model weights
+        root = resolve_echomimic_root()
+        if root is None:
+            dest = echomimic_root_candidates()[0]
+            return f"未找到 EchoMimic V2 代码。可在系统配置的模型配置里下载并部署到 {dest}。"
+        weights = root / "pretrained_weights"
+        pose_dir = root / "assets" / "halfbody_demo" / "pose"
         missing = []
         checks = [
-            WEIGHTS_DIR / "denoising_unet_acc.pth",
-            WEIGHTS_DIR / "reference_unet.pth",
-            WEIGHTS_DIR / "motion_module_acc.pth",
-            WEIGHTS_DIR / "pose_encoder.pth",
-            WEIGHTS_DIR / "sd-vae-ft-mse" / "config.json",
-            WEIGHTS_DIR / "sd-image-variations-diffusers" / "unet" / "config.json",
-            WEIGHTS_DIR / "audio_processor" / "tiny.pt",
+            weights / "denoising_unet_acc.pth",
+            weights / "reference_unet.pth",
+            weights / "motion_module_acc.pth",
+            weights / "pose_encoder.pth",
+            weights / "sd-vae-ft-mse" / "config.json",
+            weights / "sd-image-variations-diffusers" / "unet" / "config.json",
+            weights / "audio_processor" / "tiny.pt",
         ]
-        for p in checks:
-            if not p.is_file():
-                missing.append(p.name)
+        for path in checks:
+            if not path.is_file():
+                missing.append(path.name)
         if missing:
-            return f"缺少模型文件: {', '.join(missing)}，请运行 setup_echomimic_env.bat 下载"
+            return f"缺少模型文件: {', '.join(missing)}。可在系统配置的模型配置里继续下载。"
 
-        if not POSE_BASE_DIR.is_dir() or not any(POSE_BASE_DIR.iterdir()):
-            return f"未找到 pose 序列目录: {POSE_BASE_DIR}"
+        if not pose_dir.is_dir() or not any(pose_dir.iterdir()):
+            return f"未找到 pose 序列目录: {pose_dir}"
 
-        if shutil.which("ffmpeg") is None:
+        if find_ffmpeg_exe() is None:
             return "未找到 ffmpeg"
 
         if _ECHOMIMIC_PYTHON is None:
-            return (
-                "未找到 EchoMimic 独立 Python 环境。\n"
-                "请运行 setup_echomimic_env.bat 创建 conda 环境，或者设置环境变量：\n"
-                "  ECHOMIMIC_PYTHON=<conda_env_path>\\python.exe"
-            )
+            return "未找到 EchoMimic 独立 Python。可在系统配置的模型配置里下载并部署。"
         return None
 
     def is_available(self) -> bool:
@@ -156,6 +177,9 @@ class EchoMimicV2Engine:
 
         echomimic_python = _ECHOMIMIC_PYTHON
         assert echomimic_python is not None
+        root = resolve_echomimic_root()
+        assert root is not None
+        pose_base = root / "assets" / "halfbody_demo" / "pose"
 
         avatar_abs = Path(avatar_path).resolve()
         audio_abs = Path(audio_path).resolve()
@@ -185,11 +209,11 @@ class EchoMimicV2Engine:
             needed_frames = int(audio_duration * fps) + fps  # slight buffer
 
             pose_name = os.environ.get("ECHOMIMIC_POSE", DEFAULT_POSE)
-            pose_src = POSE_BASE_DIR / pose_name
+            pose_src = pose_base / pose_name
             if not pose_src.is_dir():
-                available = [d for d in POSE_BASE_DIR.iterdir() if d.is_dir()]
+                available = [d for d in pose_base.iterdir() if d.is_dir()]
                 if not available:
-                    raise RuntimeError(f"未找到任何 pose 序列: {POSE_BASE_DIR}")
+                    raise RuntimeError(f"未找到任何 pose 序列: {pose_base}")
                 pose_src = sorted(available)[0]
                 logger.warning("pose '{}' 不存在，使用 '{}'", pose_name, pose_src.name)
 
@@ -203,12 +227,13 @@ class EchoMimicV2Engine:
             width = int(os.environ.get("ECHOMIMIC_W", "768"))
             height = int(os.environ.get("ECHOMIMIC_H", "768"))
             env = os.environ.copy()
-            env["PYTHONPATH"] = str(ECHOMIMIC_ROOT)
+            env["PYTHONPATH"] = str(root)
             env.pop("VIRTUAL_ENV", None)
+            configure_ffmpeg_env(env)
             # triton-windows 3.6.0 breaks xformers 0.0.28 at import time (JITCallable API change).
             # Disable xformers' triton-based splitk kernel; falls back to standard flash-attn.
             env["XFORMERS_FORCE_DISABLE_TRITON"] = "1"
-            ffmpeg_exe = shutil.which("ffmpeg")
+            ffmpeg_exe = find_ffmpeg_exe()
             if ffmpeg_exe:
                 env["FFMPEG_PATH"] = str(Path(ffmpeg_exe).parent)
 
@@ -216,7 +241,7 @@ class EchoMimicV2Engine:
             cfg_scale = float(os.environ.get("ECHOMIMIC_CFG", "2.5"))
             cmd = [
                 str(echomimic_python),
-                str(INFER_SCRIPT),
+                str(root / "infer_acc.py"),
                 "--config", str(cfg_path),
                 "-W", str(width),
                 "-H", str(height),
@@ -236,7 +261,7 @@ class EchoMimicV2Engine:
 
             proc = subprocess.Popen(
                 cmd,
-                cwd=str(ECHOMIMIC_ROOT),
+                cwd=str(root),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -262,7 +287,7 @@ class EchoMimicV2Engine:
                 )
 
             # 5. Find most recently created _sig.mp4 in output/
-            output_base = ECHOMIMIC_ROOT / "output"
+            output_base = root / "output"
             mp4_files = sorted(
                 output_base.rglob("*_sig.mp4"),
                 key=lambda p: p.stat().st_mtime,
@@ -296,8 +321,7 @@ class EchoMimicV2Engine:
     # ------------------------------------------------------------------
 
     def _extract_reference_frame(self, video_path: Path, out_image: Path) -> None:
-        ffmpeg = shutil.which("ffmpeg")
-        assert ffmpeg
+        ffmpeg = resolve_ffmpeg_exe()
         cmd = [
             ffmpeg, "-y",
             "-i", str(video_path),
@@ -311,7 +335,7 @@ class EchoMimicV2Engine:
         logger.info("参考图像已提取: {}", out_image)
 
     def _get_audio_duration(self, audio_path: Path) -> float:
-        ffprobe = shutil.which("ffprobe")
+        ffprobe = find_ffprobe_exe()
         if ffprobe:
             result = subprocess.run(
                 [ffprobe, "-v", "quiet", "-print_format", "json", "-show_format", str(audio_path)],
@@ -377,7 +401,7 @@ test_cases:
 """
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".yaml", delete=False,
-            encoding="utf-8", dir=str(ECHOMIMIC_ROOT),
+            encoding="utf-8", dir=str(resolve_echomimic_root() or echomimic_root_candidates()[0]),
         ) as f:
             f.write(yaml_content)
             return Path(f.name)

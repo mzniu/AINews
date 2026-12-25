@@ -21,9 +21,16 @@ DEFAULT_WAV2LIP_URLS: Sequence[str] = (
 
 
 def candidate_model_paths() -> list[Path]:
+    from src.utils.paths import get_data_dir
+
+    data = get_data_dir()
     third_party_root = PROJECT_ROOT / "third_party" / "Wav2Lip" / "checkpoints"
+    data_root = data / "third_party" / "Wav2Lip" / "checkpoints"
     return [
+        data / "models" / "wav2lip" / "Wav2Lip_GAN.pth",
         DEFAULT_WAV2LIP_MODEL_PATH,
+        data_root / "Wav2Lip_GAN.pth",
+        data_root / "wav2lip_gan.pth",
         third_party_root / "Wav2Lip_GAN.pth",
         third_party_root / "wav2lip_gan.pth",
     ]

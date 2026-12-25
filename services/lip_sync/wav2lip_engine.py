@@ -14,12 +14,24 @@ from typing import Any
 from loguru import logger
 
 from services.lip_sync.model_downloader import resolve_existing_model_path
+from src.utils.ffmpeg_bin import configure_ffmpeg_env, find_ffmpeg_exe
 from src.utils.paths import get_resource_dir
 
 
-PROJECT_ROOT = get_resource_dir()
-WAV2LIP_ROOT = PROJECT_ROOT / "third_party" / "Wav2Lip"
-INFERENCE_SCRIPT = WAV2LIP_ROOT / "inference.py"
+def wav2lip_root_candidates() -> list[Path]:
+    from src.utils.paths import get_data_dir
+
+    return [
+        get_data_dir() / "third_party" / "Wav2Lip",
+        get_resource_dir() / "third_party" / "Wav2Lip",
+    ]
+
+
+def resolve_wav2lip_root() -> Path | None:
+    for root in wav2lip_root_candidates():
+        if (root / "inference.py").is_file():
+            return root
+    return None
 
 
 class Wav2LipEngine:
@@ -36,14 +48,13 @@ class Wav2LipEngine:
             raise RuntimeError(f"Wav2Lip 模型权重格式异常: {model_path}")
 
     def availability_reason(self) -> str | None:
-        if not WAV2LIP_ROOT.is_dir():
-            return f"未找到 Wav2Lip 目录: {WAV2LIP_ROOT}"
-        if not INFERENCE_SCRIPT.is_file():
-            return f"未找到推理脚本: {INFERENCE_SCRIPT}"
+        root = resolve_wav2lip_root()
+        if root is None:
+            return "未找到 Wav2Lip 代码。到系统配置的模型配置里下载。"
         model_path = resolve_existing_model_path()
         if model_path is None:
             return "未找到模型权重，请放置到 models/wav2lip/Wav2Lip_GAN.pth"
-        if shutil.which("ffmpeg") is None:
+        if find_ffmpeg_exe() is None:
             return "未找到 ffmpeg，可执行文件不在 PATH 中"
         return None
 
@@ -65,7 +76,11 @@ class Wav2LipEngine:
         self._validate_checkpoint(model_path)
 
         env = os.environ.copy()
-        python_path_parts = [str(WAV2LIP_ROOT), str(PROJECT_ROOT)]
+        configure_ffmpeg_env(env)
+        root = resolve_wav2lip_root()
+        if root is None:
+            raise RuntimeError("未找到 Wav2Lip 代码")
+        python_path_parts = [str(root), str(get_resource_dir())]
         if env.get("PYTHONPATH"):
             python_path_parts.append(env["PYTHONPATH"])
         env["PYTHONPATH"] = os.pathsep.join(python_path_parts)
@@ -78,7 +93,7 @@ class Wav2LipEngine:
         output_abs = Path(output_path).resolve()
         cmd = [
             sys.executable,
-            str(INFERENCE_SCRIPT),
+            str(root / "inference.py"),
             "--checkpoint_path",
             str(model_path),
             "--face",
@@ -107,7 +122,7 @@ class Wav2LipEngine:
             log_path = Path(log_file.name)
             proc = subprocess.Popen(
                 cmd,
-                cwd=str(WAV2LIP_ROOT),
+                cwd=str(root),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=log_file,

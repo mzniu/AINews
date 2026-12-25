@@ -1,65 +1,75 @@
 """MuseTalk 1.5 subprocess wrapper.
 
-MuseTalk requires Python 3.10 + PyTorch 2.0.1 + CUDA 11.8 with a properly
-compiled mmcv.  This engine delegates all inference to an isolated conda /
-virtualenv Python whose path is resolved as follows (first match wins):
+Inference runs in an isolated Python 3.10 environment (PyTorch CUDA 11.8 and
+mmcv). That interpreter is never the desktop app's bundled Python. Resolution
+order:
 
-  1. Environment variable  MUSETALK_PYTHON
-  2. Auto-detect common conda env locations:
-       <conda_base>/envs/musetalk/python.exe   (Windows)
-       ~/.conda/envs/musetalk/bin/python        (Linux / macOS)
-
-If none of the above resolve to an executable file the engine is marked
-unavailable and a helpful error message is shown.
+  1. Saved config at data/config/musetalk.json
+  2. Environment variable MUSETALK_PYTHON
+  3. The environment prepared from the model-settings page
+  4. A pre-existing conda env named musetalk
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
 
-from src.utils.paths import get_resource_dir
+from src.utils.ffmpeg_bin import find_ffmpeg_exe
+from src.utils.paths import get_data_dir, get_resource_dir
 
-PROJECT_ROOT = get_resource_dir()
-MUSETALK_ROOT = PROJECT_ROOT / "third_party" / "MuseTalk"
-INFERENCE_SCRIPT = MUSETALK_ROOT / "scripts" / "inference.py"
 
-MODELS_DIR = MUSETALK_ROOT / "models"
-UNET_V15_PATH = MODELS_DIR / "musetalkV15" / "unet.pth"
-UNET_CONFIG_PATH = MODELS_DIR / "musetalkV15" / "musetalk.json"
-WHISPER_DIR = MODELS_DIR / "whisper"
-VAE_DIR = MODELS_DIR / "sd-vae"
-DWPOSE_DIR = MODELS_DIR / "dwpose"
-FACE_PARSE_DIR = MODELS_DIR / "face-parse-bisent"
+def _config_path() -> Path:
+    return get_data_dir() / "config" / "musetalk.json"
 
-# ---------------------------------------------------------------------------
-# Locate the isolated MuseTalk Python interpreter
-# ---------------------------------------------------------------------------
+
+def read_musetalk_config() -> dict[str, str]:
+    path = _config_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        "root": str(data.get("root") or ""),
+        "python": str(data.get("python") or ""),
+    }
+
+
+def _write_musetalk_config(root: Path, python: Path) -> None:
+    path = _config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"root": str(root), "python": str(python)}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
 
 def _find_musetalk_python() -> Path | None:
     """Return the path to the isolated MuseTalk Python, or None if not found."""
-    # 1. Explicit override via env var
     env_val = os.environ.get("MUSETALK_PYTHON", "").strip()
     if env_val:
-        p = Path(env_val)
-        if p.is_file():
-            return p
+        candidate = Path(env_val)
+        if candidate.is_file():
+            return candidate
         logger.warning("MUSETALK_PYTHON 指向的路径不存在: {}", env_val)
 
-    # 2. Auto-detect common conda env locations (Windows first, then POSIX)
     conda_env_name = os.environ.get("MUSETALK_CONDA_ENV", "musetalk")
     search_bases: list[Path] = []
-
     for base_candidate in [
-        os.environ.get("CONDA_PREFIX", ""),          # active conda env's base sibling
-        r"C:\Users\Mingzhu\anaconda3",               # project-specific known path
+        os.environ.get("CONDA_PREFIX", ""),
         str(Path.home() / "anaconda3"),
         str(Path.home() / "miniconda3"),
         r"C:\anaconda3",
@@ -73,19 +83,130 @@ def _find_musetalk_python() -> Path | None:
 
     for base in search_bases:
         for rel in [
-            Path("envs") / conda_env_name / "python.exe",   # Windows conda
-            Path("envs") / conda_env_name / "bin" / "python",  # Linux/macOS conda
+            Path("envs") / conda_env_name / "python.exe",
+            Path("envs") / conda_env_name / "bin" / "python",
         ]:
             candidate = base / rel
             if candidate.is_file():
                 return candidate
-
     return None
 
 
-# Cache at module level so repeated calls are cheap
-_MUSETALK_PYTHON: Path | None = _find_musetalk_python()
+def resolve_musetalk_root() -> Path:
+    saved = read_musetalk_config().get("root") or ""
+    if saved.strip():
+        return Path(saved)
+    env = os.environ.get("MUSETALK_ROOT", "").strip()
+    if env:
+        return Path(env)
+    return get_resource_dir() / "third_party" / "MuseTalk"
 
+
+def resolve_musetalk_python() -> Path | None:
+    saved = read_musetalk_config().get("python") or ""
+    if saved.strip():
+        candidate = Path(saved)
+        return candidate if candidate.is_file() else None
+    env_python = _find_musetalk_python()
+    if env_python is not None:
+        return env_python
+    from services.lip_sync.musetalk_python import venv_python
+
+    prepared = venv_python()
+    return prepared if prepared.is_file() else None
+
+
+@dataclass(frozen=True)
+class MuseTalkLayout:
+    root: Path
+    python: Path | None
+    inference_script: Path
+    unet: Path
+    unet_config: Path
+    whisper_dir: Path
+    vae_dir: Path
+    dwpose_dir: Path
+    face_parse_dir: Path
+
+
+def musetalk_layout(root: Path | None = None, python: Path | None = None) -> MuseTalkLayout:
+    resolved_root = root if root is not None else resolve_musetalk_root()
+    models = resolved_root / "models"
+    return MuseTalkLayout(
+        root=resolved_root,
+        python=python if python is not None else resolve_musetalk_python(),
+        inference_script=resolved_root / "scripts" / "inference.py",
+        unet=models / "musetalkV15" / "unet.pth",
+        unet_config=models / "musetalkV15" / "musetalk.json",
+        whisper_dir=models / "whisper",
+        vae_dir=models / "sd-vae",
+        dwpose_dir=models / "dwpose",
+        face_parse_dir=models / "face-parse-bisent",
+    )
+
+
+def inspect_musetalk(layout: MuseTalkLayout) -> str | None:
+    if not layout.root.is_dir():
+        return f"未找到 MuseTalk 目录: {layout.root}"
+    if not layout.inference_script.is_file():
+        return f"未找到推理脚本: {layout.inference_script}"
+    checks = [
+        (layout.unet, "未找到 MuseTalk v1.5 UNet 模型"),
+        (layout.unet_config, "未找到 UNet 配置文件"),
+        (layout.whisper_dir / "config.json", "未找到 Whisper 配置文件"),
+        (layout.whisper_dir / "pytorch_model.bin", "未找到 Whisper 模型文件"),
+        (layout.vae_dir / "config.json", "未找到 SD-VAE 配置文件"),
+        (layout.vae_dir / "diffusion_pytorch_model.bin", "未找到 SD-VAE 模型文件"),
+        (layout.dwpose_dir / "dw-ll_ucoco_384.pth", "未找到 DWPose 模型文件"),
+        (layout.face_parse_dir / "79999_iter.pth", "未找到 face-parse-bisent 模型文件"),
+        (layout.face_parse_dir / "resnet18-5c106cde.pth", "未找到 face-parse-bisent resnet 文件"),
+    ]
+    for path, message in checks:
+        if not path.is_file():
+            return f"{message}: {path}"
+    if find_ffmpeg_exe() is None:
+        return "未找到 ffmpeg，可执行文件不在 PATH 中"
+    if layout.python is None or not layout.python.is_file():
+        return "未找到 MuseTalk 独立 Python。请在模型配置页点击「准备 Python 环境」，不要填写程序自带的 Python。"
+    from services.lip_sync.musetalk_python import s3fd_checkpoint_path
+
+    s3fd_checkpoint = s3fd_checkpoint_path()
+    if not s3fd_checkpoint.is_file():
+        return f"未找到 S3FD 人脸检测权重。请在模型配置页重新准备 MuseTalk Python 环境：{s3fd_checkpoint}"
+    return None
+
+
+def musetalk_status() -> dict[str, Any]:
+    from services.lip_sync.musetalk_python import python_env_status
+
+    saved = read_musetalk_config()
+    layout = musetalk_layout()
+    reason = inspect_musetalk(layout)
+    env = python_env_status()
+    return {
+        "ready": reason is None,
+        "root": saved.get("root") or "",
+        "python": saved.get("python") or "",
+        "resolved_root": str(layout.root),
+        "resolved_python": str(layout.python or ""),
+        "default_root": str(get_resource_dir() / "third_party" / "MuseTalk"),
+        "python_env": env,
+        "reason": reason or "",
+    }
+
+
+def initialize_musetalk(root: str, python: str) -> dict[str, Any]:
+    root_text = (root or "").strip()
+    python_text = (python or "").strip()
+    if not root_text or not python_text:
+        raise ValueError("请填写 MuseTalk 目录和独立 Python")
+    layout = musetalk_layout(Path(root_text).expanduser().resolve(), Path(python_text).expanduser().resolve())
+    reason = inspect_musetalk(layout)
+    if reason:
+        raise ValueError(reason)
+    assert layout.python is not None
+    _write_musetalk_config(layout.root, layout.python)
+    return musetalk_status()
 
 class MuseTalkEngine:
     name = "musetalk"
@@ -95,43 +216,7 @@ class MuseTalkEngine:
     # ------------------------------------------------------------------
 
     def availability_reason(self) -> str | None:
-        # Re-detect on every call so that env-var changes take effect without
-        # restarting the server.
-        global _MUSETALK_PYTHON
-        _MUSETALK_PYTHON = _find_musetalk_python()
-
-        if not MUSETALK_ROOT.is_dir():
-            return f"未找到 MuseTalk 目录: {MUSETALK_ROOT}"
-        if not INFERENCE_SCRIPT.is_file():
-            return f"未找到推理脚本: {INFERENCE_SCRIPT}"
-        if not UNET_V15_PATH.is_file():
-            return f"未找到 MuseTalk v1.5 UNet 模型，请运行 setup_musetalk_env.bat: {UNET_V15_PATH}"
-        if not UNET_CONFIG_PATH.is_file():
-            return f"未找到 UNet 配置文件: {UNET_CONFIG_PATH}"
-        if not (WHISPER_DIR / "config.json").is_file():
-            return f"未找到 Whisper 配置文件: {WHISPER_DIR / 'config.json'}"
-        if not (WHISPER_DIR / "pytorch_model.bin").is_file():
-            return f"未找到 Whisper 模型文件: {WHISPER_DIR / 'pytorch_model.bin'}"
-        if not (VAE_DIR / "config.json").is_file():
-            return f"未找到 SD-VAE 配置文件: {VAE_DIR / 'config.json'}"
-        if not (VAE_DIR / "diffusion_pytorch_model.bin").is_file():
-            return f"未找到 SD-VAE 模型文件: {VAE_DIR / 'diffusion_pytorch_model.bin'}"
-        if not (DWPOSE_DIR / "dw-ll_ucoco_384.pth").is_file():
-            return f"未找到 DWPose 模型文件: {DWPOSE_DIR / 'dw-ll_ucoco_384.pth'}"
-        if not (FACE_PARSE_DIR / "79999_iter.pth").is_file():
-            return f"未找到 face-parse-bisent 模型文件: {FACE_PARSE_DIR / '79999_iter.pth'}"
-        if not (FACE_PARSE_DIR / "resnet18-5c106cde.pth").is_file():
-            return f"未找到 face-parse-bisent resnet 文件: {FACE_PARSE_DIR / 'resnet18-5c106cde.pth'}"
-        if shutil.which("ffmpeg") is None:
-            return "未找到 ffmpeg，可执行文件不在 PATH 中"
-        if _MUSETALK_PYTHON is None:
-            return (
-                "未找到 MuseTalk 独立 Python 环境。\n"
-                "请运行 setup_musetalk_env.bat 创建 conda 环境，或者设置环境变量：\n"
-                "  MUSETALK_PYTHON=<conda_env_path>\\python.exe\n"
-                "例如: set MUSETALK_PYTHON=C:\\Users\\Mingzhu\\anaconda3\\envs\\musetalk\\python.exe"
-            )
-        return None
+        return inspect_musetalk(musetalk_layout())
 
     def is_available(self) -> bool:
         return self.availability_reason() is None
@@ -145,12 +230,11 @@ class MuseTalkEngine:
         batch_size: int,
         use_super_resolution: bool,
     ) -> None:
-        reason = self.availability_reason()
-        if reason:
-            raise RuntimeError(f"MuseTalk 不可用: {reason}")
-
-        musetalk_python = _MUSETALK_PYTHON
-        assert musetalk_python is not None  # guaranteed by availability_reason()
+        layout = musetalk_layout()
+        reason = inspect_musetalk(layout)
+        if reason or layout.python is None:
+            raise RuntimeError(f"MuseTalk 不可用: {reason or '未找到独立 Python'}")
+        musetalk_python = layout.python
 
         avatar_abs = Path(avatar_path).resolve()
         audio_abs = Path(audio_path).resolve()
@@ -178,22 +262,18 @@ class MuseTalkEngine:
             result_dir = output_abs.parent / f"_musetalk_tmp_{output_abs.stem}"
             result_dir.mkdir(parents=True, exist_ok=True)
 
-            # Use the isolated conda env Python — do NOT inject the main
-            # project's PYTHONPATH so that mmcv / mmpose from the conda env
-            # are resolved cleanly without any compatibility shims.
-            env = os.environ.copy()
-            env["PYTHONPATH"] = str(MUSETALK_ROOT)
-            # Remove any leftover shim paths from the main env
-            env.pop("VIRTUAL_ENV", None)
+            from services.lip_sync.musetalk_python import isolated_python_env
+
+            env = isolated_python_env({"PYTHONPATH": str(layout.root)})
 
             logger.info("使用独立 MuseTalk Python: {}", musetalk_python)
 
             cmd = [
                 str(musetalk_python),
-                str(INFERENCE_SCRIPT),
-                "--unet_model_path", str(UNET_V15_PATH),
-                "--unet_config", str(UNET_CONFIG_PATH),
-                "--whisper_dir", str(WHISPER_DIR),
+                str(layout.inference_script),
+                "--unet_model_path", str(layout.unet),
+                "--unet_config", str(layout.unet_config),
+                "--whisper_dir", str(layout.whisper_dir),
                 "--inference_config", str(cfg_path),
                 "--result_dir", str(result_dir),
                 "--version", "v15",
@@ -206,7 +286,7 @@ class MuseTalkEngine:
 
             proc = subprocess.Popen(
                 cmd,
-                cwd=str(MUSETALK_ROOT),
+                cwd=str(layout.root),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,

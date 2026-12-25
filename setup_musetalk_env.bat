@@ -48,13 +48,11 @@ if errorlevel 1 ( echo [ERROR] PyTorch 安装失败 & pause & exit /b 1 )
 
 echo [STEP 3/6] 安装 MuseTalk Python 依赖...
 call pip install ^
-    diffusers==0.27.2 accelerate omegaconf einops ^
-    transformers timm ^
-    opencv-python-headless ^
-    imageio[ffmpeg] ^
-    face-alignment ^
-    gfpgan basicsr ^
-    huggingface_hub ^
+    diffusers==0.30.2 accelerate==0.28.0 numpy==1.23.5 ^
+    opencv-python==4.9.0.80 soundfile==0.12.1 ^
+    transformers==4.39.2 huggingface_hub==0.30.2 ^
+    librosa==0.11.0 einops==0.8.1 imageio[ffmpeg] ^
+    omegaconf ffmpeg-python moviepy ^
     loguru ^
     pyyaml tqdm
 if errorlevel 1 ( echo [WARN] 部分依赖安装失败，继续... )

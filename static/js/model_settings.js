@@ -459,6 +459,152 @@
     $('testVisionBtn').addEventListener('click', () => testModel('vision').catch((e) => setStatus(e.message, 'error')));
     $('testSpeechBtn')?.addEventListener('click', () => testModel('speech').catch((e) => setStatus(e.message, 'error')));
 
+    let musetalkPoll = null;
+
+    function musetalkStatusText(data) {
+        const env = data.python_env || {};
+        if (env.status === 'installing') return env.progress || '正在准备 Python 环境…';
+        if (data.ready) return 'MuseTalk 已初始化，数字人页可以使用这套口型引擎。';
+        if (env.status === 'failed') return env.error || env.progress || 'Python 环境准备失败';
+        if (env.status === 'ready') {
+            const reason = data.reason ? `${data.reason} ` : '';
+            return `${reason}${env.progress || 'Python 环境已准备好。'}`;
+        }
+        return data.reason || '尚未初始化';
+    }
+
+    async function loadMusetalk() {
+        const status = $('musetalkStatus');
+        if (!status) return;
+        const data = await api('/api/models/lipsync/musetalk');
+        const root = $('musetalkRoot');
+        const python = $('musetalkPython');
+        const env = data.python_env || {};
+        if (root && document.activeElement !== root) root.value = data.root || data.resolved_root || data.default_root || '';
+        if (python && document.activeElement !== python) {
+            python.value = data.python || data.resolved_python || env.target || '';
+        }
+        status.textContent = musetalkStatusText(data);
+        const prepare = $('prepareMusetalkPythonBtn');
+        if (prepare) {
+            prepare.disabled = env.status === 'installing';
+            prepare.textContent = env.status === 'installing'
+                ? '正在准备…'
+                : (env.status === 'failed' || env.status === 'ready' ? '重新准备 Python' : '准备 Python 环境');
+        }
+        if (env.status === 'installing') {
+            if (!musetalkPoll) {
+                musetalkPoll = setInterval(() => {
+                    loadMusetalk().catch((e) => setStatus(e.message, 'error'));
+                }, 2000);
+            }
+        } else if (musetalkPoll) {
+            clearInterval(musetalkPoll);
+            musetalkPoll = null;
+        }
+    }
+
+    async function prepareMusetalkPython() {
+        setStatus('开始准备 MuseTalk 的 Python 环境…');
+        await api('/api/models/lipsync/musetalk/python', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ root: $('musetalkRoot')?.value || '', python: '' }),
+        });
+        await loadMusetalk();
+    }
+
+    async function initMusetalk() {
+        setStatus('正在检查 MuseTalk…');
+        const data = await api('/api/models/lipsync/musetalk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                root: $('musetalkRoot')?.value || '',
+                python: $('musetalkPython')?.value || '',
+            }),
+        });
+        setStatus('MuseTalk 已初始化', 'ok');
+        await loadMusetalk();
+        return data;
+    }
+
+    $('initMusetalkBtn')?.addEventListener('click', () => initMusetalk().catch((e) => setStatus(e.message, 'error')));
+    $('prepareMusetalkPythonBtn')?.addEventListener('click', () => prepareMusetalkPython().catch((e) => setStatus(e.message, 'error')));
+
+    let lipSyncPoll = null;
+
+    function paintDownload(prefix, download) {
+        const wrap = $(prefix + 'ProgressWrap');
+        const downloading = download.status === 'downloading' || download.status === 'deploying';
+        if (wrap) wrap.hidden = !downloading && !download.progress;
+        const percent = Math.max(0, Math.min(100, Number(download.percent) || 0));
+        const percentEl = $(prefix + 'Percent');
+        const label = $(prefix + 'StepLabel');
+        const fill = $(prefix + 'BarFill');
+        if (percentEl) percentEl.textContent = `${percent}%`;
+        if (label) label.textContent = download.error || download.progress || '';
+        if (fill) fill.style.width = `${percent}%`;
+        return downloading;
+    }
+
+    function renderLipSync(data) {
+        const box = $('lipSyncEngines');
+        if (!box) return;
+        const engines = Array.isArray(data.engines) ? data.engines : [];
+        box.innerHTML = engines.map((row) => {
+            const mark = row.available ? '✓' : '✗';
+            return `<p><strong>${mark} ${row.name || ''}</strong> ${row.reason || ''}<br><span>${row.note || ''}</span></p>`;
+        }).join('') || '<p>没有读到口型引擎状态</p>';
+        const echoBusy = paintDownload('echomimic', data.echomimic || {});
+        const wavBusy = paintDownload('wav2lip', data.wav2lip || {});
+        const echoCancel = $('cancelEchoMimicBtn');
+        const wavCancel = $('cancelWav2LipBtn');
+        const echoButton = $('downloadEchoMimicBtn');
+        const wavButton = $('downloadWav2LipBtn');
+        if (echoCancel) echoCancel.hidden = !echoBusy;
+        if (wavCancel) wavCancel.hidden = !wavBusy;
+        if (echoButton) echoButton.disabled = echoBusy;
+        if (wavButton) wavButton.disabled = wavBusy;
+        if ((echoBusy || wavBusy) && !lipSyncPoll) {
+            lipSyncPoll = setInterval(() => loadLipSync().catch((e) => setStatus(e.message, 'error')), 2000);
+        } else if (!echoBusy && !wavBusy && lipSyncPoll) {
+            clearInterval(lipSyncPoll);
+            lipSyncPoll = null;
+        }
+    }
+
+    async function loadLipSync() {
+        const data = await api('/api/models/lipsync');
+        renderLipSync(data);
+        return data;
+    }
+
+    $('downloadEchoMimicBtn')?.addEventListener('click', () => {
+        setStatus('开始下载并部署 EchoMimic…');
+        api('/api/models/lipsync/echomimic/download', { method: 'POST', body: '{}' })
+            .then(renderLipSync)
+            .catch((e) => setStatus(e.message, 'error'));
+    });
+    $('cancelEchoMimicBtn')?.addEventListener('click', () => {
+        api('/api/models/lipsync/echomimic/cancel', { method: 'POST', body: '{}' })
+            .then(renderLipSync)
+            .catch((e) => setStatus(e.message, 'error'));
+    });
+    $('downloadWav2LipBtn')?.addEventListener('click', () => {
+        setStatus('开始下载 Wav2Lip…');
+        api('/api/models/lipsync/wav2lip/download', { method: 'POST', body: '{}' })
+            .then(renderLipSync)
+            .catch((e) => setStatus(e.message, 'error'));
+    });
+    $('cancelWav2LipBtn')?.addEventListener('click', () => {
+        api('/api/models/lipsync/wav2lip/cancel', { method: 'POST', body: '{}' })
+            .then(renderLipSync)
+            .catch((e) => setStatus(e.message, 'error'));
+    });
+
     loadConfig().catch((e) => setStatus(e.message, 'error'));
     loadFunAsrStatus().catch((e) => setStatus(e.message, 'error'));
+    loadMusetalk().catch((e) => setStatus(e.message, 'error'));
+    loadLipSync().catch((e) => setStatus(e.message, 'error'));
 })();

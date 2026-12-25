@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from services.funasr_worker import chunks_from_token_timestamps
+
 
 def _ms_to_sec(value: Any) -> float:
     try:
@@ -35,6 +37,10 @@ def parse_funasr_generate(result: Any) -> list[dict[str, Any]]:
             chunks.append({"start": start, "end": end, "text": text})
     if chunks:
         return chunks
+
+    timed = chunks_from_token_timestamps(item.get("timestamps") or item.get("ctc_timestamps") or [])
+    if timed:
+        return timed
 
     text = str(item.get("text") or "").strip()
     if not text:

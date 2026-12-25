@@ -77,6 +77,60 @@
         </div>
 
         <div class="card">
+            <div class="section-head">
+                <h2>数字人口型</h2>
+            </div>
+            <p class="section-desc">数字人页显示「AI 引擎不可用」，是下面三套口型引擎都还没准备好。需要哪一套，就点对应的按钮，文件下载到数据目录，不改程序自带的 Python。EchoMimic 用于照片主播，大约十几 GB，包含代码、权重和独立 Python，需要 NVIDIA 显卡。Wav2Lip 用于视频主播，大约 400 MB。MuseTalk 的目录和独立 Python 在下一张卡片里配置。</p>
+            <div id="lipSyncEngines" class="hint">加载状态…</div>
+            <div id="echomimicProgressWrap" class="funasr-progress" hidden>
+                <div class="funasr-progress-meta">
+                    <strong id="echomimicPercent">0%</strong>
+                    <span id="echomimicStepLabel"></span>
+                </div>
+                <div class="funasr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div id="echomimicBarFill"></div>
+                </div>
+            </div>
+            <div id="wav2lipProgressWrap" class="funasr-progress" hidden>
+                <div class="funasr-progress-meta">
+                    <strong id="wav2lipPercent">0%</strong>
+                    <span id="wav2lipStepLabel"></span>
+                </div>
+                <div class="funasr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div id="wav2lipBarFill"></div>
+                </div>
+            </div>
+            <div class="footer-actions">
+                <button type="button" class="btn" id="downloadEchoMimicBtn">下载并部署 EchoMimic</button>
+                <button type="button" class="btn btn-outline" id="cancelEchoMimicBtn" hidden>取消 EchoMimic</button>
+                <button type="button" class="btn btn-outline" id="downloadWav2LipBtn">下载 Wav2Lip</button>
+                <button type="button" class="btn btn-outline" id="cancelWav2LipBtn" hidden>取消 Wav2Lip</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="section-head">
+                <h2>口型引擎 · MuseTalk</h2>
+            </div>
+            <p class="section-desc">仓库和模型放在安装目录的 third_party\MuseTalk，打开本页时会填上这个默认路径。Python 3.10 和 CUDA 版 PyTorch 点下面的按钮安装到数据目录，不会改动程序自带的 Python。模型权重仍需自行放到该目录，大约还要下载 3 GB 运行库，并且需要 NVIDIA 显卡驱动。</p>
+            <p id="musetalkStatus" class="hint">加载状态…</p>
+            <div class="form-grid">
+                <div>
+                    <label class="field-label" for="musetalkRoot">MuseTalk 目录</label>
+                    <input id="musetalkRoot" class="form-control" type="text" autocomplete="off">
+                </div>
+                <div>
+                    <label class="field-label" for="musetalkPython">独立 Python</label>
+                    <input id="musetalkPython" class="form-control" type="text" autocomplete="off">
+                </div>
+            </div>
+            <div class="footer-actions">
+                <button type="button" class="btn" id="prepareMusetalkPythonBtn">准备 Python 环境</button>
+                <button type="button" class="btn btn-outline" id="initMusetalkBtn">检查并初始化</button>
+            </div>
+        </div>
+
+        <div class="card">
             <div class="footer-actions">
                 <button type="button" class="btn" id="saveBtn">保存配置</button>
                 <button type="button" class="btn btn-outline" id="reloadBtn">重新加载</button>
@@ -86,6 +140,6 @@
         </div>
     </div>
 
-    <script src="/static/js/model_settings.js?v=20261009f"></script>
+    <script src="/static/js/model_settings.js?v=20261116b"></script>
 </body>
 </html>
