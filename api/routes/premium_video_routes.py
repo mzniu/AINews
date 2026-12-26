@@ -329,10 +329,20 @@ def produce_remake(job_id: str, payload: remake_production.Production, db=Depend
 def remake_source(job_id: str, db=Depends(get_db)):
     job = _remake_job(db, job_id)
     try:
-        path = remake.source_path(_load(job.materials_json)["remake"])
+        path = remake.source_path(_load(job.materials_json)["remake"], job_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return FileResponse(path, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{job_id}/remake/source", dependencies=[Depends(_reserve_edit)])
+def relocate_source(job_id: str, file: UploadFile, db=Depends(get_db)):
+    job = _remake_job(db, job_id)
+    try:
+        remake_media.relink(job, file.file)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"ok": True}
 
 
 @router.get("/video-recipes")
@@ -517,6 +527,9 @@ def delete_cutaway_asset(job_id: str, asset_id: str, db=Depends(get_db)):
     if any(shot.get("asset_id") == asset_id for track in (pack.get("cutaways") or {}).values()
            for shot in track["shots"]):
         raise HTTPException(status_code=409, detail="素材仍在使用，请先替换对应镜头")
+    if any(shot.get("asset_id") == asset_id for edit in pack.get("remake_history", [])
+           for part in edit["lines"] for shot in part["shots"]):
+        raise HTTPException(409, "撤销记录仍在使用此素材")
     pack["cutaway_assets"].remove(asset)
     update_materials(job, pack)
     touch(job)

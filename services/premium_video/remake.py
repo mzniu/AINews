@@ -18,6 +18,7 @@ from services.viral_ref import jobs as viral
 from services.viral_ref.paths import job_video_path
 from services.viral_ref.structure import ROLES, VISUALS
 from src.db.models.premium_video import PremiumVideoJob, PresenterProfile
+from src.utils import paths
 
 
 class Input(BaseModel):
@@ -61,11 +62,27 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def source_path(snapshot: dict) -> Path:
+def private_folder(job_id: str) -> Path:
+    base = (paths.get_data_dir() / "premium-videos").resolve()
+    folder = base / job_id / "remake"
+    if folder.resolve() != folder or folder.parent.parent != base:
+        raise ValueError("无法确认草稿目录")
+    return folder
+
+
+def matches(path: Path, digest: str) -> bool:
+    try:
+        return bool(digest and path.resolve() == path.absolute() and file_digest(path) == digest)
+    except OSError:
+        return False
+
+
+def source_path(snapshot: dict, job_id: str = "") -> Path:
     key = snapshot["id"]
     if not viral.valid_job_id(key):
         raise ValueError("原片编号无效")
-    path = job_video_path(key)
+    local = private_folder(job_id) / "source.mp4" if job_id else None
+    path = local if local and local.is_file() else job_video_path(key)
     try:
         if path.resolve() != path.absolute() or file_digest(path) != snapshot["sha256"]:
             raise ValueError("原片内容已变化，请重新关联匹配的文件")

@@ -89,6 +89,35 @@ def test_revoke_rights_blocks_original_copies_and_clears_imported_speech(colored
     assert any("授权" in i["message"] for i in read(client, url)[0]["remake"]["issues"])
 
 
+def test_relocate_only_matching_file_in_one_draft(colored, studio):
+    client, url, src = colored
+    sibling = create(studio)
+    original = src.read_bytes()
+    src.unlink()
+    def relink(data):
+        return client.post(url + "/remake/source", files={"file": ("local.mp4", data, "video/mp4")})
+    assert relink(b"wrong video").status_code == 409
+    assert client.get(url + "/remake/source").status_code == 409
+    assert relink(original).status_code == 200
+    assert client.get(url + "/remake/source").content == original
+    assert not src.exists() and client.get(sibling + "/remake/source").status_code == 409
+    assert client.post(url + "/remake/extract", json=SEGMENT).status_code == 200
+    assert read(client, url)[0]["remake"]["version"] == 1
+
+
+def test_undo_material_is_protected(colored):
+    client, url, _ = colored
+    asset = client.post(url + "/remake/extract", json=SEGMENT).json()["asset"]
+    draft = edit(client, url)
+    draft["lines"][0]["shots"] = [{"kind": "asset", "asset_id": asset["id"], "presenter": "hidden"}]
+    save(client, url, draft)
+    draft = edit(client, url)
+    draft["lines"][0]["shots"] = [{"kind": "base"}]
+    save(client, url, draft)
+    assert client.delete(url + "/cutaway-assets/" + asset["id"]).status_code == 409
+    assert client.post(url + "/remake/undo", json={"version": 3}).status_code == 200
+
+
 def test_script_withdrawal_invalidates_old_undo_history(studio):
     client, _, _ = studio
     url = create(studio, rights=RIGHTS)

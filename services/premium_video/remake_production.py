@@ -27,11 +27,7 @@ class Production(remake.Version):
 
 
 def _folder(job):
-    base = (paths.get_data_dir() / "premium-videos").resolve()
-    folder = base / job.id / "remake"
-    if folder.resolve() != folder or folder.parent.parent != base:
-        raise ValueError("无法确认草稿目录")
-    return folder
+    return remake.private_folder(job.id)
 
 
 def _signature(plan, pack, timeline):
@@ -43,10 +39,11 @@ def status(job, plan, pack):
     timeline = jobs._timeline(job)
     rows = timeline["lines"]
     ready = (jobs.narration_matches_plan(job) and len(rows) == len(plan["lines"]) and
-             all(r.get("duration") and r.get("audio_path") and Path(r["audio_path"]).is_file() for r in rows))
+             all(r.get("duration") and r.get("audio_path") and remake.matches(Path(r["audio_path"]), r.get("digest"))
+                 for r in rows))
     sample = timeline.get("preview") or {}
     current = (ready and sample.get("signature") == _signature(plan, pack, timeline)
-               and (_folder(job) / "preview.mp4").is_file())
+               and remake.matches(_folder(job) / "preview.mp4", sample.get("digest")))
     key = sample["id"] if current else ""
     return {
         "audio_ready": ready, "avatar_ready": ready and avatar.continuous_avatar_ready(job),
@@ -117,7 +114,8 @@ def _preview(db, job, plan, pack, profile):
         qa.normalize_render_loudness(output, -16, voice_track=str(voice),
                                      seconds=math.floor(props["duration"] * 24 + .5) / 24)
         os.replace(output, folder / "preview.mp4")
-    timeline["preview"] = {"id": uuid.uuid4().hex, "signature": _signature(plan, pack, timeline)}
+    timeline["preview"] = {"id": uuid.uuid4().hex, "signature": _signature(plan, pack, timeline),
+                           "digest": remake.file_digest(folder / "preview.mp4")}
     jobs._save_timeline(job, timeline)
 
 

@@ -114,6 +114,24 @@ def test_narrate_only_and_incremental_line_cache(production):
     assert "lips" not in calls
 
 
+def test_modified_voice_or_preview_cannot_be_approved(production):
+    client, _, url, calls = production
+    run(client, url, "preview")
+    job = read(client, url)[0]
+    rows = json.loads(job["timeline_json"])["lines"]
+    audio = Path(rows[0]["audio_path"])
+    audio.write_bytes(b"changed")
+    assert not read(client, url)[0]["remake"]["preview_id"]
+    run(client, url, "export", 409, preview_id=job["remake"]["preview_id"])
+    run(client, url, "preview")
+    assert len([c for c in calls if c.startswith("speak")]) == 5
+    latest = read(client, url)[0]["remake"]["preview_id"]
+    (audio.parent.parent / "preview.mp4").write_bytes(b"unreviewed")
+    assert not read(client, url)[0]["remake"]["preview_id"]
+    run(client, url, "export", 409, preview_id=latest)
+    assert "lips" not in calls
+
+
 def test_duration_and_fact_conflicts_do_not_waste_avatar_work(production):
     client, _, url, calls = production
     draft = edit(client, url)

@@ -368,7 +368,8 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
                     <div class="rm-players">
                         <div><h3>原片 <small id="rm-time"></small></h3>
                             <video id="rm-source" aria-label="原片" controls playsinline preload="metadata" src="${esc(state.source_url)}"></video>
-                            <small id="rm-lost" hidden>原片已移走或无法解码。已取用的副本仍可使用。</small>
+                            <div id="rm-lost" hidden><small>原片已移走或无法解码。已取用的副本仍可使用。</small>
+                                <label class="rm-file">重新关联同一原片<input type="file" id="rm-relink" accept=".mp4,.mov,.webm,.mkv"></label></div>
                         </div>
                         <div><h3 id="rm-draft-label">新版</h3><div id="rm-draft"></div></div>
                     </div>
@@ -514,7 +515,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             ${active().shots.length > 1 ? `<div class="rm-row"><label>时长权重<input id="rm-weight" type="number" min=".01" step=".01" max="10000" value="${row.weight}"></label>
                 ${btn('earlier', '前移', disabled(!shotIndex)) + btn('later', '后移', disabled(shotIndex === active().shots.length - 1))}
                 ${btn('remove-shot', '删除镜头')}</div>` : ''}
-            ${readOnly ? '' : `<label class="rm-file">上传图片或视频<input type="file" id="rm-upload" accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.mkv,.webm"></label>
+            ${readOnly ? '' : `<label class="rm-file">上传图片或视频<input type="file" id="rm-upload" accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.webm"></label>
                 <small>仅限本稿使用。请上传自有或获授权的素材，视频将静音。</small>
                 <div class="rm-row">${btn('extract', '取用原片', disabled(!snap.rights.picture) + ' ' + selected(panel === 'extract'))}
                 ${btn('images', '选图库', selected(panel === 'images')) + btn('base', '用字卡') + btn('missing', '标为待补')}</div>
@@ -759,6 +760,13 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         if (input.files?.length) {
             const file = input.files[0];
             input.value = '';
+            if (input.id === 'rm-relink') return run(async () => {
+                await upload(endpoint + '/remake/source', 'file', file);
+                $('#rm-lost').hidden = true;
+                $('#rm-source').load();
+                $('#rm-source').currentTime = fragments(active())[0]?.start_sec || 0;
+                message('已核对原片，当前编辑保留');
+            }, '核对原片文件…');
             if (input.id === 'rm-import') return run(async () => {
                 const row = await upload(refs + '/upload', 'video', file);
                 if (row.status === 'uploaded') await send(refs + '/start', {job_id: row.id, vision:false, resume:true});

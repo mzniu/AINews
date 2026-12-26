@@ -13,6 +13,7 @@ from pydantic import Field
 
 from services.premium_video import remake
 from services.premium_video.cutaway_assets import asset_path, MAX_SECONDS
+from services.premium_video.cutaways import _line_key
 from services.premium_video.jobs import _load_json, touch, update_materials, update_plan, _invalidate_render
 from services.viral_ref.ffprobe_util import FfprobeError, probe_video
 from src.utils.ffmpeg_bin import resolve_ffmpeg_exe
@@ -35,6 +36,26 @@ class ImageQuery(remake.Input):
 def allowed(snap, start, end):
     scope = snap["rights"]
     return scope["picture"] and scope["start_sec"] <= start < end <= scope["end_sec"]
+
+
+def relink(job, stream):
+    """Recover only this work's original. Never rewrite the shared reference library."""
+    from services.viral_ref.jobs import _upload_limits
+
+    snap = _load_json(job.materials_json)["remake"]
+    folder = remake.private_folder(job.id)
+    folder.mkdir(parents=True, exist_ok=True)
+    limit, _ = _upload_limits()
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        copy = Path(temp) / "source.mp4"
+        with copy.open("wb") as out:
+            while chunk := stream.read(1024 * 1024):
+                if out.tell() + len(chunk) > limit:
+                    raise ValueError("原片超过本机导入上限")
+                out.write(chunk)
+        if not remake.matches(copy, snap["sha256"]):
+            raise ValueError("与建稿时的原片不一致，请选择同一份原始文件")
+        copy.replace(folder / "source.mp4")
 
 
 def asset_issue(job_id: str, pack: dict, asset: dict) -> str:
@@ -90,7 +111,7 @@ def extract(job, data: Extraction):
     length = data.end_sec - data.start_sec
     if data.kind == "video" and not 1/24 <= length <= MAX_SECONDS:
         raise ValueError(f"请截取至少一帧、最多 {MAX_SECONDS} 秒的视频")
-    path = remake.source_path(snap)
+    path = remake.source_path(snap, job.id)
     label = "静帧" if data.kind == "image" else "静音片段"
     asset = {
         "id": uuid.uuid4().hex, "kind": data.kind,
@@ -103,7 +124,7 @@ def extract(job, data: Extraction):
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         output = Path(tmp) / target.name
         asset.update(_trim(path, output, data))
-        remake.source_path(snap)
+        remake.source_path(snap, job.id)
         asset["sha256"] = remake.file_digest(output)
         output.replace(target)
     return asset
@@ -139,6 +160,8 @@ def change_scope(job, data: Scope):
             line["text"] = ""
             line["locks"] = [lock for lock in line["locks"] if lock != "text"]
         line["utterance_ids"] = [u["id"] for u in speech if set(line["shot_ids"]).intersection(u["shot_ids"])]
+        if track := pack["cutaways"].get(line["id"]):
+            track["line_key"] = _line_key(line)
     snap.update(rights=new, utterances=speech)
     pack["remake_history"] = []
     pack["remake_version"] += 1
