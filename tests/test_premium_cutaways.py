@@ -50,6 +50,26 @@ def put(client, url, line, shots):
     return client.put(url + "/cutaways", json={"line_id": line["id"], "version": line["version"], "shots": shots})
 
 
+def test_reloading_draft_does_not_resurrect_old_cut_but_finished_work_can_recover(script):
+    client, factory, job_id, url = script
+    durable = qa.cut_file(job_id)
+    durable.write_bytes(b"previous render")
+    with factory() as db:
+        job = db.get(PremiumVideoJob, job_id)
+        job.video_path = str(durable)
+        db.commit()
+    assert client.get(url + "/video").content == b"previous render"
+    assert put(client, url, get_lines(client, url)[0], [NEED]).status_code == 200
+    assert not client.get(url).json()["job"]["video_url"]
+    assert client.get(url + "/video").status_code == 404
+    assert durable.is_file()
+    with factory() as db:
+        job = db.get(PremiumVideoJob, job_id)
+        job.status = "ready"
+        db.commit()
+    assert client.get(url + "/video").content == b"previous render"
+
+
 def test_reference_retimes_to_audio_only_when_adopted_and_reports_gap(script, monkeypatch):
     client, factory, job_id, url = script
     first, second = get_lines(client, url)

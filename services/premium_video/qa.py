@@ -228,6 +228,10 @@ def publish_cut(job: PremiumVideoJob) -> Path | None:
 
     durable = cut_file(str(job.id))
     raw = str(job.video_path or "").strip()
+    # Edits deliberately clear the draft's path. Only recover a legacy output
+    # by its filename when the database still records a completed render.
+    if not raw and job.status not in {"ready", "qa_failed"}:
+        return None
     source = Path(raw) if raw else None
     if source is not None and not source.is_file() and raw:
         resolved = resolve_data_path(raw)
