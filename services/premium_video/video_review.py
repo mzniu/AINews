@@ -1,0 +1,147 @@
+"""Review specific video editions, using only already synced publishing data."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from statistics import median
+from typing import Literal
+
+from sqlalchemy.orm import Session, load_only
+
+from services.premium_video.reference import effective_style
+from services.publishing.metrics.post_id import is_synthetic_platform_post_id
+from src.db.models.premium_video import PremiumVideoJob, VideoRecipeVersion, VideoRelease
+from src.db.models.publishing import PublishJob, PublisherAccount
+from src.db.models.publishing_metrics import PublishPostMetricSnapshot as Snapshot
+
+Window = Literal["latest", "24h", "72h"]
+FIELDS = ("view_count", "play_3s_rate", "completion_rate", "avg_watch_sec", "like_count", "comment_count",
+          "share_count", "favorite_count", "follow_count", "profile_click_count")
+
+
+def record_release(db: Session, work: PremiumVideoJob, post: PublishJob) -> None:
+    try:
+        pack = json.loads(work.materials_json or "{}")
+    except ValueError:
+        pack = {}
+    pack = pack if isinstance(pack, dict) else {}
+    ref = pack.get("reference") or {}
+    db.merge(VideoRelease(
+        publish_job_id=post.id, work_id=work.id, video_path=post.video_path,
+        recipe_id=ref.get("recipe_id") if ref.get("source_kind") == "recipe" else None,
+        target_sec=ref.get("target_sec"), style_json=json.dumps(effective_style(pack)),
+    ))
+    db.flush()
+
+
+def _utc(value: datetime | None) -> str | None:
+    return value.isoformat() + "Z" if value else None
+
+
+def _snapshot_map(db: Session, posts: dict, window: Window) -> dict:
+    """One observation per post. Use elapsed time, not calendar-day boundaries."""
+    selected = {}
+    ids = [key for key, (post, _) in posts.items()
+           if post.status == "published" and post.metrics_match_status not in ("unmatched", "manual_matched")]
+    delay = {"latest": 0, "24h": 24, "72h": 72}[window]
+    for index in range(0, len(ids), 500):
+        query = db.query(Snapshot).options(load_only(
+            Snapshot.job_id, Snapshot.fetched_at, Snapshot.platform, Snapshot.account_id,
+            *(getattr(Snapshot, key) for key in FIELDS),
+        )).filter(Snapshot.job_id.in_(ids[index:index+500]))
+        sort = Snapshot.fetched_at.desc() if not delay else Snapshot.fetched_at.asc()
+        for snap in query.order_by(sort, Snapshot.id).yield_per(250):
+            if snap.job_id in selected or not snap.fetched_at:
+                continue
+            post, platform = posts[snap.job_id]
+            if post.account_id != snap.account_id or platform != snap.platform:
+                continue
+            if not post.published_at and delay:
+                continue
+            if post.published_at and snap.fetched_at < post.published_at + timedelta(hours=delay):
+                continue
+            selected[snap.job_id] = {**{field: getattr(snap, field) for field in FIELDS},
+                                     "fetched_at": _utc(snap.fetched_at)}
+    return selected
+
+
+def _publications(db: Session):
+    return (db.query(PublishJob, PublisherAccount.platform, PublisherAccount.nickname,
+                     VideoRelease, VideoRecipeVersion)
+            .outerjoin(PublisherAccount, PublishJob.account_id == PublisherAccount.id)
+            .outerjoin(VideoRelease, VideoRelease.publish_job_id == PublishJob.id)
+            .outerjoin(VideoRecipeVersion, VideoRelease.recipe_id == VideoRecipeVersion.id)
+            .options(load_only(VideoRecipeVersion.id, VideoRecipeVersion.name, VideoRecipeVersion.revision))
+            .filter(PublishJob.source_type == "premium_video")
+            .order_by(PublishJob.created_at.desc(), PublishJob.id))
+
+
+def _item(row) -> dict:
+    post, platform, nickname, release, recipe = row
+    attribution = "missing"
+    if release:
+        attribution = "recorded" if (release.work_id == post.source_id and
+                                      release.video_path == post.video_path) else "changed"
+    if attribution != "recorded":
+        release = recipe = None
+    return {
+        "job_id": post.id, "work_id": post.source_id, "title": post.title, "status": post.status,
+        "account_id": post.account_id, "platform": platform, "nickname": nickname,
+        "published_at": _utc(post.published_at), "scheduled_at": _utc(post.scheduled_at),
+        "attribution": attribution, "match": post.metrics_match_status,
+        "recipe": {"id": recipe.id, "name": recipe.name, "revision": recipe.revision} if recipe else None,
+        "video_style": json.loads(release.style_json) if release else None,
+        "target_sec": release.target_sec if release else None,
+    }
+
+
+def _group_key(row: dict) -> tuple:
+    return row["recipe"]["id"], row["account_id"], row["platform"]
+
+
+def _groups(rows: list[dict], posts: dict, window: Window) -> list[dict]:
+    buckets = {}
+    for row in rows:
+        if not row["recipe"] or row["status"] != "published":
+            continue
+        key = _group_key(row)
+        if key not in buckets:
+            buckets[key] = ({k: row[k] for k in ("recipe", "account_id", "platform", "nickname")}, {})
+        post = posts[row["job_id"]][0]
+        if row["metrics"] and row["match"] == "matched":
+            post_key = ("job", post.id) if is_synthetic_platform_post_id(post.platform_post_id) else (
+                "post", post.platform_post_id.strip())
+            samples = buckets[key][1]
+            previous = samples.get(post_key)
+            select = max if window == "latest" else min
+            samples[post_key] = (select(previous, row["metrics"], key=lambda m: m["fetched_at"])
+                                 if previous else row["metrics"])
+    groups = []
+    for info, observations in buckets.values():
+        counts, medians = {}, {}
+        for field in FIELDS:
+            values = [m[field] for m in observations.values() if m[field] is not None]
+            counts[field] = len(values)
+            medians[field] = median(values) if values else None
+        groups.append({**info, "sample_size": len(observations), "counts": counts, "medians": medians})
+    return sorted(groups, key=lambda g: (-g["recipe"]["revision"], g["platform"] or "", g["account_id"]))
+
+
+def review(db: Session, window: Window, *, work_id: str | None = None, series_id: str | None = None) -> dict:
+    query = _publications(db)
+    if work_id:
+        own = query.filter(PublishJob.source_id == work_id).all()
+        keys = {_group_key(item) for item in map(_item, own) if item["recipe"]}
+        rows = list(own)
+        if keys:
+            others = query.filter(PublishJob.source_id != work_id, PublishJob.status == "published",
+                                  VideoRelease.recipe_id.in_({k[0] for k in keys}),
+                                  PublishJob.account_id.in_({k[1] for k in keys}))
+            rows.extend(row for row in others if (item := _item(row))["recipe"] and _group_key(item) in keys)
+    else:
+        rows = [row for row in query.filter(VideoRecipeVersion.series_id == series_id) if _item(row)["recipe"]]
+    posts = {row[0].id: (row[0], row[1]) for row in rows}
+    metrics = _snapshot_map(db, posts, window)
+    items = [{**_item(row), "metrics": metrics.get(row[0].id)} for row in rows]
+    return {"window": window, "groups": _groups(items, posts, window),
+            "items": [row for row in items if not work_id or row["work_id"] == work_id]}

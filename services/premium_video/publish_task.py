@@ -129,6 +129,9 @@ def create_publish_task(session: Session, job: PremiumVideoJob, params: dict | N
         session.add(existing)
         session.flush()
 
+    from services.premium_video.video_review import record_release
+
+    record_release(session, job, existing)
     return {
         "ok": True,
         "note": f"{verb} {existing.id}。{_account_label(chosen)}。{_when(scheduled)}",

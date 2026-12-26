@@ -72,6 +72,18 @@ class VideoRecipeVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class VideoRelease(Base):
+    """Record what entered the queue separately from copy attribution and editable drafts."""
+    __tablename__ = "premium_video_releases"
+
+    publish_job_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    work_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    video_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    recipe_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    target_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    style_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class PremiumVideoMessage(Base):
     __tablename__ = "premium_video_messages"
 

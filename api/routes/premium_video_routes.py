@@ -20,6 +20,7 @@ from services.premium_video.jobs import (
     touch, update_materials,
 )
 from services.premium_video.reference import ReferenceChoice, VideoStyle, effective_style
+from services.premium_video.video_review import Window, review
 from services.premium_video.video_recipes import (
     NewRecipe, RecipeChoice, RecipeSettings, list_recipes, resolve_reference, retire, save_recipe,
 )
@@ -220,6 +221,23 @@ def create_job(payload: CreateJob, db=Depends(get_db)):
 @router.get("/video-recipes")
 def get_recipes(db=Depends(get_db)):
     return {"items": list_recipes(db)}
+
+
+@router.get("/video-recipes/{key}/review")
+def review_recipe(key: str, window: Window = "latest", db=Depends(get_db)):
+    from src.db.models.premium_video import VideoRecipeVersion
+
+    version = db.get(VideoRecipeVersion, key)
+    if version is None:
+        raise HTTPException(status_code=404, detail="打法不存在")
+    return review(db, window, series_id=version.series_id)
+
+
+@router.get("/{job_id}/review")
+def review_video(job_id: str, window: Window = "latest", db=Depends(get_db)):
+    if db.get(PremiumVideoJob, job_id) is None:
+        raise HTTPException(status_code=404, detail="作品不存在")
+    return review(db, window, work_id=job_id)
 
 
 @router.post("/video-recipes")
