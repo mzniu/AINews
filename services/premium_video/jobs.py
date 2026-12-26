@@ -41,6 +41,7 @@ def list_agent_works(session: Session) -> list[dict]:
     works = []
     for job in rows:
         article = session.get(IngestedArticle, job.entry_article_id)
+        ref = _load_json(job.materials_json).get("reference") or {}
         works.append({
             "id": job.id,
             "title": article.title if article is not None and article.title else "未选素材",
@@ -50,7 +51,8 @@ def list_agent_works(session: Session) -> list[dict]:
             "stage_label": STAGE_LABEL.get(job.stage, job.stage),
             "mode": job.mode or "execute",
             "production_mode": production_mode_for_job(job),
-            "reference_title": (_load_json(job.materials_json).get("reference") or {}).get("title", ""),
+            "reference_title": ref.get("title", ""),
+            "reference_kind": ref.get("source_kind", ""),
             "entry_article_id": job.entry_article_id,
         })
     return works

@@ -131,6 +131,8 @@
         const create = byId('createReference');
         create.hidden = job.status !== 'analyzed' || !job.blueprint?.segments?.length;
         create.href = '/media-agent?reference=' + encodeURIComponent(job.id);
+        byId('saveRecipe').hidden = create.hidden;
+        byId('saveRecipe').href = create.href + '&save_recipe=1';
         const stats = byId('structure');
         stats.innerHTML = '';
         if (info && !busy) {

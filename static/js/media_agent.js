@@ -13,6 +13,11 @@
     let pendingHostDelete = '';
     let listToken = 0;
     let workToken = 0;
+    const recipes = window.createVideoRecipes({
+        api, escapeAttr, active: () => current, materialPack, productionMode,
+        changeReference, chooseArticle, openWork, stageRecipe,
+        pickReference, showError,
+    });
 
     function escapeText(value) {
         return String(value || '').replace(/[&<>]/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch]));
@@ -117,8 +122,10 @@
         const response = await fetch(url, options);
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
-            const error = new Error(data.detail || '请求失败');
-            error.detail = data.detail || '请求失败';
+            const detail = Array.isArray(data.detail)
+                ? '请检查填写内容。' + data.detail.map(i => i.msg).join('，') : data.detail;
+            const error = new Error(detail || '请求失败');
+            error.detail = error.message;
             error.status = response.status;
             throw error;
         }
@@ -144,6 +151,7 @@
         const url = new URL(location.href);
         if (url.searchParams.has('reference')) {
             url.searchParams.delete('reference');
+            url.searchParams.delete('save_recipe');
             history.replaceState(history.state, '', url);
         }
     }
@@ -153,6 +161,11 @@
         if (!form) {
             if (referenceTools.firstChild) throw new Error('请先选择参考或关闭参考栏');
             return {};
+        }
+        if (form.dataset.recipe) {
+            const duration = document.getElementById('ref-duration');
+            if (!duration.reportValidity()) throw new Error('目标时长请填写 10 到 180 秒之间的整数');
+            return {reference: {recipe_id: form.dataset.recipe, target_sec: Number(duration.value)}};
         }
         return {reference: {
             id: form.dataset.id, revision: Number(form.dataset.revision),
@@ -176,7 +189,19 @@
         host.scrollTop = 0;
     }
 
-    async function pickReference(id) {
+    function stageRecipe(item, duration) {
+        clearReference();
+        referenceTools.innerHTML = `<div class="ma-ref-row" id="ref-options" data-recipe="${escapeAttr(item.id)}">
+            <strong>待使用 · ${escapeText(item.name)} · 第 ${Number(item.revision)} 版</strong>
+            <label>目标秒数 <input type="number" id="ref-duration" required min="10" max="180" value="${Number(duration)}"></label>
+            <span>请从资讯库、热榜或链接选择新选题</span>
+            <button type="button" class="ma-btn" id="ref-close">取消</button></div>`;
+        document.getElementById('ref-close').onclick = clearReference;
+        document.getElementById('start-library').focus();
+        showArticles().catch(showError);
+    }
+
+    async function pickReference(id, saveRecipe = false) {
         const request = ++referenceRequest;
         referenceTools.innerHTML = '<div class="ma-ref-row"><strong>正在读取拆解…</strong><button type="button" class="ma-btn" id="ref-close">取消</button></div>';
         document.getElementById('ref-close').onclick = clearReference;
@@ -210,6 +235,7 @@
                     <label><input id="ref-pacing" type="checkbox" checked> 参考节奏</label>
                     <label><input id="ref-visuals" type="checkbox" checked> 参考画面类型</label>
                     <a href="/viral-ref?job=${encodeURIComponent(job.id)}">查看拆解</a>
+                    <button type="button" class="ma-btn" id="ref-save">存为视频打法</button>
                 </div>
                 <div class="ma-ref-row"><span>从资讯库、热榜或链接选择事实来源，另建参考稿。原片和逐字稿不会带入。</span>
                     ${current?.job.entry_article_id ? '<button type="button" class="ma-btn ma-btn-primary" id="ref-new">用当前资讯另建一版</button>' : ''}
@@ -217,21 +243,27 @@
                 </div></div>`);
             document.getElementById('ref-attach')?.addEventListener('click', () => changeReference('PUT').catch(showError));
             document.getElementById('ref-new')?.addEventListener('click', () => chooseArticle(current.job.entry_article_id).catch(showError));
+            document.getElementById('ref-save').onclick = () => recipes.fromReference(referenceOptions().reference, job);
         };
         if (id) {
             select.value = id;
             select.onchange();
+            if (saveRecipe) document.getElementById('ref-save')?.click();
         }
     }
 
-    async function changeReference(method) {
+    async function changeReference(method, selection) {
         const id = current.id;
+        const request = referenceRequest;
+        const reference = method === 'PUT' ? selection || referenceOptions().reference : undefined;
+        if (!await recipes.ready(id)) return false;
         await api('/api/premium-videos/' + encodeURIComponent(id) + '/reference', {
             method, headers: {'Content-Type': 'application/json'},
-            body: method === 'PUT' ? JSON.stringify(referenceOptions().reference) : undefined,
+            body: JSON.stringify(reference),
         });
-        clearReference();
-        await openWork(id);
+        if (request === referenceRequest) clearReference();
+        if (current?.id === id) await openWork(id);
+        return true;
     }
 
     function materialPack(job) {
@@ -251,12 +283,15 @@
             ? times.reduce((sum, line) => sum + Number(line.duration), 0) : 0;
         const summary = lines.length ? `<p>当前 ${lines.length} 句 · ${actual ? '配音合计 ' + actual.toFixed(1) + ' 秒（不含间隔）' : '时长待配音确认'}。可在口播下为每句话安排多个镜头。</p>` : '';
         const shots = ref.shots.map(s => `<li>${Number(s.start).toFixed(1)}–${Number(s.end).toFixed(1)} 秒 · ${escapeText(s.role)}${s.method ? ' · ' + escapeText(s.method) : ''}</li>`).join('');
-        return panel('reference', '创作参考 · 目标 ' + Number(ref.target_sec) + ' 秒', `
+        const recipe = ref.source_kind === 'recipe';
+        const origin = recipe ? recipes.summary(ref) : ref.id
+            ? `<a href="/viral-ref?job=${encodeURIComponent(ref.id)}">查看最新拆解</a> · 本稿保留绑定时的结构` : '';
+        return panel('reference', (recipe ? '视频打法' : '创作参考') + ' · 目标 ' + Number(ref.target_sec) + ' 秒', `
             <div class="ma-ref-card"><strong>${escapeText(ref.title || '未命名')}</strong> · 第 ${Number(ref.revision)} 版
                 <p>${ref.strategy === 'structure' ? '借结构换选题' : '同题独立解读'} · ${ref.pacing ? '参考节奏' : '自由节奏'} · ${ref.visuals ? '参考画面类型' : '自选画面'}</p>
                 <details><summary>${ref.shots.length} 段${ref.estimated ? '（估算）' : ''} · ${ref.pacing ? '建议时间轴' : '均分示意'}</summary><ol>${shots}</ol></details>
-                ${summary}<p><a href="/viral-ref?job=${encodeURIComponent(ref.id)}">查看最新拆解</a> · 本稿保留绑定时的结构</p>
-                ${job.status === 'active' ? '<div class="ma-ref-row"><button type="button" id="ref-generate" class="ma-btn ma-btn-primary">生成原创分镜</button><button type="button" id="ref-remove" class="ma-btn">解绑参考</button></div>' : ''}
+                ${summary}<p>${origin}</p>
+                ${job.status === 'active' ? `<div class="ma-ref-row"><button type="button" id="ref-generate" class="ma-btn ma-btn-primary">生成原创分镜</button><button type="button" id="ref-remove" class="ma-btn">${recipe ? '解绑打法' : '解绑参考'}</button></div>` : ''}
             </div>`, true);
     }
 
@@ -645,7 +680,7 @@
         const playbook = currentPlan().playbook;
         if (!playbook || !playbook.name) return '';
         const reason = playbook.fallback ? '推荐不明显，用的是当前打法。' : (playbook.reason || '');
-        return `<p class="ma-note">打法：${escapeText(playbook.name)}${reason ? '。' + escapeText(reason) : ''}</p>`;
+        return `<p class="ma-note">口播打法 · ${escapeText(playbook.name)}${reason ? '。' + escapeText(reason) : ''}</p>`;
     }
 
     async function loadList() {
@@ -662,7 +697,7 @@
                 return `<div class="work-row">
                     <button type="button" class="work-link${work.id === activeId ? ' is-active' : ''}" data-id="${escapeText(work.id)}" ${work.id === activeId ? 'aria-current="true"' : ''}>
                         <span>${escapeText(work.title)}</span>
-                        ${work.reference_title ? '<small>参考 · ' + escapeText(work.reference_title) + '</small>' : ''}
+                        ${work.reference_title ? '<small>' + (work.reference_kind === 'recipe' ? '打法' : '参考') + ' · ' + escapeText(work.reference_title) + '</small>' : ''}
                         <small class="ma-status ${statusClass(work.status)}">${escapeText(work.status_label || '')}${escapeText(stage)}${escapeText(mode)}</small>
                     </button>
                     <button type="button" class="work-delete${confirming ? ' is-confirm' : ''}" data-id="${escapeText(work.id)}" aria-label="${confirming ? '确认删除选题' : '删除选题'}">${confirming ? '确认删除' : '删除'}</button>
@@ -819,14 +854,14 @@
         }
     }
 
-    async function chooseArticle(articleId) {
+    async function chooseArticle(articleId, choice) {
         if (opening) return;
         opening = true;
         try {
             const created = await api('/api/premium-videos', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({article_id: articleId, production_mode: productionMode.value, ...referenceOptions()}),
+                body: JSON.stringify({article_id: articleId, production_mode: productionMode.value, ...(choice || referenceOptions())}),
             });
             clearReference();
             document.getElementById('starter-results').innerHTML = '';
@@ -904,6 +939,7 @@
         const shots = selectedShots();
         const spoken = timelineLines().filter((line) => line && (line.audio_path || line.avatar_path));
         packageHost.innerHTML = `<div class="ma-package-head"><h2>${escapeText(job.entry_article_id ? '当前作品' : '未选素材')}</h2><span class="ma-status ${statusClass(job.status)}">${escapeText(productionModeLabel(job.production_mode))} · ${escapeText(stageLabel(job.stage))}</span></div>
+            ${recipes.actions(job, lines.length)}
             ${referenceCard(job)}
             ${panel('images', '配图' + (shots.length ? ' · ' + shots.length : ''), imageBoard(), true)}
             ${panel('template', '模板', `<label class="ma-field">背景模板
@@ -970,6 +1006,8 @@
         }
         // Blurring a script field starts a save before the shot button receives its click.
         let lineSave;
+        current.waitForScript = async () => !lineSave || await lineSave;
+        recipes.bind(job);
         packageHost.querySelectorAll('[data-cutaway]').forEach((button) => {
             button.onclick = async () => {
                 const index = Number(button.dataset.cutaway);
@@ -1181,7 +1219,7 @@
         const input = document.getElementById('draft');
         if (button) button.disabled = sending;
         if (input) input.disabled = sending;
-        for (const id of ['ref-generate', 'ref-remove', 'ref-attach']) {
+        for (const id of ['ref-generate', 'ref-remove', 'ref-attach', 'style-edit', 'recipe-save']) {
             const control = document.getElementById(id);
             if (control) control.disabled = sending;
         }
@@ -1281,9 +1319,22 @@
         }
     }
 
+    function recipeShortcut(input, submitted = false) {
+        const match = input.value.trim().match(/^[@＠]打法(.*)$/);
+        if (!match || (!submitted && match[1])) return false;
+        input.value = '';
+        recipes.library(match[1].trim());
+        return true;
+    }
+
+    document.getElementById('draft').addEventListener('input', (event) => {
+        if (!event.isComposing) recipeShortcut(event.target);
+    });
+    document.getElementById('draft').addEventListener('compositionend', e => recipeShortcut(e.target));
     document.getElementById('composer').addEventListener('submit', (event) => {
         event.preventDefault();
         const input = document.getElementById('draft');
+        if (recipeShortcut(input, true)) return;
         const text = input.value;
         input.value = '';
         send(text).catch((error) => {
@@ -1291,6 +1342,7 @@
         });
     });
 
+    document.getElementById('start-recipes').addEventListener('click', () => recipes.library());
     document.getElementById('start-reference').addEventListener('click', () => pickReference().catch(showError));
     document.getElementById('start-library').addEventListener('click', () => showArticles().catch(showError));
     document.getElementById('start-hot').addEventListener('click', showHot);
@@ -1303,6 +1355,6 @@
     const boot = incoming ? '' : bootWorkId();
     if (boot) openWork(boot).catch(() => starters());
     else starters();
-    if (incoming) pickReference(incoming).catch(showError);
+    if (incoming) pickReference(incoming, new URLSearchParams(location.search).get('save_recipe') === '1').catch(showError);
     loadList().catch(() => {});
 })();
