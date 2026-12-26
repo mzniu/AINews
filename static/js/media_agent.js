@@ -3,6 +3,9 @@
     const listHost = document.getElementById('work-list');
     const threadHost = document.getElementById('thread');
     const productionMode = document.getElementById('production-mode');
+    const referenceTools = document.getElementById('reference-tools');
+    let referenceRequest = 0;
+    let opening = false;
     const WORK_KEY = 'ainews-media-agent-work';
     let current = null;
     let activityMonitor = null;
@@ -134,6 +137,128 @@
         return sessionStorage.getItem(WORK_KEY) || '';
     }
 
+    function clearReference() {
+        ++referenceRequest;
+        referenceTools.replaceChildren();
+        const url = new URL(location.href);
+        if (url.searchParams.has('reference')) {
+            url.searchParams.delete('reference');
+            history.replaceState(history.state, '', url);
+        }
+    }
+
+    function referenceOptions() {
+        const form = document.getElementById('ref-options');
+        if (!form) {
+            if (referenceTools.firstChild) throw new Error('请先选择参考或关闭参考栏');
+            return {};
+        }
+        return {reference: {
+            id: form.dataset.id, revision: Number(form.dataset.revision),
+            target_sec: Number(document.getElementById('ref-duration').value),
+            strategy: document.getElementById('ref-strategy').value,
+            pacing: document.getElementById('ref-pacing').checked,
+            visuals: document.getElementById('ref-visuals').checked,
+        }};
+    }
+
+    function showError(error) {
+        const host = referenceTools.firstChild ? referenceTools : starterHost();
+        let note = host.querySelector('[role=alert]');
+        if (!note) {
+            note = document.createElement('p');
+            note.className = 'ma-error';
+            note.setAttribute('role', 'alert');
+            host.prepend(note);
+        }
+        note.textContent = error.message || '操作失败，请重试';
+        host.scrollTop = 0;
+    }
+
+    async function pickReference(id) {
+        const request = ++referenceRequest;
+        referenceTools.innerHTML = '<div class="ma-ref-row"><strong>正在读取拆解…</strong><button type="button" class="ma-btn" id="ref-close">取消</button></div>';
+        document.getElementById('ref-close').onclick = clearReference;
+        const base = '/api/viral-ref/jobs';
+        let data;
+        try {
+            data = await api(id ? base + '/' + encodeURIComponent(id) : base + '?limit=100');
+        } catch (error) {
+            if (request !== referenceRequest) return;
+            referenceTools.querySelector('strong').textContent = '无法读取拆解，请从参考库重新选择';
+            throw error;
+        }
+        if (request !== referenceRequest) return;
+        const jobs = (id ? [data] : data.jobs || []).filter(j => j.status === 'analyzed' && j.blueprint_revision > 0);
+        const options = jobs.map(j => `<option value="${escapeAttr(j.id)}">${escapeText(j.title || '未命名')} · 第 ${Number(j.blueprint_revision)} 版</option>`).join('');
+        referenceTools.innerHTML = `<div class="ma-ref-row">
+            <strong>${jobs.length ? '选择创作参考' : id ? '这条参考尚未完成拆解' : '最近 100 条中还没有已拆解的参考'}</strong>
+            ${jobs.length ? '<select class="ma-btn" aria-label="选择参考" id="ref-select"><option value="">请选择已拆解的作品</option>' + options + '</select>' : ''}
+            <a href="/viral-ref">打开参考库</a><button type="button" class="ma-btn" id="ref-close">关闭</button></div>`;
+        document.getElementById('ref-close').onclick = clearReference;
+        const select = document.getElementById('ref-select');
+        if (!select) return;
+        select.onchange = () => {
+            const job = jobs.find(j => j.id === select.value);
+            document.getElementById('ref-options')?.remove();
+            if (!job) return;
+            referenceTools.insertAdjacentHTML('beforeend', `<div id="ref-options" data-id="${escapeAttr(job.id)}" data-revision="${Number(job.blueprint_revision)}">
+                <div class="ma-ref-row">
+                    <label class="ma-lead-mode">创作方式<select id="ref-strategy"><option value="structure">借结构换选题</option><option value="commentary">同题独立解读</option></select></label>
+                    <label class="ma-lead-mode">目标时长<select id="ref-duration">${[15,30,45,60,90,120,180].map(n => `<option value="${n}" ${n === 45 ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label>
+                    <label><input id="ref-pacing" type="checkbox" checked> 参考节奏</label>
+                    <label><input id="ref-visuals" type="checkbox" checked> 参考画面类型</label>
+                    <a href="/viral-ref?job=${encodeURIComponent(job.id)}">查看拆解</a>
+                </div>
+                <div class="ma-ref-row"><span>从资讯库、热榜或链接选择事实来源，另建参考稿。原片和逐字稿不会带入。</span>
+                    ${current?.job.entry_article_id ? '<button type="button" class="ma-btn ma-btn-primary" id="ref-new">用当前资讯另建一版</button>' : ''}
+                    ${current?.job.status === 'active' ? '<button type="button" class="ma-btn" id="ref-attach">绑定当前作品，保留原稿</button>' : ''}
+                </div></div>`);
+            document.getElementById('ref-attach')?.addEventListener('click', () => changeReference('PUT').catch(showError));
+            document.getElementById('ref-new')?.addEventListener('click', () => chooseArticle(current.job.entry_article_id).catch(showError));
+        };
+        if (id) {
+            select.value = id;
+            select.onchange();
+        }
+    }
+
+    async function changeReference(method) {
+        const id = current.id;
+        await api('/api/premium-videos/' + encodeURIComponent(id) + '/reference', {
+            method, headers: {'Content-Type': 'application/json'},
+            body: method === 'PUT' ? JSON.stringify(referenceOptions().reference) : undefined,
+        });
+        clearReference();
+        await openWork(id);
+    }
+
+    function materialPack(job) {
+        try {
+            return JSON.parse(job.materials_json || '{}') || {};
+        } catch {
+            return {};
+        }
+    }
+
+    function referenceCard(job) {
+        const ref = materialPack(job).reference;
+        if (!Array.isArray(ref?.shots)) return '';
+        const lines = planLines();
+        const times = timelineLines().filter(line => line.duration > 0);
+        const actual = times.length && times.length === lines.length && lines.every(line => times.some(t => t.id === line.id))
+            ? times.reduce((sum, line) => sum + Number(line.duration), 0) : 0;
+        const summary = lines.length ? `<p>当前 ${lines.length} 句 · ${actual ? '配音合计 ' + actual.toFixed(1) + ' 秒（不含间隔）' : '时长待配音确认'}${ref.shots.length > lines.length ? '。按逐句画面制作，部分参考镜头将合并。' : ''}</p>` : '';
+        const shots = ref.shots.map(s => `<li>${Number(s.start).toFixed(1)}–${Number(s.end).toFixed(1)} 秒 · ${escapeText(s.role)}${s.method ? ' · ' + escapeText(s.method) : ''}</li>`).join('');
+        return panel('reference', '创作参考 · 目标 ' + Number(ref.target_sec) + ' 秒', `
+            <div class="ma-ref-card"><strong>${escapeText(ref.title || '未命名')}</strong> · 第 ${Number(ref.revision)} 版
+                <p>${ref.strategy === 'structure' ? '借结构换选题' : '同题独立解读'} · ${ref.pacing ? '参考节奏' : '自由节奏'} · ${ref.visuals ? '参考画面类型' : '自选画面'}</p>
+                <details><summary>${ref.shots.length} 段${ref.estimated ? '（估算）' : ''} · ${ref.pacing ? '建议时间轴' : '均分示意'}</summary><ol>${shots}</ol></details>
+                ${summary}<p><a href="/viral-ref?job=${encodeURIComponent(ref.id)}">查看最新拆解</a> · 本稿保留绑定时的结构</p>
+                ${job.status === 'active' ? '<div class="ma-ref-row"><button type="button" id="ref-generate" class="ma-btn ma-btn-primary">生成原创分镜</button><button type="button" id="ref-remove" class="ma-btn">解绑参考</button></div>' : ''}
+            </div>`, true);
+    }
+
     function stageLabel(stage) {
         return {plan: '计划', narration: '配音', avatar: '数字人', render: '成片'}[stage] || stage || '';
     }
@@ -184,12 +309,8 @@
     }
 
     function materialImages() {
-        try {
-            const data = JSON.parse((current && current.job && current.job.materials_json) || '{}');
-            return Array.isArray(data.images) ? data.images : [];
-        } catch (error) {
-            return [];
-        }
+        const data = materialPack(current?.job || {});
+        return Array.isArray(data.images) ? data.images : [];
     }
 
     function selectedShots() {
@@ -470,6 +591,10 @@
             });
         }
         let html = planPlaybook();
+        const pack = materialPack(current.job);
+        const sources = new Map([...(pack.articles || []), ...(pack.related || [])].map(a => [a.id || a.story_id, a.title]));
+        const locked = new Set(pack.locked_line_ids || []);
+        const visuals = {card: '文字卡', image: '配图', avatar: '数字人出镜', motion: '动效'};
         let lastId = '';
         lines.forEach((line, index) => {
             const chapter = byLine[line.id];
@@ -479,10 +604,16 @@
                 if (chapter.copy) html += `<p class="ma-chapter-copy">${escapeText(chapter.copy)}</p>`;
                 lastId = chapter.id;
             }
-            html += `<label class="ma-field">第 ${index + 1} 句
-                <textarea id="line-${index}" data-index="${index}">${escapeText(line.text || '')}</textarea>
+            const fixed = locked.has(String(line.id));
+            const visual = line.visual || {};
+            const lock = current.job.status === 'active' && line.id
+                ? `<button type="button" class="ma-btn ma-lock" data-lock="${escapeAttr(line.id)}" aria-pressed="${fixed}" aria-label="${fixed ? '解锁' : '锁定'}第 ${index + 1} 句">${fixed ? '已锁定 · 解锁' : '锁定口播'}</button>` : '';
+            html += `<div class="ma-field">
+                <div class="ma-ref-row"><label for="line-${index}">第 ${index + 1} 句 · ${escapeText(visuals[visual.type] || '待配画面')}</label>${lock}</div>
+                <textarea id="line-${index}" data-index="${index}" ${fixed ? 'readonly' : ''}>${escapeText(line.text || '')}</textarea>
+                <small>来源 · ${escapeText(sources.get(line.source_article_id) || line.source_article_id || '待核对')}</small>
                 <span class="ma-error" id="line-error-${index}" role="alert"></span>
-            </label>`;
+            </div>`;
         });
         return html;
     }
@@ -508,6 +639,7 @@
                 return `<div class="work-row">
                     <button type="button" class="work-link${work.id === activeId ? ' is-active' : ''}" data-id="${escapeText(work.id)}" ${work.id === activeId ? 'aria-current="true"' : ''}>
                         <span>${escapeText(work.title)}</span>
+                        ${work.reference_title ? '<small>参考 · ' + escapeText(work.reference_title) + '</small>' : ''}
                         <small class="ma-status ${statusClass(work.status)}">${escapeText(work.status_label || '')}${escapeText(stage)}${escapeText(mode)}</small>
                     </button>
                     <button type="button" class="work-delete${confirming ? ' is-confirm' : ''}" data-id="${escapeText(work.id)}" aria-label="${confirming ? '确认删除选题' : '删除选题'}">${confirming ? '确认删除' : '删除'}</button>
@@ -516,6 +648,7 @@
         listHost.querySelectorAll('.work-link').forEach((button) => {
             button.addEventListener('click', () => {
                 pendingDelete = '';
+                clearReference();
                 openWork(button.dataset.id);
             });
         });
@@ -604,14 +737,25 @@
         threadHost.innerHTML = '<div class="ma-empty"><strong>对话会写在这里</strong><p>先在页头选定一篇资讯。说一句就能改脚本、配音或出片。</p></div>';
     }
 
-    async function showArticles() {
-        const data = await api('/api/media-agent/articles');
+    async function showArticles(query = '') {
+        const data = await api('/api/media-agent/articles?q=' + encodeURIComponent(query));
         const host = starterHost();
-        host.innerHTML = (data.articles || []).map((article) => (
+        const choices = (data.articles || []).map((article) => (
             `<button type="button" class="pick" data-id="${escapeText(article.id)}">${escapeText(article.title)}</button>`
-        )).join('') || '<p class="ma-note">没有可选的资讯。</p>';
+        )).join('');
+        host.innerHTML = `<form id="ma-search" class="ma-ref-row">
+            <input type="search" aria-label="按标题搜索资讯" placeholder="输入选题关键词，查找可核实的资讯" value="${escapeAttr(query)}">
+            <button class="ma-btn" type="submit">搜索资讯</button>
+            <button class="ma-btn" type="button">收起</button></form>` +
+            (choices || '<p class="ma-note">没有匹配的资讯，试试更短的关键词，或粘贴来源链接。</p>');
+        const form = document.getElementById('ma-search');
+        form.onsubmit = (event) => {
+            event.preventDefault();
+            showArticles(form.querySelector('input').value.trim()).catch(showError);
+        };
+        form.querySelector('button[type=button]').onclick = () => host.replaceChildren();
         host.querySelectorAll('.pick').forEach((button) => {
-            button.addEventListener('click', () => chooseArticle(button.dataset.id));
+            button.addEventListener('click', () => chooseArticle(button.dataset.id).catch(showError));
         });
     }
 
@@ -649,21 +793,30 @@
     }
 
     async function chooseArticle(articleId) {
-        const created = await api('/api/premium-videos', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({article_id: articleId, production_mode: productionMode.value}),
-        });
-        document.getElementById('starter-results').innerHTML = '';
-        await openWork(created.job_id);
+        if (opening) return;
+        opening = true;
+        try {
+            const created = await api('/api/premium-videos', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({article_id: articleId, production_mode: productionMode.value, ...referenceOptions()}),
+            });
+            clearReference();
+            document.getElementById('starter-results').innerHTML = '';
+            await openWork(created.job_id);
+        } finally {
+            opening = false;
+        }
     }
 
-    function pasteArticle(url) {
-        return api('/api/media-agent/paste', {
+    async function pasteArticle(url) {
+        const created = await api('/api/media-agent/paste', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({url, production_mode: productionMode.value}),
+            body: JSON.stringify({url, production_mode: productionMode.value, ...referenceOptions()}),
         });
+        clearReference();
+        return created;
     }
 
     function hostStatus(profile) {
@@ -724,6 +877,7 @@
         const shots = selectedShots();
         const spoken = timelineLines().filter((line) => line && (line.audio_path || line.avatar_path));
         packageHost.innerHTML = `<div class="ma-package-head"><h2>${escapeText(job.entry_article_id ? '当前作品' : '未选素材')}</h2><span class="ma-status ${statusClass(job.status)}">${escapeText(productionModeLabel(job.production_mode))} · ${escapeText(stageLabel(job.stage))}</span></div>
+            ${referenceCard(job)}
             ${panel('images', '配图' + (shots.length ? ' · ' + shots.length : ''), imageBoard(), true)}
             ${panel('template', '模板', `<label class="ma-field">背景模板
                 <select id="template">${(current.templates || []).map((item) => `<option value="${escapeText(item.id)}" ${item.id === current.templateId ? 'selected' : ''}>${escapeText(item.label || item.id)}</option>`).join('')}</select>
@@ -743,6 +897,20 @@
                 <button type="button" class="ma-btn ma-btn-primary" id="agree" ${current.agree_enabled ? '' : 'disabled'}>同意</button>
                 <button type="button" class="ma-btn" id="abandon">放弃</button>
             </div>`;
+        document.getElementById('ref-remove')?.addEventListener('click', () => changeReference('DELETE').catch(showError));
+        document.getElementById('ref-generate')?.addEventListener('click', (event) => {
+            const button = event.currentTarget;
+            if (planLines().length && !button.dataset.confirm) {
+                button.dataset.confirm = 'yes';
+                button.textContent = '确认重写未锁定口播，配音可能需重做';
+                setTimeout(() => {
+                    delete button.dataset.confirm;
+                    button.textContent = '生成原创分镜';
+                }, 6000);
+                return;
+            }
+            send('请用已装入的资讯，按绑定的参考结构生成原创口播和逐句画面计划，列出素材缺口。只更新计划，不配音、不出片、不发布。', true).catch(showError);
+        });
         const newHost = document.getElementById('host-new');
         if (newHost) newHost.addEventListener('click', () => openHost(''));
         packageHost.querySelectorAll('.host-config').forEach((button) => {
@@ -773,6 +941,22 @@
         if (template) {
             template.addEventListener('change', () => saveTemplate(template.value));
         }
+        packageHost.querySelectorAll('[data-lock]').forEach((button) => {
+            button.onclick = async () => {
+                const id = current.id;
+                button.disabled = true;
+                try {
+                    await api('/api/premium-videos/' + encodeURIComponent(id) + '/line-lock', {
+                        method: 'PUT', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({line_id: button.dataset.lock, locked: button.getAttribute('aria-pressed') !== 'true'}),
+                    });
+                    if (current?.id === id) await openWork(id);
+                } catch (error) {
+                    button.disabled = false;
+                    showError(error);
+                }
+            };
+        });
         packageHost.querySelectorAll('textarea').forEach((field) => {
             field.addEventListener('change', () => saveLines(field));
         });
@@ -931,6 +1115,10 @@
         const input = document.getElementById('draft');
         if (button) button.disabled = sending;
         if (input) input.disabled = sending;
+        for (const id of ['ref-generate', 'ref-remove', 'ref-attach']) {
+            const control = document.getElementById(id);
+            if (control) control.disabled = sending;
+        }
     }
 
     async function watchActivity(jobId, stop) {
@@ -976,7 +1164,7 @@
         return stop;
     }
 
-    async function send(text) {
+    async function send(text, planOnly = false) {
         const cleaned = String(text || '').trim();
         if (!cleaned || (current && current.pending)) return;
         if (/^https?:\/\//i.test(cleaned)) {
@@ -997,7 +1185,7 @@
             await api('/api/premium-videos/' + encodeURIComponent(jobId) + '/messages', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({text: cleaned}),
+                body: JSON.stringify({text: cleaned, plan_only: planOnly}),
             });
             stop.done = true;
             if (current && current.id === jobId) {
@@ -1037,15 +1225,18 @@
         });
     });
 
-    document.getElementById('start-library').addEventListener('click', showArticles);
+    document.getElementById('start-reference').addEventListener('click', () => pickReference().catch(showError));
+    document.getElementById('start-library').addEventListener('click', () => showArticles().catch(showError));
     document.getElementById('start-hot').addEventListener('click', showHot);
     document.getElementById('start-paste').addEventListener('click', () => {
         document.getElementById('starter-results').innerHTML = '';
         document.getElementById('draft').focus();
     });
 
-    const boot = bootWorkId();
+    const incoming = new URLSearchParams(location.search).get('reference');
+    const boot = incoming ? '' : bootWorkId();
     if (boot) openWork(boot).catch(() => starters());
     else starters();
+    if (incoming) pickReference(incoming).catch(showError);
     loadList().catch(() => {});
 })();

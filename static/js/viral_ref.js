@@ -121,6 +121,9 @@
         deleteBtn.disabled = busy;
         if (busy) poll = setTimeout(() => selectJob(job.id).catch(() => setStatus('连接中断，请重新选择参考片', true)), 1400);
         const info = job.blueprint?.structure;
+        const create = byId('createReference');
+        create.hidden = job.status !== 'analyzed' || !job.blueprint?.segments?.length;
+        create.href = '/media-agent?reference=' + encodeURIComponent(job.id);
         const stats = byId('structure');
         stats.innerHTML = '';
         if (info && !busy) {

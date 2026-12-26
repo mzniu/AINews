@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/static/css/app_shell.css">
     <script src="/static/js/shared/theme.js"></script>
     <script src="/static/js/shared/app_nav.js" defer></script>
-    <script src="/static/js/media_agent.js?v=20261223a" defer></script>
+    <script src="/static/js/media_agent.js?v=20261226a" defer></script>
     <style>
         body { margin: 0; height: 100vh; font-family: var(--font-ui); color: var(--color-text); background: var(--color-bg-solid, #f0f3fa); }
         button, input, textarea, select { font: inherit; color: inherit; }
@@ -24,6 +24,20 @@
         .ma-lead-mode select { padding: 6px 8px; border-radius: var(--radius-control); border: 1px solid var(--color-border-strong); background: var(--btn-surface-bg); color: var(--btn-surface-text); }
         #starter-results { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow: auto; padding: 8px 20px 12px; background: var(--color-surface-raised); border-bottom: 1px solid var(--color-border); }
         #starter-results:empty { display: none; }
+        #reference-tools:not(:empty) { padding: 12px 20px; background: var(--color-surface-raised); border-bottom: 1px solid var(--color-border); max-height: 36vh; overflow: auto; }
+        .ma-ref-row { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; font-size: 14px; overflow-wrap: anywhere; }
+        .ma-ref-row + .ma-ref-row { margin-top: 10px; }
+        .ma-ref-row strong { flex: 1 1 200px; }
+        .ma-ref-row select { max-width: 100%; }
+        .ma-ref-row label { min-width: 0; }
+        .ma-ref-card { overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
+        .ma-ref-card ol { max-height: 180px; overflow: auto; padding-left: 28px; }
+        .ma-ref-card summary { cursor: pointer; }
+        #ma-search input { min-width: 0; flex: 1 1 230px; color: var(--color-text); background: var(--shell-input-bg); border: 1px solid var(--color-border-strong); padding: 8px; border-radius: var(--radius-control); }
+        .ma-field .ma-lock { margin-left: auto; font-size: 12px; min-height: 28px; padding: 3px 8px; }
+        .ma-field .ma-lock[aria-pressed=true] { background: var(--btn-primary-bg); color: var(--btn-primary-text); }
+        .ma-field small { color: var(--color-text-muted); overflow-wrap: anywhere; }
+        .ma-field textarea[readonly] { background: var(--color-surface-inset); }
         .ma-layout { flex: 1; display: flex; min-height: 0; }
         .ma-list, .ma-package { min-width: 0; background: var(--color-surface-raised); }
         #work-list { min-height: 0; overflow: auto; }
@@ -104,7 +118,7 @@
         .ma-package-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
         .ma-status { flex-shrink: 0; white-space: nowrap; }
         .ma-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; font-size: 13px; }
-        .ma-field textarea { width: 100%; min-height: 64px; resize: vertical; border-radius: 12px; border: 1px solid var(--color-border-strong); background: var(--shell-input-bg); padding: 8px 10px; }
+        .ma-field textarea { box-sizing: border-box; width: 100%; min-height: 64px; resize: vertical; border-radius: 12px; border: 1px solid var(--color-border-strong); background: var(--shell-input-bg); padding: 8px 10px; }
         .ma-field textarea[aria-invalid="true"] { border-color: var(--color-error); }
         .ma-hint { color: var(--color-text-muted); font-size: 12px; min-height: 0; }
         .ma-error { color: var(--color-error); font-size: 12px; }
@@ -153,7 +167,8 @@
             .ma-btn, .work-link, .pick { transition: none; }
         }
         @media (max-width: 960px) {
-            .ma-lead { align-items: flex-start; }
+            .ma-lead { align-items: flex-start; flex-wrap: wrap; }
+            .ma-lead-actions { justify-content: flex-start; }
             .ma-layout { flex-direction: column; overflow: auto; }
             .ma-list, .ma-package { width: auto; border: none; }
             .ma-shell { height: auto; min-height: 100vh; }
@@ -172,11 +187,13 @@
                         <option value="digital_human_news">数字人口播快讯</option>
                     </select>
                 </label>
+                <button type="button" class="ma-btn" id="start-reference">添加参考</button>
                 <button type="button" id="start-library">从资讯库选一篇</button>
                 <button type="button" id="start-hot">从热榜选一条</button>
                 <button type="button" id="start-paste">粘贴链接</button>
             </div>
         </header>
+        <section id="reference-tools" aria-label="创作参考" aria-live="polite"></section>
         <div id="starter-results"></div>
         <div class="ma-layout">
             <aside class="ma-list" aria-label="作品">

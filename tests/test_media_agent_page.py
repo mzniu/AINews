@@ -53,7 +53,9 @@ def test_media_agent_page_is_in_the_make_group():
     assert "data-article-id" in script
     assert "/api/media-agent/paste" in script
     assert "正在打开这条热榜" in script
-    assert "articles?q=" not in script
+    assert "articles?q=" in script and 'id="ma-search"' in script
+    assert "showArticles(" not in script.split("async function openHot(", 1)[1].split("async function chooseArticle(", 1)[0]
+    assert "/line-lock" in script and "锁定口播" in script
     assert "selectedShots" in script
     assert "panel('images'" in script
     assert "work-delete" in script
@@ -74,7 +76,8 @@ def test_media_agent_page_is_in_the_make_group():
     assert "listKind" in script
     assert "ma-status-line" in script
     assert "<p>${escapeText(message.body)}</p>" not in script
-    assert 'media_agent.js?v=20261223a' in html
+    assert 'media_agent.js?v=20261226a' in html
+    assert 'id="reference-tools"' in html
 
 
 def test_media_agent_restores_and_finishes_activity_after_reload():
@@ -91,7 +94,8 @@ def test_media_agent_restores_and_finishes_activity_after_reload():
     assert "activityMonitor.waitForStart = activityMonitor.waitForStart || waitForStart" in activity_watch
     assert "openWork(jobId, {watchActivity: false})" in activity_watch
     assert "error.status = response.status" in script
-    send = script.split("async function send(text)", 1)[1].split("document.getElementById('composer')", 1)[0]
+    send = script.split("async function send(", 1)[1].split("document.getElementById('composer')", 1)[0]
+    assert "plan_only: planOnly" in send
     assert "error.status === 409" in send
     assert "await openWork(jobId)" in send
     assert "input.value = cleaned" in send
