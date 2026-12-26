@@ -13,6 +13,7 @@ from typing import Literal
 
 from PIL import Image, ImageOps
 from pydantic import Field
+from sqlalchemy.orm import object_session
 
 from services.premium_video import avatar, jobs, narration, qa, remake, render_props
 from services.premium_video.cutaways import edit_version
@@ -30,8 +31,20 @@ def _folder(job):
     return remake.private_folder(job.id)
 
 
-def _signature(plan, pack, timeline):
-    return edit_version([pack["remake_version"], effective_style(pack), plan.get("profile_id"),
+def presenter_key(profile):
+    source = paths.resolve_local_asset_path(profile.avatar_path)
+    if source is None:
+        return ""
+    try:
+        fingerprint = remake.file_digest(source)
+    except OSError:
+        return ""
+    return edit_version([profile.id, profile.avatar_kind, fingerprint, profile.engine, profile.resolved_engine,
+                         profile.mode, profile.use_super_resolution, profile.use_action_generalization])
+
+
+def _signature(plan, pack, timeline, presenter):
+    return edit_version([pack["remake_version"], effective_style(pack), presenter,
                          jobs.narration_input_signature(plan), timeline.get("lines", [])])
 
 
@@ -41,12 +54,25 @@ def status(job, plan, pack):
     ready = (jobs.narration_matches_plan(job) and len(rows) == len(plan["lines"]) and
              all(r.get("duration") and r.get("audio_path") and remake.matches(Path(r["audio_path"]), r.get("digest"))
                  for r in rows))
-    sample = timeline.get("preview") or {}
-    current = (ready and sample.get("signature") == _signature(plan, pack, timeline)
+    sample, track = timeline.get("preview") or {}, timeline.get("avatar") or {}
+    presenter = ""
+    if ready and object_session(job) is not None:
+        try:
+            profile = remake.presenter(object_session(job), plan.get("profile_id"))
+            ready = remake.voice_key(profile) == plan["voice_key"]
+            if ready and (sample or track):
+                presenter = presenter_key(profile)
+        except ValueError:
+            ready = False
+    current = (ready and presenter and sample.get("signature") == _signature(plan, pack, timeline, presenter)
                and remake.matches(_folder(job) / "preview.mp4", sample.get("digest")))
+    avatar_ok = bool(ready and presenter and track.get("presenter") == presenter and
+                     avatar.continuous_avatar_ready(job) and
+                     remake.matches(Path(track["path"]), track.get("digest")) and
+                     remake.matches(Path(track["audio_path"]), track.get("mix_digest")))
     key = sample["id"] if current else ""
     return {
-        "audio_ready": ready, "avatar_ready": ready and avatar.continuous_avatar_ready(job),
+        "audio_ready": ready, "avatar_ready": avatar_ok,
         "duration_sec": round(jobs.narration_total_sec([r["duration"] for r in rows]), 4) if ready else None,
         "preview_id": key, "preview_url": f"/api/premium-videos/{job.id}/remake/preview/{key}" if key else "",
     }
@@ -102,6 +128,9 @@ def _poster(profile, target):
 
 def _preview(db, job, plan, pack, profile):
     timeline = jobs._timeline(job)
+    presenter = presenter_key(profile)
+    if not presenter:
+        raise ValueError("找不到形象文件，请到数字人页面重新试播")
     folder = _folder(job)
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
@@ -114,7 +143,8 @@ def _preview(db, job, plan, pack, profile):
         qa.normalize_render_loudness(output, -16, voice_track=str(voice),
                                      seconds=math.floor(props["duration"] * 24 + .5) / 24)
         os.replace(output, folder / "preview.mp4")
-    timeline["preview"] = {"id": uuid.uuid4().hex, "signature": _signature(plan, pack, timeline),
+    timeline["preview"] = {"id": uuid.uuid4().hex, "signature": _signature(plan, pack, timeline, presenter),
+                           "presenter": presenter,
                            "digest": remake.file_digest(folder / "preview.mp4")}
     jobs._save_timeline(job, timeline)
 
@@ -142,6 +172,8 @@ def produce(db, job, data: Production):
     profile = remake.presenter(db, job.profile_id)
     if profile.id != plan.get("profile_id") or remake.voice_key(profile) != plan["voice_key"]:
         raise ValueError("数字人或音色已变化，请重新选择并保存")
+    if profile.voice_kind == "clone" and not paths.resolve_local_asset_path(profile.reference_audio_path):
+        raise ValueError("找不到音色参考音频，请到数字人页面重新试播")
     problems = remake.issues(job, plan, pack)
     if problems:
         issue = problems[0]
@@ -151,14 +183,23 @@ def produce(db, job, data: Production):
     jobs.touch(job)
     current = status(job, plan, pack)
     if data.action == "export":
-        preview_file(job, data.preview_id)
+        if not data.preview_id or data.preview_id != current["preview_id"]:
+            raise ValueError("样片已过期，请按当前分镜重新生成")
         duration = current["duration_sec"]
         if plan.get("strict_duration") and abs(duration - plan["target_sec"]) > 1/24:
             raise ValueError(f"配音时长 {duration:g} 秒，严格目标 {plan['target_sec']} 秒，请调整未锁定的口播")
         if not current["avatar_ready"]:
+            timeline = jobs._timeline(job)
+            timeline.pop("avatar", None)
+            jobs._save_timeline(job, timeline)
             avatar.apply_avatar(db, job)
             if job.error:
                 raise RuntimeError(job.error)
+            timeline = jobs._timeline(job)
+            track = timeline["avatar"]
+            track.update(presenter=timeline["preview"]["presenter"], digest=remake.file_digest(Path(track["path"])),
+                         mix_digest=remake.file_digest(Path(track["audio_path"])))
+            jobs._save_timeline(job, timeline)
         job.stage = "render"
         qa.apply_render(db, job)
         result = jobs._load_json(job.qa_json)

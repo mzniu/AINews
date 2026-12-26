@@ -137,12 +137,21 @@ def update_profile(session: Session, profile_id: str, payload: dict) -> Presente
     return profile
 
 
+def _finished_remake(job) -> bool:
+    from services.premium_video.jobs import production_mode_for_job
+    from services.premium_video.plan import REMAKE_MODE
+
+    return job.status == "ready" and production_mode_for_job(job) == REMAKE_MODE
+
+
 def _invalidate_profile_jobs(session: Session, profile_id: str, *, voice: bool, avatar: bool) -> None:
     from services.premium_video.jobs import invalidate_all_audio, invalidate_avatar_products
     from src.db.models.premium_video import PremiumVideoJob
 
     jobs = session.query(PremiumVideoJob).filter_by(profile_id=profile_id).all()
     for job in jobs:
+        if _finished_remake(job):
+            continue
         if voice:
             invalidate_all_audio(job)
             if job.stage != "plan":
@@ -166,6 +175,8 @@ def delete_profile(session: Session, profile_id: str) -> None:
     from services.premium_video.jobs import invalidate_all_audio, update_plan
 
     for job in jobs:
+        if _finished_remake(job):
+            continue
         job.profile_id = None
         try:
             plan = json.loads(job.plan_json or "{}")

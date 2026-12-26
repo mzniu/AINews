@@ -147,3 +147,51 @@ def test_duration_and_fact_conflicts_do_not_waste_avatar_work(production):
     state = read(client, url)[0]["remake"]
     assert "20" in run(client, url, "export", 409, preview_id=state["preview_id"])["detail"]
     assert "lips" not in calls
+
+
+def test_new_presenter_image_needs_fresh_preview_but_keeps_speech(production, tmp_path):
+    client, _, url, calls = production
+    run(client, url, "preview")
+    old = read(client, url)[0]["remake"]
+    Image.new("RGB", (100, 200), "blue").save(tmp_path / "host.png")
+    state = read(client, url)[0]["remake"]
+    assert state["audio_ready"] and not state["preview_id"]
+    run(client, url, "export", 409, preview_id=old["preview_id"])
+    run(client, url, "preview")
+    assert len(calls) == 6 and calls[-1] == "preview"
+    current = read(client, url)[0]["remake"]
+    assert current["preview_id"] and current["preview_id"] != old["preview_id"]
+
+
+@pytest.mark.parametrize("damage", ["path", "audio_path", ""])
+def test_retry_checks_both_files_of_the_continuous_presenter(production, monkeypatch, damage):
+    client, _, url, calls = production
+    run(client, url, "preview")
+    sample = read(client, url)[0]["remake"]["preview_id"]
+    with monkeypatch.context() as m:
+        m.setattr(qa, "render_narrated_cut", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("导出中断")))
+        run(client, url, "export", 400, preview_id=sample)
+    work = read(client, url)[0]
+    assert work["remake"]["avatar_ready"] and calls.count("lips") == 1
+    if damage:
+        Path(json.loads(work["timeline_json"])["avatar"][damage]).write_bytes(b"changed")
+        assert not read(client, url)[0]["remake"]["avatar_ready"]
+    run(client, url, "export", preview_id=sample)
+    assert calls.count("lips") == (2 if damage else 1)
+    assert read(client, url)[0]["status"] == "ready"
+
+
+def test_finished_remake_survives_profile_deletion(production):
+    from services.premium_video.profiles import delete_profile
+
+    client, factory, url, calls = production
+    run(client, url, "preview")
+    run(client, url, "export", preview_id=read(client, url)[0]["remake"]["preview_id"])
+    original = read(client, url)[0]
+    with factory() as db:
+        delete_profile(db, "host")
+        db.commit()
+    work = read(client, url)[0]
+    assert work["status"] == "ready" and work["qa_json"] == original["qa_json"]
+    assert not work["remake"]["preview_id"]
+    assert client.get(work["video_url"]).content == b"render"

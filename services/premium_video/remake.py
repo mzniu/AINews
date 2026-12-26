@@ -106,7 +106,16 @@ def presenter(db, profile_id: str):
 
 
 def voice_key(row):
-    return edit_version([row.voice_kind, row.preset_voice_id, row.reference_audio_path]) if row else ""
+    if not row:
+        return ""
+    fields = [row.voice_kind, row.preset_voice_id, row.reference_audio_path]
+    if row.voice_kind == "clone":
+        path = paths.resolve_local_asset_path(row.reference_audio_path)
+        try:
+            fields.append(file_digest(path) if path else "")
+        except OSError:
+            fields.append("")
+    return edit_version(fields)
 
 
 def _shots(bp, duration):
