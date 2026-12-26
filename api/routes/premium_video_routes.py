@@ -444,6 +444,13 @@ def produce_remake(job_id: str, payload: remake_production.Production, db=Depend
     return {"stage": job.stage, "status": job.status, "remake": remake.state(job)}
 
 
+@router.get("/{job_id}/remake/compare")
+def compare_remake_editions(job_id: str, window: Window = "latest", db=Depends(get_db)):
+    from services.premium_video.remake_compare import compare
+
+    return compare(db, _remake_job(db, job_id), window)
+
+
 @router.get("/{job_id}/remake/accounts")
 def remake_accounts(job_id: str, db=Depends(get_db)):
     from services.premium_video.publish_task import account_options

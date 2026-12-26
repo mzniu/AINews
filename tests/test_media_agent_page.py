@@ -78,12 +78,12 @@ def test_media_agent_page_is_in_the_make_group():
     assert "ma-status-line" in script
     assert "<p>${escapeText(message.body)}</p>" not in script
     versions = re.findall(
-        r'(?:src|href)="/static/(js/media_agent\.js|(?:js|css)/media_agent_(?:recipes|remake|remake_library|remake_styles|remake_writer)\.(?:js|css))\?v=(\d{8}[a-z]*)"',
+        r'(?:src|href)="/static/(js/media_agent\.js|(?:js|css)/media_agent_(?:recipes|remake(?:_[a-z]+)?)\.(?:js|css))\?v=(\d{8}[a-z]*)"',
         html,
     )
     assert sorted(asset for asset, _ in versions) == [
         "css/media_agent_recipes.css", "css/media_agent_remake.css", "js/media_agent.js",
-        "js/media_agent_recipes.js", "js/media_agent_remake.js", "js/media_agent_remake_library.js",
+        "js/media_agent_recipes.js", "js/media_agent_remake.js", "js/media_agent_remake_compare.js", "js/media_agent_remake_library.js",
         "js/media_agent_remake_styles.js", "js/media_agent_remake_writer.js",
     ]
     assert len({version for _, version in versions}) == 1

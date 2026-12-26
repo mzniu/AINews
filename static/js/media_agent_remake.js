@@ -332,7 +332,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
     function paint() {
         stopMedia();
         const style = edit.video_style;
-        $('#rm-toolbar').innerHTML = readOnly ? btn('duplicate', '另存一版') :
+        $('#rm-toolbar').innerHTML = readOnly ? btn('compare', '版本对比') + btn('duplicate', '另存一版') :
             btn('styles', personal ? esc(personal.name.slice(0, 12)) + ' · 第 ' + personal.revision + ' 版' : '个人风格',
                 'aria-label="个人风格"') +
             btn('write', '按我的风格改稿') +
@@ -771,6 +771,10 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         }
         if (action === 'shot') return selectPart(part, Number(data.index));
         if (action === 'publish') return run(prepareRelease, '读取可用账号…');
+        if (action === 'compare') return run(async () => {
+            stopMedia();
+            await window.openRemakeComparison({modal, api, endpoint, esc, options, job});
+        }, '读取同原片成片与发布数据…');
         if (action === 'enqueue') return enqueue();
         if (action === 'duplicate') return confirmAction('另存一版',
             (dirty ? '会先保存当前修改。' : '') + '复制分镜、锁定项、当前使用的素材和有效的配音与口型。副本沿用本稿使用范围，须重新确认样片。原版成片和发布记录会保留。',

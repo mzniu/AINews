@@ -11,6 +11,7 @@ from tests.test_media_agent_cutaway_browser import EDGE, application
 from tests.test_premium_cutaway_assets import picture
 from tests.test_video_remake import BASE, source, studio, read
 from tests.test_video_remake_assets import colored
+from tests.test_video_remake_compare import editions
 from tests.test_video_remake_production import production
 from tests.test_video_remake_release import finished
 from tests.test_video_remake_styles import personal, samples
@@ -372,3 +373,22 @@ def test_select_library_hints_for_writing_with_no_automatic_replacement(browser,
     click(page, "使用此素材")
     page.wait_for_function("document.querySelector('#rm-draft img')?.naturalWidth > 0")
     assert page.locator("#rm-text").input_value() == "保存后重新打开。"
+
+
+def test_compare_editions_filters_account_window_and_marks_missing_values(browser, editions, finished):
+    page, address = browser
+    page.goto(address + "?work=" + finished[2].split("/")[-1])
+    click(page, "版本对比")
+    page.locator("#rc-account").select_option("demo")
+    page.locator("#rc-window").select_option("24h")
+    page.locator("#rc-table").get_by_text("0%", exact=True).first.wait_for()
+    table = page.locator("#rc-table").inner_text()
+    assert "版本 a" in table and "版本 other" not in table and "简洁版" in table and "新版素材" in table
+    assert "—" in table and "999" not in table
+    capture(page, "compare")
+    page.locator("#rc-account").select_option("second")
+    assert "版本 a" not in page.locator("#rc-table").inner_text()
+    page.set_viewport_size({"width": 375, "height": 800})
+    assert page.locator("#rm-compare").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    click(page, "返回分镜")
+    assert not page.locator("#rm-compare").is_visible()
