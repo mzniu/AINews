@@ -395,7 +395,7 @@ def test_digital_human_composition_uses_playback_rate_and_larger_lower_avatar():
     assert "const avatarBottom = height * 0.055" in source
     assert "const ideal = index === 1 ? 96 : 82" in source
     assert "canvas.measureText(line).width" in source
-    assert "fontSize: 52" in source
+    assert "fontSize: videoStyle ? page.size : 52" in source
     assert "<DigitalNewsMotion" in source
 
 

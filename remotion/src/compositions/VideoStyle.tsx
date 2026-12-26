@@ -100,7 +100,8 @@ function captionPages(text: string, width: number, preferred: number) {
     const lines = [glyphs.slice(from, split).join('')];
     if (split < to) lines.push(glyphs.slice(split, to).join(''));
     const widest = Math.max(available, ...lines.map(measure));
-    pages.push({text: lines.join('\n'), size: Math.max(1, Math.floor(preferred * available / widest))});
+    // Compute the ratio first. A fractional viewport can round (62 * width) / width down to 61.
+    pages.push({text: lines.join('\n'), size: Math.max(1, Math.floor(preferred * (available / widest)))});
     from = to;
   }
   return pages;

@@ -56,6 +56,16 @@ def stage(tmp_path_factory):
 STYLE = {"preset": "paper", "transition": "cut", "caption": "large"}
 
 
+def test_digital_caption_size_returns_to_default_when_style_is_cleared(stage):
+    props = {"clips": [{"start": 0, "duration": 4, "text": "短句"}]}
+    standard = {**STYLE, "caption": "standard"}
+    for style, expected in [(None, "52px"), (standard, "52px"), (STYLE, "62px"), (None, "52px")]:
+        stage.evaluate("props => show(12, 'digital', props)", {**props, "videoStyle": style})
+        caption = stage.locator("[data-video-caption]")
+        assert caption.is_visible()
+        assert caption.evaluate("el => getComputedStyle(el).fontSize") == expected
+
+
 @pytest.mark.parametrize("mode", ["digital", "sentence", "words"])
 @pytest.mark.parametrize("caption", [
     "中英文混排，开头是 Windows 的使用技巧，中间是 VeryLongUnbrokenProductName2026，再确认这一句完整显示。",
