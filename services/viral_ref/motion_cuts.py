@@ -1,6 +1,8 @@
 """Frame-difference cut detection (Huashu breakdown / dsh-video-watching style)."""
 from __future__ import annotations
 
+import math
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -21,7 +23,7 @@ def rising_edge_cut_frames(
     thresh: float,
     debounce_frames: int,
 ) -> list[int]:
-    """Return cut frame indices from per-pair mean diffs (length N-1 for N frames)."""
+    """Return rising-edge indices in the differences array supplied by the caller."""
     if not frame_diffs:
         return []
     starts: list[int] = []
@@ -64,6 +66,20 @@ def _frame_stride(duration: float, cfg: dict[str, Any]) -> int:
     return 1
 
 
+def _frame_times(log: bytes, count: int) -> list[float]:
+    """Use the filter's native presentation timestamps, including after subsampling."""
+    bases = re.findall(rb"\[Parsed_showinfo_[^\]]+\] config in time_base:\s*(\d+)/(\d+)", log)
+    if len(bases) != 1:
+        return []
+    num, den = map(int, bases[0])
+    if not num or not den:
+        return []
+    ticks = re.findall(rb"\[Parsed_showinfo_[^\]]+\]\s+n:\s*\d+\s+pts:\s*(-?\d+)", log)
+    if len(ticks) != count:
+        return []
+    return [int(tick) * (num / den) for tick in ticks]
+
+
 def detect_motion_cuts(
     video_path: Path,
     *,
@@ -81,7 +97,6 @@ def detect_motion_cuts(
     h = int(cfg.get("motion_scale_h") or 108)
     thresh = float(cfg.get("motion_diff_thresh") or 5.0)
     debounce = int(cfg.get("motion_debounce_frames") or 12)
-    fps_eff = max(float(fps or 30.0), 1.0)
     stride = _frame_stride(duration, cfg)
 
     if stride > 1:
@@ -92,12 +107,17 @@ def detect_motion_cuts(
         resolve_ffmpeg_exe(),
         "-hide_banner",
         "-loglevel",
-        "error",
+        "info",
+        "-nostats",
         "-i",
         str(video_path),
+        "-map",
+        "0:V:0",
         "-an",
         "-vf",
-        vf,
+        vf + ",showinfo=checksum=0",
+        "-fps_mode",
+        "passthrough",
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -118,8 +138,13 @@ def detect_motion_cuts(
     if n_frames < 2:
         return []
 
+    times = _frame_times(proc.stderr, n_frames)
+    if not times:
+        # Let the caller use its scene detector instead of inferring timestamps on VFR.
+        return []
     prev: np.ndarray | None = None
-    diffs: list[float] = []
+    # Entry i describes the change into picture i. Picture zero has no predecessor.
+    diffs: list[float] = [0.0]
     for i in range(n_frames):
         chunk = raw[i * frame_bytes : (i + 1) * frame_bytes]
         if len(chunk) < frame_bytes:
@@ -133,7 +158,8 @@ def detect_motion_cuts(
     frames = rising_edge_cut_frames(diffs, thresh=thresh, debounce_frames=debounce_eff)
     cuts: list[float] = []
     for f in frames:
-        t = (f * stride) / fps_eff
+        t = times[f]
         if 0.05 < t < duration - 0.05:
-            cuts.append(round(t, 3))
+            # Rounding up a fractional PTS moves the first frame into the previous shot.
+            cuts.append(math.floor(t * 1_000_000_000) / 1_000_000_000)
     return sorted(set(cuts))

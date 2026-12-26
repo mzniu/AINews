@@ -181,6 +181,63 @@ def test_vfr_and_one_frame_permissions_do_not_include_neighbors(colored, studio,
     assert len(response.json()["samples"]) == 1
 
 
+@pytest.mark.parametrize("stride,variable", [(1, False), (2, False), (1, True)])
+def test_automatic_shot_range_begins_with_the_new_picture(colored, studio, monkeypatch, tmp_path, stride, variable):
+    from services.viral_ref import motion_cuts, understand
+
+    client, _, src = colored
+    if variable:
+        target = tmp_path / "uneven.mp4"
+        subprocess.run([resolve_ffmpeg_exe(), "-v", "error", "-i", str(src), "-an",
+                        "-vf", r"select='lt(n,12)+gte(n,36)+not(mod(n,2))'", "-fps_mode", "vfr",
+                        "-c:v", "libx264", str(target)], check=True)
+        src = target
+    monkeypatch.setattr(motion_cuts, "_analyze_cfg", lambda: {"motion_frame_stride": stride, "motion_debounce_frames": 5})
+    monkeypatch.setattr(understand, "transcribe_video", lambda video: [])
+    ref = viral.import_reference(src, title="按实际切点选片", radar_key="test-cut")
+    viral.reserve_job(ref["id"])
+    analyzed = viral.run_reserved(ref["id"], local_only=True)
+    assert not analyzed["error"]
+    url = create((client, studio[1], {"id": ref["id"], "revision": analyzed["blueprint_revision"]}),
+                 rights={"basis": "owned", "picture": True})
+    shots = read(client, url)[2]["remake"]["shots"]
+    assert [(s["start_sec"], s["end_sec"]) for s in shots] == [(0, .5), (.5, 1.5), (1.5, 2)]
+    clip = {k: shots[1][k] for k in ("start_sec", "end_sec")}
+    result = client.post(url + "/remake/inspect", json={"version": 1, **clip}).json()
+    assert result["frames"] == 24
+    for sample in result["samples"]:
+        pixel = Image.open(io.BytesIO(base64.b64decode(sample["jpeg"]))).getpixel((10, 10))
+        assert pixel[2] > 230, pixel
+
+
+def test_automatic_fractional_cut_preserves_first_and_last_frame(studio, monkeypatch, tmp_path):
+    from services.viral_ref import understand
+
+    if not (find_ffmpeg_exe() and find_ffprobe_exe()):
+        pytest.skip("requires FFmpeg")
+    client, factory, _ = studio
+    path = tmp_path / "fractional.mp4"
+    # The blue shot starts on frame 13 and ends before frame 37. A millisecond
+    # timestamp rounded upwards silently drops frame 13 and admits frame 37.
+    subprocess.run([resolve_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=96x64:d=3:r=24",
+                    "-vf", "drawbox=c=blue:t=fill:enable='between(n,13,36)'", "-c:v", "libx264", str(path)], check=True)
+    monkeypatch.setattr(understand, "transcribe_video", lambda video: [])
+    ref = viral.create_job_from_upload(filename="fractional.mp4", content=path.read_bytes())
+    viral.reserve_job(ref["id"])
+    result = viral.run_reserved(ref["id"], local_only=True)
+    assert not result["error"]
+    url = create((client, factory, {"id": ref["id"], "revision": result["blueprint_revision"]}),
+                 rights={"basis": "owned", "picture": True})
+    shot = read(client, url)[2]["remake"]["shots"][1]
+    clip = {k: shot[k] for k in ("start_sec", "end_sec")}
+    data = client.post(url + "/remake/extract", json={**SEGMENT, **clip}).json()
+    video = client.get(url + "/cutaway-assets/" + data["asset"]["id"]).content
+    pixels = subprocess.run([resolve_ffmpeg_exe(), "-v", "error", "-i", "-", "-vf", "scale=1:1",
+                             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                            input=video, capture_output=True, check=True).stdout
+    assert len(pixels) == 24 * 3 and min(pixels[2::3]) > 230
+
+
 def test_undo_material_is_protected(colored):
     client, url, _ = colored
     asset = client.post(url + "/remake/extract", json=SEGMENT).json()["asset"]

@@ -132,8 +132,8 @@ def _segments_from_cuts(duration: float, cuts: list[float]) -> list[dict[str, An
         segments.append(
             {
                 "index": len(segments),
-                "start_sec": round(start, 3),
-                "end_sec": round(end, 3),
+                "start_sec": start,
+                "end_sec": round(end, 3) if end == duration else end,
                 "duration_sec": round(end - start, 3),
                 "role": role,
                 "visual_type": "unknown",
