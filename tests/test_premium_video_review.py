@@ -167,3 +167,38 @@ def test_review_ignores_snapshots_of_a_previously_bound_post_and_empty_syncs(stu
         assert data["groups"][0]["sample_size"] == 1
         assert data["items"][0]["metrics"]["view_count"] == 0
         assert "correct-post" not in str(data)
+
+
+def test_recipe_conflicts_do_not_count_twice_even_from_single_work_or_other_series(studio_db, source):
+    client, db = studio_db
+    first = create(client)
+    work, post = release(db, first, "a")
+    metric(db, post, 24, 10)
+    _, same = release(db, first, "b", post_id=post.platform_post_id)
+    metric(db, same, 24 + .0001, 11)
+    _, alternate = release(db, first, "c", account="alt", post_id=post.platform_post_id)
+    metric(db, alternate, 24, 80)
+    work_url = f"{BASE}/{work.id}/review"
+    assert client.get(work_url).json()["groups"][0]["medians"]["view_count"] == 11
+    assert client.get(work_url + "?window=24h").json()["groups"][0]["medians"]["view_count"] == 10
+    second = client.put(LIB + "/" + first["id"], json=SPEC).json()
+    _, disputed = release(db, second, "d", post_id=post.platform_post_id)
+    metric(db, disputed, 26, 550)
+    another = create(client, name="另一种方法")
+    related, also = release(db, another, "e", post_id=post.platform_post_id)
+    metric(db, also, 48, 500)
+    for url in (work_url, f"{BASE}/{related.id}/review", f"{LIB}/{second['id']}/review",
+                f"{LIB}/{another['id']}/review"):
+        result = client.get(url).json()
+        for row in result["items"]:
+            assert row["recipe_conflict"] == (row["account_id"] == "acc")
+            assert row["metrics"]
+        for group in result["groups"]:
+            if group["account_id"] == "acc":
+                assert group["sample_size"] == 0 and group["conflicting_posts"] == 1
+            else:
+                assert group["sample_size"] == 1 and group["medians"]["view_count"] == 80
+    disputed.metrics_match_status = "fuzzy_matched"
+    also.video_path = "data/another.mp4"
+    db.commit()
+    assert client.get(work_url).json()["groups"][0]["sample_size"] == 1

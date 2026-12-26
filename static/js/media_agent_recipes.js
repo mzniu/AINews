@@ -356,10 +356,11 @@ window.createVideoRecipes = function ({
         const date = row.published_at || row.scheduled_at;
         let note = '';
         if (row.status === 'published') {
-            if (row.match === 'unmatched') note = '尚未匹配平台作品，请在发布中心核对。';
+            if (row.recipe_conflict) note = '同一平台作品关联了不同打法版本，暂不计入中位数。请在发布中心核对。';
+            else if (row.match === 'unmatched') note = '尚未匹配平台作品，请在发布中心核对。';
             else if (row.match === 'manual_matched') note = '已手动关联，请重新同步发布数据。';
             else if (!row.published_at && horizon !== 'latest') note = '未记录发布时间，无法判断观察窗口。';
-            else if (!row.metrics) note = horizon === 'latest' ? '还没有同步记录' : `还没有${windows[horizon]}的同步记录`;
+            else if (!row.metrics) note = horizon === 'latest' ? '还没有可核实的同步记录，请重新同步。' : `还没有${windows[horizon]}的同步记录`;
             else if (row.match !== 'matched') note = '作品匹配待确认，本条暂不计入中位数。';
         }
         return `<article class="vr-result"><div class="vr-row"><strong>${esc(row.title)}</strong>
@@ -371,6 +372,7 @@ window.createVideoRecipes = function ({
     function groupStats(group) {
         return `<article class="vr-result vr-benchmark"><div class="vr-row"><strong>${edition(group.recipe)}</strong>
             <small>${Number(group.sample_size)} 条样本</small></div><p>${account(group)} · 分项中位数</p>
+            ${group.conflicting_posts ? `<p class="vr-callout">已排除 ${Number(group.conflicting_posts)} 条归属有冲突的作品。</p>` : ''}
             ${group.sample_size ? metricGrid(group.medians, group.counts) : '<p>该窗口还没有匹配确认的样本。</p>'}</article>`;
     }
     async function openReview(context, horizon = 'latest', accountId = '') {

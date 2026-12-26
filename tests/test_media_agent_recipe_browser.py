@@ -242,6 +242,15 @@ def test_review_by_window_from_library_and_work_with_real_snapshots(studio, scri
     dialog.get_by_role("button", name="调整下一版").click()
     assert dialog.get_by_label("打法名称").input_value() == item["name"]
     assert len(client.get(LIB).json()["items"]) == 1
+    page.keyboard.press("Escape")
+    with factory() as db:
+        other = create(client, name="另一套打法")
+        _, disputed = release(db, other, "e", post_id="post-d")
+        metric(db, disputed, 27, 987)
+    page.locator("#work-review").click()
+    dialog.get_by_text("同一平台作品关联了不同打法版本", exact=False).wait_for()
+    assert "0 条样本" in dialog.inner_text() and "1 条归属有冲突" in dialog.inner_text()
+    assert "987" not in dialog.inner_text()
 
 
 def test_empty_review_does_not_publish_or_start_a_sync(studio):
