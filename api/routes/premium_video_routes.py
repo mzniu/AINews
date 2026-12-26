@@ -288,6 +288,15 @@ def put_remake_rights(job_id: str, payload: remake_media.Scope, db=Depends(get_d
     return remake.state(job)
 
 
+@router.post("/{job_id}/remake/inspect", dependencies=[Depends(_reserve_edit)])
+def inspect_remake_interval(job_id: str, payload: remake_media.Inspection, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    try:
+        return remake_media.inspect_interval(job, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.post("/{job_id}/remake/extract", dependencies=[Depends(_reserve_edit)])
 def extract_remake_asset(job_id: str, payload: remake_media.Extraction, db=Depends(get_db)):
     job = _remake_job(db, job_id, edit=True)

@@ -536,7 +536,8 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             return `<div class="rm-stack"><small>可用 ${sec(s.start_sec)}–${sec(s.end_sec)} 秒。请检查人物和旧字幕是否遮挡操作。</small>
                 <div class="rm-row"><label>入点<input id="rm-in" type="number" step="any" min="${s.start_sec}" max="${s.end_sec}" value="${start < end ? start : s.start_sec}"></label>${btn('mark-in', '用当前帧开始')}</div>
                 <div class="rm-row"><label>出点<input id="rm-out" type="number" step="any" min="${s.start_sec}" max="${s.end_sec}" value="${start < end ? end : s.end_sec}"></label>${btn('mark-out', '用当前帧结束')}</div>
-                <div class="rm-row">${btn('video', '截取静音片段') + btn('image', '取入点静帧')}</div></div>`;
+                <div class="rm-row">${btn('inspect', '检查首中尾') + btn('video', '截取静音片段') + btn('image', '取入点静帧')}</div>
+                <div id="rm-inspect" class="rm-col" aria-live="polite"></div></div>`;
         }
         if (panel === 'images') return `<div class="rm-stack"><div class="rm-row">
             <input type="search" id="rm-search" aria-label="查找图库" maxlength="100" value="${esc(query)}" placeholder="输入画面关键词">
@@ -560,7 +561,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             <div class="rm-row">${active().shots.map((s, i) => btn('shot', '镜头 ' + (i+1), `data-index="${i}" ${selected(shotIndex === i)}`)).join('')}
             ${frozen ? '' : btn('add-shot', '加镜头', disabled(active().shots.length >= 12))}</div>
             <div class="rm-hint">${frags.length ? frags.map(f =>
-                `${f.reviewed ? '人工标注' : '推测'} · ${map[f.visual] || '画面待判断'}${f.caption !== 'none' && f.caption !== 'unknown' ? ' · 注意旧字幕' : ''}`).join(' / ') : '独立扩充 · 请使用有依据的资料'}</div>
+                `${f.reviewed ? '段落已标注' : '段落推测'} · ${map[f.visual] ? '推测为' + map[f.visual] : '画面待判断'}${f.caption !== 'none' && f.caption !== 'unknown' ? ' · 注意旧字幕' : ''}`).join(' / ') : '独立扩充 · 请使用有依据的资料'}</div>
             <h3>数字人出镜</h3><fieldset ${disabled(frozen)}>
             <div class="rm-row">${Object.entries(choices).map(([key, label]) => btn('mode', label,
                 `data-mode="${key}" ${selected(mode === key)}`)).join('')}</div>
@@ -903,6 +904,30 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         }
         if (action === 'mark-in' || action === 'mark-out') {
             $(action === 'mark-in' ? '#rm-in' : '#rm-out').value = $('#rm-source').currentTime.toFixed(4);
+            $('#rm-inspect').replaceChildren();
+        }
+        if (action === 'inspect') return run(async () => {
+            stopMedia();
+            const view = await send(endpoint + '/remake/inspect', {version:state.version, kind:'video',
+                start_sec:$('#rm-in').valueAsNumber, end_sec:$('#rm-out').valueAsNumber});
+            const panel = $('#rm-inspect');
+            panel.innerHTML = `<small>截取后共 ${view.frames} 帧 · 点击放大，仍需回看关键动作</small>
+                <div class="rm-samples">${view.samples.map(({frame, jpeg}) => {
+                    const label = !frame ? '首帧' : frame === view.frames - 1 ? '尾帧' : '中间帧';
+                    return btn('zoom', `<img alt="${label}" src="data:image/jpeg;base64,${esc(jpeg)}"><small>${label}</small>`,
+                        'aria-label="放大' + label + '" aria-pressed="false"');
+                }).join('')}</div>`;
+            await Promise.all([...panel.querySelectorAll('img')].map(img => img.decode()));
+            panel.scrollIntoView({block: 'nearest'});
+        }, '在本机检查裁片画面…');
+        if (action === 'zoom') {
+            const zoom = button.getAttribute('aria-pressed') !== 'true';
+            $('#rm-inspect').querySelectorAll('button').forEach(el => {
+                el.setAttribute('aria-pressed', String(el === button && zoom));
+                el.hidden = el !== button && zoom;
+            });
+            button.setAttribute('aria-label', (zoom ? '缩回' : '放大') + button.querySelector('img').alt);
+            $('#rm-inspect').scrollIntoView({block: 'nearest'});
         }
         if (action === 'image' || action === 'video') return run(async () => {
             const result = await send(endpoint + '/remake/extract', {version:state.version, kind:action,
@@ -969,6 +994,8 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         const field = event.target;
         if (!edit || readOnly || busy) return;
         switch (field.id) {
+            case 'rm-in':
+            case 'rm-out': return $('#rm-inspect').replaceChildren();
             case 'rm-title': edit.title = field.value; break;
             case 'rm-target': edit.target_sec = field.valueAsNumber; break;
             case 'rm-strict': edit.strict_duration = field.checked; break;

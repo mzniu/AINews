@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -89,6 +90,34 @@ def test_revoke_rights_blocks_original_copies_and_clears_imported_speech(colored
     assert any("授权" in i["message"] for i in read(client, url)[0]["remake"]["issues"])
 
 
+def test_inspect_only_permitted_interval_and_never_save_a_draft_asset(colored, studio, tmp_path):
+    client, url, _ = colored
+    before = read(client, url)
+    check = url + "/remake/inspect"
+    assert client.post(check, json={**SEGMENT, "end_sec": 1.501}).status_code == 409
+    assert client.post(check, json={**SEGMENT, "version": 2}).status_code == 409
+    assert client.post(create(studio) + "/remake/inspect", json=SEGMENT).status_code == 409
+    assert client.post(check, json={**SEGMENT, "kind": "image"}).status_code == 422
+    other = create(studio, rights={**GRANT, "start_sec": 0, "end_sec": 2})
+    for endpoint, clip, colors in ((check, SEGMENT, "bbb"),
+                                  (other + "/remake/inspect", {**SEGMENT, "start_sec": 0, "end_sec": 2}, "rbg")):
+        result = client.post(endpoint, json=clip)
+        assert result.status_code == 200, result.text
+        view = result.json()
+        count = int((clip["end_sec"] - clip["start_sec"]) * 24)
+        assert view["frames"] == count
+        assert [p["frame"] for p in view["samples"]] == [0, count//2, count-1]
+        for sample, color in zip(view["samples"], colors):
+            image = Image.open(io.BytesIO(base64.b64decode(sample["jpeg"])))
+            assert max(image.size) <= 480
+            rgb = image.convert("RGB").getpixel((10, 10))
+            assert "rgb"[rgb.index(max(rgb))] == color
+    assert read(client, url)[1:] == before[1:]
+    assert not read(client, other)[2].get("cutaway_assets")
+    assert not list(tmp_path.rglob("*.jpg"))
+    assert len(list(tmp_path.rglob("*.mp4"))) == 1
+
+
 def test_relocate_only_matching_file_in_one_draft(colored, studio):
     client, url, src = colored
     sibling = create(studio)
@@ -103,6 +132,30 @@ def test_relocate_only_matching_file_in_one_draft(colored, studio):
     assert not src.exists() and client.get(sibling + "/remake/source").status_code == 409
     assert client.post(url + "/remake/extract", json=SEGMENT).status_code == 200
     assert read(client, url)[0]["remake"]["version"] == 1
+
+
+def test_vfr_and_one_frame_permissions_do_not_include_neighbors(colored, studio, tmp_path):
+    client, _, path = colored
+    variable = tmp_path / "variable.mp4"
+    subprocess.run([resolve_ffmpeg_exe(), "-v", "error", "-i", str(path), "-an",
+                    "-vf", r"select='lt(n,12)+gte(n,36)+not(mod(n,2))'", "-fps_mode", "vfr",
+                    "-c:v", "libx264", str(variable)], check=True)
+    variable.replace(path)
+    meta_path = paths.job_meta_path(studio[2]["id"])
+    meta = viral._read_json(meta_path)
+    meta["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    viral._write_json(meta_path, meta)
+    url = create(studio, rights=GRANT)
+    for end in (.5 + 1/24, 1.5):
+        result = client.post(url + "/remake/extract", json={**SEGMENT, "end_sec": end})
+        assert result.status_code == 200, result.text
+        clip = client.get(url + "/cutaway-assets/" + result.json()["asset"]["id"]).content
+        pixels = subprocess.run([resolve_ffmpeg_exe(), "-v", "error", "-i", "-", "-vf", "scale=1:1",
+                                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                input=clip, capture_output=True, check=True).stdout
+        assert len(pixels) == round((end-.5)*24)*3 and min(pixels[2::3]) > 230
+    response = client.post(url + "/remake/inspect", json={**SEGMENT, "end_sec": .5 + 1/24})
+    assert len(response.json()["samples"]) == 1
 
 
 def test_undo_material_is_protected(colored):

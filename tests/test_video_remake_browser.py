@@ -119,6 +119,19 @@ def test_real_source_seek_extract_and_undo(browser, colored):
     click(page, "取用原片")
     assert page.locator("#rm-in").input_value() == "0.5"
     assert page.locator("#rm-out").input_value() == "1.5"
+    click(page, "检查首中尾")
+    page.wait_for_function("document.querySelectorAll('#rm-inspect img').length === 3 && "
+                           "[...document.querySelectorAll('#rm-inspect img')].every(img => img.naturalWidth > 0)")
+    assert not read(client, url)[2].get("cutaway_assets")
+    page.wait_for_function("document.querySelector('#rm-inspect').getBoundingClientRect().bottom <= innerHeight + 1")
+    capture(page, "inspect")
+    click(page, "放大中间帧")
+    assert page.locator("#rm-inspect img:visible").count() == 1
+    click(page, "缩回中间帧")
+    assert page.locator("#rm-inspect img:visible").count() == 3
+    page.locator("#rm-out").fill("1.4")
+    assert not page.locator("#rm-inspect img").count()
+    page.locator("#rm-out").fill("1.5")
     click(page, "截取静音片段")
     page.wait_for_function("document.querySelector('#rm-draft video')?.videoWidth > 0")
     click(page, "仅旁白")

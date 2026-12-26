@@ -1,6 +1,7 @@
 """Local, silent derivatives and explicit changes to source permissions."""
 from __future__ import annotations
 
+import base64
 import math
 import subprocess
 import tempfile
@@ -25,6 +26,10 @@ class Extraction(remake.Version):
     end_sec: float = Field(gt=0)
 
 
+class Inspection(Extraction):
+    kind: Literal["video"] = "video"
+
+
 class Scope(remake.Version):
     rights: remake.Rights
 
@@ -36,6 +41,11 @@ class ImageQuery(remake.Input):
 def allowed(snap, start, end):
     scope = snap["rights"]
     return scope["picture"] and scope["start_sec"] <= start < end <= scope["end_sec"]
+
+
+def whole_frames(duration):
+    # Subtracting two timestamps can lose a fraction of an ulp. Never relax the permission check.
+    return math.floor(duration * 24 + 1e-7)
 
 
 def relink(job, stream):
@@ -73,12 +83,12 @@ def asset_issue(job_id: str, pack: dict, asset: dict) -> str:
     return ""
 
 
-def _trim(source: Path, target: Path, data: Extraction):
+def _trim(source: Path, target: Path, data: Extraction, *, max_edge=1920):
     start, end = data.start_sec, data.end_sec
     # Select decoded frames in the half-open interval before fps conversion or rounding.
     # Comparing presentation timestamps avoids including a preceding key frame on VFR input.
-    filters = (f"select='gte(t,{start:.9f})*lt(t,{end:.9f})',setpts=PTS-STARTPTS,"
-               "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:"
+    filters = (f"select='gte(t,{start:.17g})*lt(t,{end:.17g})',setpts=PTS-STARTPTS,"
+               f"scale=w='min(iw,{max_edge})':h='min(ih,{max_edge})':force_original_aspect_ratio=decrease:"
                "force_divisible_by=2,setsar=1")
     cmd = [resolve_ffmpeg_exe(), "-v", "error", "-nostdin", "-xerror", "-protocol_whitelist", "file",
            "-format_whitelist", "mov,matroska,webm", "-t", str(end + .2), "-i", str(source),
@@ -86,7 +96,7 @@ def _trim(source: Path, target: Path, data: Extraction):
     if data.kind == "image":
         cmd += ["-vf", filters, "-frames:v", "1"]
     else:
-        cmd += ["-vf", filters + ",fps=24", "-frames:v", str(math.floor((end - start) * 24 + 1e-7)),
+        cmd += ["-vf", filters + ",fps=24", "-frames:v", str(whole_frames(end - start)),
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                 "-movflags", "+faststart"]
     try:
@@ -102,16 +112,44 @@ def _trim(source: Path, target: Path, data: Extraction):
         raise ValueError("无法截取画面，请核对时间范围、视频格式和本机 FFmpeg") from exc
 
 
-def extract(job, data: Extraction):
+def _checked_source(job, data: Extraction):
     pack = _load_json(job.materials_json)
     remake.check_version(pack, data.version)
     snap = pack["remake"]
     if not allowed(snap, data.start_sec, data.end_sec):
         raise ValueError("取用区间须在原片画面授权范围内")
     length = data.end_sec - data.start_sec
-    if data.kind == "video" and not 1/24 <= length <= MAX_SECONDS:
+    if data.kind == "video" and (whole_frames(length) < 1 or length > MAX_SECONDS):
         raise ValueError(f"请截取至少一帧、最多 {MAX_SECONDS} 秒的视频")
-    path = remake.source_path(snap, job.id)
+    return snap, remake.source_path(snap, job.id)
+
+
+def inspect_interval(job, data: Inspection):
+    """Inspect the frames that the same authorized trim would use, without keeping a clip."""
+    snap, source = _checked_source(job, data)
+    folder = remake.private_folder(job.id)
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        video = Path(tmp) / "check.mp4"
+        info = _trim(source, video, data, max_edge=480)
+        count = max(1, round(info["duration_sec"] * 24))
+        offsets = sorted({0, count // 2, count - 1})
+        select = "+".join(f"eq(n,{frame})" for frame in offsets)
+        try:
+            subprocess.run([resolve_ffmpeg_exe(), "-v", "error", "-nostdin", "-i", str(video),
+                            "-vf", f"select='{select}'", "-fps_mode", "passthrough", "-q:v", "3",
+                            str(Path(tmp) / "%d.jpg")], check=True, capture_output=True, timeout=120)
+            samples = [{"frame": frame, "jpeg": base64.b64encode((Path(tmp) / f"{i}.jpg").read_bytes()).decode("ascii")}
+                       for i, frame in enumerate(offsets, 1)]
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError("未能读取检查画面，请核对裁点或重新选择片段") from exc
+        remake.source_path(snap, job.id)
+        return {"samples": samples, "frames": count}
+
+
+def extract(job, data: Extraction):
+    snap, path = _checked_source(job, data)
+    start, end = data.start_sec, data.end_sec
     label = "静帧" if data.kind == "image" else "静音片段"
     asset = {
         "id": uuid.uuid4().hex, "kind": data.kind,

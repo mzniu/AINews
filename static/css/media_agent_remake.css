@@ -44,6 +44,9 @@ body:has(#remake-studio[open]) { overflow: hidden; }
 #remake-studio button.rm-primary:hover { background: #0a359c; }
 #remake-studio input[type=number] { width: 90px; }
 #remake-studio input[type=checkbox] { accent-color: var(--rm-link); margin: 0; }
+#remake-studio .rm-samples { display: flex; align-items: start; gap: 5px; }
+#remake-studio .rm-samples button { flex: 1; padding: 4px; }
+#remake-studio .rm-samples img { display: block; width: 100%; max-height: 50vh; object-fit: contain; }
 #remake-studio textarea { resize: vertical; line-height: 1.65; font-size: 15px; }
 #remake-studio :is(textarea,input)::placeholder { color: var(--rm-muted); }
 #remake-studio :is(textarea,input)[readonly] { background: var(--rm-bg); }

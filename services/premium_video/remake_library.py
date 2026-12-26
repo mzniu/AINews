@@ -68,7 +68,7 @@ def share(db, job, data: Share):
             start, end = data.start_sec, data.end_sec
             if end is None:
                 raise ValueError("请明确选择要入库的视频出点")
-            if not 0 <= start < end <= asset["duration_sec"] or end-start < 1/24:
+            if not 0 <= start < end <= asset["duration_sec"] or remake_media.whole_frames(end - start) < 1:
                 raise ValueError("请选择视频内至少一帧的区间")
             clip = remake_media.Extraction(version=data.version, kind="video", start_sec=start, end_sec=end)
             item.update(remake_media._trim(source, result, clip), start_sec=start, end_sec=end)
