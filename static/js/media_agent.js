@@ -248,7 +248,7 @@
         const times = timelineLines().filter(line => line.duration > 0);
         const actual = times.length && times.length === lines.length && lines.every(line => times.some(t => t.id === line.id))
             ? times.reduce((sum, line) => sum + Number(line.duration), 0) : 0;
-        const summary = lines.length ? `<p>当前 ${lines.length} 句 · ${actual ? '配音合计 ' + actual.toFixed(1) + ' 秒（不含间隔）' : '时长待配音确认'}${ref.shots.length > lines.length ? '。按逐句画面制作，部分参考镜头将合并。' : ''}</p>` : '';
+        const summary = lines.length ? `<p>当前 ${lines.length} 句 · ${actual ? '配音合计 ' + actual.toFixed(1) + ' 秒（不含间隔）' : '时长待配音确认'}。可在口播下为每句话安排多个镜头。</p>` : '';
         const shots = ref.shots.map(s => `<li>${Number(s.start).toFixed(1)}–${Number(s.end).toFixed(1)} 秒 · ${escapeText(s.role)}${s.method ? ' · ' + escapeText(s.method) : ''}</li>`).join('');
         return panel('reference', '创作参考 · 目标 ' + Number(ref.target_sec) + ' 秒', `
             <div class="ma-ref-card"><strong>${escapeText(ref.title || '未命名')}</strong> · 第 ${Number(ref.revision)} 版
@@ -590,7 +590,12 @@
                 (chapter.line_ids || []).forEach((id) => { byLine[id] = chapter; });
             });
         }
+        const rows = current.job.cutaway_editor || [];
+        const editable = current.job.status === 'active';
         let html = planPlaybook();
+        const gaps = rows.map((row, i) => row.issues.length
+            ? `<button type="button" class="ma-btn" data-gap data-cutaway="${i}">第 ${i + 1} 句 · ${escapeText(row.issues[0])}</button>` : '').join('');
+        if (gaps && editable) html += `<div class="ma-gaps"><strong>出片前待处理</strong>${gaps}</div>`;
         const pack = materialPack(current.job);
         const sources = new Map([...(pack.articles || []), ...(pack.related || [])].map(a => [a.id || a.story_id, a.title]));
         const locked = new Set(pack.locked_line_ids || []);
@@ -605,6 +610,17 @@
                 lastId = chapter.id;
             }
             const fixed = locked.has(String(line.id));
+            const track = rows[index];
+            let montage = '';
+            if (track) {
+                const count = track.shots.length;
+                const label = count ? count + ' 个镜头' : '安排镜头';
+                const tip = track.issues.length ? '待处理' : !count && track.suggestion.length ? '有分镜建议' : '';
+                const action = editable && (!track.restricted || count)
+                    ? `<button type="button" class="ma-btn" data-cutaway="${index}">${label}${tip ? ' · ' + tip : ''}</button>`
+                    : escapeText(track.restricted || (count ? label : '主画面'));
+                montage = `<div class="ma-track-link">${action}<span>${track.estimated ? '预计 ' : ''}${track.duration_sec.toFixed(1)} 秒</span></div>`;
+            }
             const visual = line.visual || {};
             const lock = current.job.status === 'active' && line.id
                 ? `<button type="button" class="ma-btn ma-lock" data-lock="${escapeAttr(line.id)}" aria-pressed="${fixed}" aria-label="${fixed ? '解锁' : '锁定'}第 ${index + 1} 句">${fixed ? '已锁定 · 解锁' : '锁定口播'}</button>` : '';
@@ -612,6 +628,7 @@
                 <div class="ma-ref-row"><label for="line-${index}">第 ${index + 1} 句 · ${escapeText(visuals[visual.type] || '待配画面')}</label>${lock}</div>
                 <textarea id="line-${index}" data-index="${index}" ${fixed ? 'readonly' : ''}>${escapeText(line.text || '')}</textarea>
                 <small>来源 · ${escapeText(sources.get(line.source_article_id) || line.source_article_id || '待核对')}</small>
+                ${montage}
                 <span class="ma-error" id="line-error-${index}" role="alert"></span>
             </div>`;
         });
@@ -941,6 +958,22 @@
         if (template) {
             template.addEventListener('change', () => saveTemplate(template.value));
         }
+        packageHost.querySelectorAll('[data-cutaway]').forEach((button) => {
+            button.onclick = () => {
+                const job = current.job;
+                const index = Number(button.dataset.cutaway);
+                const row = job.cutaway_editor[index];
+                window.openCutawayEditor({
+                    job, index, row, line: planLines()[index], pack: materialPack(job), api, escapeAttr,
+                    hasAudio: timelineLines().some(t => t.id === row.id && t.audio_path),
+                    refreshed: async () => {
+                        if (current?.id !== job.id) return;
+                        await openWork(job.id);
+                        packageHost.querySelector(`.ma-field [data-cutaway="${index}"]`)?.focus({preventScroll: true});
+                    },
+                });
+            };
+        });
         packageHost.querySelectorAll('[data-lock]').forEach((button) => {
             button.onclick = async () => {
                 const id = current.id;

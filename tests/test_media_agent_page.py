@@ -76,7 +76,10 @@ def test_media_agent_page_is_in_the_make_group():
     assert "listKind" in script
     assert "ma-status-line" in script
     assert "<p>${escapeText(message.body)}</p>" not in script
-    assert 'media_agent.js?v=20261226a' in html
+    assert 'media_agent.js?v=20261226b' in html
+    assert html.index('media_agent_cutaways.js') < html.index('media_agent.js?')
+    assert "media_agent_cutaways.css" in html
+    assert "data-cutaway" in script and "cutaway_editor" in script
     assert 'id="reference-tools"' in html
 
 
