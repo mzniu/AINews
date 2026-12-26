@@ -45,11 +45,21 @@ def _ffprobe_candidates(ffmpeg_exe: str | None) -> list[Path]:
         out.append(p)
         if p.is_dir():
             out.extend(p / n for n in names)
-    if ffmpeg_exe:
+    explicit_ffmpeg = (os.environ.get("AINEWS_FFMPEG_PATH") or "").strip()
+    if ffmpeg_exe and explicit_ffmpeg:
         out.append(Path(ffmpeg_exe).with_name(names[0]))
     resource = get_resource_dir()
     for root in (resource, resource.parent):
         out.extend((root / "ffmpeg") / n for n in names)
+    # Windows PATH sometimes contains just the small compositor executable
+    # copied out of node_modules, without the DLLs needed to launch it.
+    if names[0] == "ffprobe.exe":
+        for root in (resource, resource / "app"):
+            compositor = root / "remotion/node_modules/@remotion/compositor-win32-x64-msvc"
+            if any(compositor.glob("avcodec-*.dll")):
+                out.append(compositor / names[0])
+    if ffmpeg_exe and not explicit_ffmpeg:
+        out.append(Path(ffmpeg_exe).with_name(names[0]))
     return out
 
 
