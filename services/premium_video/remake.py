@@ -324,7 +324,13 @@ def save(db, job, data: Edit, *, undo=False):
         line = {**part.model_dump(exclude={"shots"}), "utterance_ids": speech, "on_camera": True,
                 "visual": {"type": "avatar"}}
         shots = [shot.to_dict() for shot in part.shots]
+        existing = list(pack["cutaways"].get(part.id, {}).get("shots", []))
         for shot in shots:
+            # Keep existing broken references editable so a user can first save an
+            # unlock, then replace them. issues() still blocks production and release.
+            if shot in existing:
+                existing.remove(shot)
+                continue
             if shot["kind"] not in ("base", "missing"):
                 issue = material_issue(job, pack, shot)
                 if issue:

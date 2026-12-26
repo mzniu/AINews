@@ -90,6 +90,29 @@ def test_revoke_rights_blocks_original_copies_and_clears_imported_speech(colored
     assert any("授权" in i["message"] for i in read(client, url)[0]["remake"]["issues"])
 
 
+def test_revoked_locked_media_can_be_unlocked_then_replaced_without_reauthorizing(colored):
+    client, url, _ = colored
+    asset = client.post(url + "/remake/extract", json=SEGMENT).json()["asset"]
+    draft = edit(client, url)
+    draft["lines"][0].update(locks=["picture"], shots=[
+        {"kind": "asset", "asset_id": asset["id"], "presenter": "hidden"}])
+    save(client, url, draft)
+    assert client.put(url + "/remake/rights", json={"version": 2, "rights": {}}).status_code == 200
+    draft = edit(client, url)
+    draft["lines"][0]["locks"] = []
+    draft["lines"][1]["text"] = "其他段落还能继续改。"
+    save(client, url, draft)
+    assert any("授权" in i["message"] for i in read(client, url)[0]["remake"]["issues"])
+    assert client.get(url + "/cutaway-assets/" + asset["id"]).status_code == 409
+    draft = edit(client, url)
+    draft["lines"][1]["shots"] = draft["lines"][0]["shots"]
+    save(client, url, draft, expected=409)
+    draft = edit(client, url)
+    draft["lines"][0]["shots"] = [{"kind": "base"}]
+    save(client, url, draft)
+    assert not any("授权" in i["message"] for i in read(client, url)[0]["remake"]["issues"])
+
+
 def test_inspect_only_permitted_interval_and_never_save_a_draft_asset(colored, studio, tmp_path):
     client, url, _ = colored
     before = read(client, url)
