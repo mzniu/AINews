@@ -135,6 +135,12 @@ def material_issue(job, pack: dict, shot: dict) -> str:
             return "素材不在本作品中"
         if not asset_path(str(job.id), asset).is_file():
             return "素材文件丢失，请重新上传"
+        if pack.get("remake"):
+            from services.premium_video.remake_media import asset_issue
+
+            issue = asset_issue(str(job.id), pack, asset)
+            if issue:
+                return issue
         if shot.get("trim_sec", 0) and (
             asset["kind"] != "video" or shot["trim_sec"] >= asset["duration_sec"]
         ):

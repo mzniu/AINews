@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
-from services.premium_video import remake
+from services.premium_video import remake, remake_media
 from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
 from services.premium_video.image_analysis import production_analyze
@@ -263,6 +263,41 @@ def undo_remake(job_id: str, payload: remake.Version, db=Depends(get_db)):
     return remake.state(job)
 
 
+@router.put("/{job_id}/remake/rights", dependencies=[Depends(_reserve_edit)])
+def put_remake_rights(job_id: str, payload: remake_media.Scope, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    try:
+        remake_media.change_scope(job, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return remake.state(job)
+
+
+@router.post("/{job_id}/remake/extract", dependencies=[Depends(_reserve_edit)])
+def extract_remake_asset(job_id: str, payload: remake_media.Extraction, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    try:
+        asset = remake_media.extract(job, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _save_asset(db, job, asset)
+
+
+@router.post("/{job_id}/remake/images", dependencies=[Depends(_reserve_edit)])
+def search_remake_images(job_id: str, payload: remake_media.ImageQuery, db=Depends(get_db)):
+    from services.premium_video.image_library import search_and_attach
+
+    job = _remake_job(db, job_id, edit=True)
+    pack = _load(job.materials_json)
+    try:
+        hits, note = search_and_attach(db, pack, payload.query)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    update_materials(job, pack)
+    touch(job)
+    return {"items": hits, "note": note}
+
+
 @router.get("/{job_id}/remake/source")
 def remake_source(job_id: str, db=Depends(get_db)):
     job = _remake_job(db, job_id)
@@ -402,8 +437,15 @@ def upload_cutaway_asset(job_id: str, file: UploadFile, db=Depends(get_db)):
         asset = import_asset(job_id, file.filename or "", file.file)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _save_asset(db, job, asset)
+
+
+def _save_asset(db, job, asset):
+    job_id = job.id
     try:
         pack = _load(job.materials_json)
+        if pack.get("remake") and not asset.get("sha256"):
+            asset["sha256"] = remake.file_digest(asset_path(job_id, asset))
         pack.setdefault("cutaway_assets", []).append(asset)
         update_materials(job, pack)
         touch(job)
@@ -426,7 +468,12 @@ def preview_cutaway_asset(job_id: str, asset_id: str, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
-    asset = _cutaway_asset(_load(job.materials_json), asset_id)
+    pack = _load(job.materials_json)
+    asset = _cutaway_asset(pack, asset_id)
+    if pack.get("remake"):
+        issue = remake_media.asset_issue(job_id, pack, asset)
+        if issue:
+            raise HTTPException(status_code=409, detail=issue)
     path = asset_path(job_id, asset)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="素材文件已丢失，请重新上传")
