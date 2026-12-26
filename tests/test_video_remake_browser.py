@@ -14,6 +14,7 @@ from tests.test_video_remake_assets import colored
 from tests.test_video_remake_compare import editions
 from tests.test_video_remake_production import production
 from tests.test_video_remake_release import finished
+from tests.test_video_remake_storyboard import storyboard
 from tests.test_video_remake_styles import personal, samples
 from tests.test_video_remake_writing import writer
 
@@ -344,6 +345,57 @@ def test_release_is_deliberate_and_cancellable(browser, finished):
     page.get_by_text("已加入发布队列", exact=True).wait_for()
     with factory() as db:
         assert db.query(PublishJob).one().title == "演示成片"
+
+
+def test_storyboard_review_cancel_batch_save_and_undo(browser, storyboard):
+    from tests.test_video_remake_edit import edit
+
+    page, address = browser
+    client, url, shared = storyboard
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "整片画面建议")
+    page.wait_for_function("document.querySelector('#rm-board img')?.naturalWidth > 0")
+    assert page.locator("#rb-apply").is_disabled()
+    assert not page.locator("#rm-board input:checked").count()
+    page.locator("#rb-version").fill("V2.3")
+    click(page, "重新匹配")
+    page.get_by_text("版本相同", exact=False).first.wait_for()
+    picks = page.locator("#rm-board [data-pick]")
+    assert picks.count() == 2
+    picks.first.check()
+    capture(page, "storyboard")
+    page.set_viewport_size({"width": 375, "height": 800})
+    assert page.locator("#rm-board").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    capture(page, "storyboard-narrow")
+    click(page, "返回分镜")
+    assert edit(client, url)["version"] == 2 and not read(client, url)[2].get("cutaway_assets")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    click(page, "整片画面建议")
+    picks.first.check()
+    picks.last.check()
+    click(page, "应用并保存 2 个镜头")
+    page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
+    work, _, pack = read(client, url)
+    assert len(pack["cutaway_assets"]) == 1 and pack["cutaway_assets"][0]["library"]["id"] == shared["id"]
+    assert work["remake"]["edit"]["lines"][1]["shots"][0]["presenter"] == "hidden"
+    click(page, "撤销保存")
+    page.get_by_text("已保存 · 第 4 版", exact=True).wait_for()
+    assert edit(client, url)["lines"][1]["shots"][0]["kind"] == "base"
+
+
+def test_storyboard_jump_to_permitted_clip_never_copies_the_source(browser, studio):
+    from tests.test_video_remake import RIGHTS, create
+
+    page, address = browser
+    client, _, _ = studio
+    url = create(studio, rights={**RIGHTS, "start_sec": 6, "end_sec": 11}, profile_id="host")
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "整片画面建议")
+    click(page, "检查原片 6–11 秒")
+    assert page.locator("#rm-in").input_value() == "6"
+    assert page.locator("#rm-out").input_value() == "11"
+    assert page.locator('[data-part="1"]').get_attribute("aria-pressed") == "true"
+    assert not read(client, url)[2].get("cutaway_assets")
 
 
 def test_personal_library_is_opt_in_and_previewable_across_works(browser, studio):

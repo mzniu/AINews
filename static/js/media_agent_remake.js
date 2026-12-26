@@ -380,7 +380,8 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
                 <section class="rm-card rm-stack" id="rm-release" hidden></section>` : ''}
             <div class="rm-layout">
                 <aside class="rm-card rm-rail"><div class="rm-row"><h2>分段</h2>
-                    ${btn('pending', '仅看待确认', selected(pendingOnly))}</div>
+                    ${btn('pending', '仅看待确认', selected(pendingOnly))}
+                    ${readOnly ? '' : btn('storyboard', '整片画面建议')}</div>
                     <div id="rm-parts"></div>
                     ${readOnly ? '' : btn('add', '添加段落', 'class="rm-add"')}
                 </aside>
@@ -724,6 +725,31 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         message(`已应用 ${rows.length} 项 · 待保存`);
     }
 
+    function storyboard() {
+        function locate(row) {
+            pendingOnly = false;
+            $('[data-do=pending]').setAttribute('aria-pressed', 'false');
+            const i = edit.lines.findIndex(l => l.id === row.line_id);
+            selectPart(i, row.index);
+            if (row.interval) {
+                panel = 'extract';
+                showEditor();
+                $('#rm-in').value = row.interval.start_sec;
+                $('#rm-out').value = row.interval.end_sec;
+                $('#rm-source').currentTime = row.interval.start_sec;
+            }
+            $(row.interval ? '#rm-in' : '#rm-draft').scrollIntoView({block:'center'});
+        }
+        const begin = () => run(async () => {
+            stopMedia();
+            await save();
+            await window.openRemakeStoryboard({modal, endpoint, send, esc, edit, jump:locate,
+                saved:row => run(async () => { await refresh(); locate(row); }, '载入新分镜…')});
+        }, '在本机匹配整片画面…');
+        if (dirty) return confirmAction('先保存当前分镜', '保存后匹配本稿和我的素材，确认选择才会替换画面。', '保存并继续', begin);
+        begin();
+    }
+
     function write() {
         const begin = () => run(async () => {
             stopMedia();
@@ -846,6 +872,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         if (readOnly) return;
         if (action === 'save') return run(save, '保存中…');
         if (action === 'write') return write();
+        if (action === 'storyboard') return storyboard();
         if (action === 'styles') return run(async () => {
             stopMedia();
             await window.openRemakeStyles({modal, api, send, endpoint, edit, current:personal, esc, options,
