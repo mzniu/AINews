@@ -169,6 +169,10 @@ def _selected_material_signature(plan: dict, materials: dict) -> str:
         )
         if image_id
     }
+    tracks = materials.get("cutaways") or {}
+    inserts = [shot for track in tracks.values() for shot in track["shots"]]
+    image_ids.update(shot["image_id"] for shot in inserts if shot.get("image_id"))
+    asset_ids = {shot["asset_id"] for shot in inserts if shot.get("asset_id")}
     article_ids = {
         str(line.get("source_article_id"))
         for line in lines
@@ -185,6 +189,8 @@ def _selected_material_signature(plan: dict, materials: dict) -> str:
         if isinstance(row, dict)
     }
     return _stable_signature({
+        "cutaways": tracks,
+        "cutaway_assets": [row for row in materials.get("cutaway_assets") or [] if row["id"] in asset_ids],
         "images": [
             {
                 "id": image_id,
@@ -273,6 +279,13 @@ def update_plan(job: PremiumVideoJob, plan: dict) -> None:
     previous = _load_json(job.plan_json)
     invalidate_plan_products(job, previous, plan)
     job.plan_json = json.dumps(plan, ensure_ascii=False)
+    pack = _load_json(getattr(job, "materials_json", None))
+    tracks = pack.get("cutaways") or {}
+    if tracks:
+        keys = {str(row.get("id")) for row in plan.get("lines") or [] if isinstance(row, dict)}
+        pack["cutaways"] = {key: track for key, track in tracks.items() if key in keys}
+        if pack["cutaways"] != tracks:
+            update_materials(job, pack)
 
 
 def invalidate_material_products(job: PremiumVideoJob, previous: dict, updated: dict) -> None:

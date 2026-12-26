@@ -24,6 +24,7 @@ def render_block_reason(job, plan: dict | None = None) -> str:
     plan = plan if isinstance(plan, dict) else {}
     if not plan_has_narration(plan):
         return "还没有口播句子，不能出片。请先写好计划并配音。"
+    from services.premium_video.cutaways import render_issue
     from services.premium_video.jobs import narration_matches_plan, narration_total_sec
     import json
 
@@ -43,4 +44,4 @@ def render_block_reason(job, plan: dict | None = None) -> str:
     if str(plan.get("production_mode") or "narrated_cut") == "digital_human_news":
         if not 35 <= total <= 55:
             return f"数字人口播时长要在 35 到 55 秒之间，当前配音约 {round(total)} 秒。"
-    return ""
+    return render_issue(job)

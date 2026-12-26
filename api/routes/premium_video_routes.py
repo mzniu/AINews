@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
 from services.premium_video.cutaway_assets import asset_path, import_asset
+from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
 from services.premium_video.image_analysis import production_analyze
 from services.premium_video.jobs import (
     agree, is_standard_work, list_finished, open_or_create_with_status, production_mode_for_job,
@@ -212,6 +213,21 @@ def _editable_work(db, job_id: str):
     if job_is_busy(job_id) or job.status != "active":
         raise HTTPException(status_code=409, detail="仅可修改空闲的创作中作品")
     return job
+
+
+@router.put("/{job_id}/cutaways")
+def put_cutaways(job_id: str, payload: CutawayEdit, db=Depends(get_db)):
+    job = _editable_work(db, job_id)
+    with busy(job_id):
+        try:
+            save_edit(job, payload)
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        touch(job)
+        db.commit()
+    return {"ok": True}
 
 
 @router.post("/{job_id}/cutaway-assets")
@@ -438,6 +454,7 @@ def get_job(job_id: str, db=Depends(get_db)):
 
     ready = publish_cut(job)
     payload = _job_payload(job)
+    payload["cutaway_editor"] = editor_rows(job)
     payload["video_url"] = f"/api/premium-videos/{job.id}/video" if ready else ""
     plan = _load(job.plan_json)
     from services.premium_video.cover_brief import sync_content_studio

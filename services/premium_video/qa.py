@@ -252,6 +252,11 @@ def _load_plan(job: PremiumVideoJob) -> dict:
 
 
 def apply_render(session, job: PremiumVideoJob) -> None:
+    from services.premium_video.cutaways import render_issue
+
+    issue = render_issue(job)
+    if issue:
+        raise RuntimeError(issue)
     plan = _load_plan(job)
     digital_human_news = str(plan.get("production_mode") or "narrated_cut") == "digital_human_news"
     render_spec = plan.get("render") if isinstance(plan.get("render"), dict) else {}
