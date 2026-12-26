@@ -12,7 +12,7 @@ from services.premium_video.director_reply import read_director_reply, session_l
 from services.premium_video.image_analysis import analyze_pack_images
 from services.premium_video.jobs import loaded_article_text, update_plan
 from services.premium_video.pkg_snapshot import pkg_native_temp_root
-from services.premium_video.reference import locked_line_error, outline, write_reference
+from services.premium_video.reference import effective_style, locked_line_error, outline, write_reference
 from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE, PRODUCTION_MODES, validate_plan, with_full_digital_presenter
 from services.premium_video.skills import (
     CATALOG,
@@ -504,7 +504,7 @@ def _turn_brief(job: PremiumVideoJob, phrase: str) -> str:
     if studio_note:
         lines.append(studio_note)
     pack = _load(getattr(job, "materials_json", None))
-    reference_note = outline(pack.get("reference"))
+    reference_note = outline(pack.get("reference"), effective_style(pack))
     if reference_note:
         lines.append(reference_note)
     lines.append("需要用户补录屏或配图时，非证据句可用原创卡片和 visual_need 简述需求，由用户采纳。")

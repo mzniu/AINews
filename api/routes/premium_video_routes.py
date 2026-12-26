@@ -19,7 +19,10 @@ from services.premium_video.jobs import (
     agree, is_standard_work, list_finished, open_or_create_with_status, production_mode_for_job,
     touch, update_materials,
 )
-from services.premium_video.reference import ReferenceChoice, snapshot
+from services.premium_video.reference import ReferenceChoice
+from services.premium_video.video_recipes import (
+    NewRecipe, RecipeChoice, RecipeSettings, list_recipes, resolve_reference, retire, save_recipe,
+)
 from services.premium_video.plan import DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE
 from services.premium_video.plan import validate_plan
 from services.premium_video.skills import run_production
@@ -68,7 +71,7 @@ def _reserve_turn(job_id: str):
 
 class CreateJob(BaseModel):
     article_id: str
-    reference: ReferenceChoice | None = None
+    reference: ReferenceChoice | RecipeChoice | None = None
     production_mode: Literal["narrated_cut", "digital_human_news"] = DEFAULT_PRODUCTION_MODE
 
 
@@ -200,7 +203,7 @@ def create_job(payload: CreateJob, db=Depends(get_db)):
     if article is None:
         raise HTTPException(status_code=404, detail="稿件不存在")
     try:
-        reference = snapshot(payload.reference) if payload.reference else None
+        reference = resolve_reference(db, payload.reference)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     job, created = open_or_create_with_status(db, article.id, payload.production_mode, reference=reference)
@@ -214,10 +217,47 @@ def create_job(payload: CreateJob, db=Depends(get_db)):
     }
 
 
-@router.put("/{job_id}/reference", dependencies=[Depends(_reserve_edit)])
-def set_reference(job_id: str, payload: ReferenceChoice, db=Depends(get_db)):
+@router.get("/video-recipes")
+def get_recipes(db=Depends(get_db)):
+    return {"items": list_recipes(db)}
+
+
+@router.post("/video-recipes")
+def post_recipe(payload: NewRecipe, db=Depends(get_db)):
     try:
-        reference = snapshot(payload)
+        if payload.work_id:
+            with busy(payload.work_id, director=False):
+                result = save_recipe(db, payload)
+                db.commit()
+                return result
+        return save_recipe(db, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.put("/video-recipes/{key}")
+def put_recipe(key: str, payload: RecipeSettings, db=Depends(get_db)):
+    try:
+        return save_recipe(db, payload, previous=key)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.delete("/video-recipes/{key}")
+def delete_recipe(key: str, db=Depends(get_db)):
+    try:
+        retire(db, key)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"ok": True}
+
+
+@router.put("/{job_id}/reference", dependencies=[Depends(_reserve_edit)])
+def set_reference(job_id: str, payload: ReferenceChoice | RecipeChoice, db=Depends(get_db)):
+    try:
+        reference = resolve_reference(db, payload)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return _change_reference(db, job_id, reference)
@@ -329,6 +369,8 @@ def _change_reference(db, job_id: str, reference: dict | None):
     pack = _load(job.materials_json)
     if reference:
         pack["reference"] = reference
+        if reference.get("video_style"):
+            pack.pop("video_style", None)
     else:
         pack.pop("reference", None)
     update_materials(job, pack)

@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from services.premium_video.materials import build_story_pack
-from services.premium_video.reference import locked_line_error
+from services.premium_video.reference import effective_style, locked_line_error
 from services.premium_video.plan import (
     DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE, PRODUCTION_MODES,
     validate_plan, with_full_digital_presenter,
@@ -190,6 +190,8 @@ def _selected_material_signature(plan: dict, materials: dict) -> str:
     }
     return _stable_signature({
         "cutaways": tracks,
+        "video_style": effective_style(materials),
+        "recipe_id": (materials.get("reference") or {}).get("recipe_id"),
         "cutaway_assets": [row for row in materials.get("cutaway_assets") or [] if row["id"] in asset_ids],
         "images": [
             {
