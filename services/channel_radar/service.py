@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from services.channel_radar.contracts import ProviderError
-from services.channel_radar.normalize import _canonical_channel_url, normalize_account, normalize_video
+from services.channel_radar.normalize import _canonical_channel_url, normalize_account, normalize_video, video_topics
 from services.channel_radar.providers.anydata import AnyDataProvider
 from services.channel_radar.providers.tikhub import TikHubProvider
 from services.channel_radar.secret_store import has_provider_api_key
@@ -745,7 +745,7 @@ def process_one_pending_run(session_factory) -> bool:
                 },
                 ensure_ascii=False,
             )
-        elif kind == "video_detail":
+        elif kind in {"video_detail", "video_download"}:
             observation_id = str(input_data.get("observation_id") or "")
             observation = db.query(ChannelRadarObservation).filter_by(id=observation_id).first()
             updated_fields: list[str] = []
@@ -785,6 +785,11 @@ def process_one_pending_run(session_factory) -> bool:
                 observation.field_availability_json = json.dumps(availability, ensure_ascii=False)
                 refs = _json_load(observation.source_refs_json, {})
                 refs["tikhub_detail_fetched_at"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+                for key in ("short_title", "description", "summary", "tags"):
+                    value = normalized["source_refs"].get(key)
+                    if value and refs.get(key) != value:
+                        refs[key] = value
+                        updated_fields.append(key)
                 if normalized.get("cover_url") and refs.get("tikhub_cover_url") != normalized["cover_url"]:
                     refs["tikhub_cover_url"] = normalized["cover_url"]
                     updated_fields.append("cover_url")
@@ -796,18 +801,7 @@ def process_one_pending_run(session_factory) -> bool:
                     "missing_detail_fields": missing_detail_fields,
                     "observation_found": observation is not None,
                     "provider_response_shape": page.response_shape,
-                },
-                ensure_ascii=False,
-            )
-        elif kind == "video_download":
-            run.result_summary_json = json.dumps(
-                {
-                    "observation_id": input_data.get("observation_id"),
-                    "file_id": (download_result or {}).get("file_id"),
-                    "title": (download_result or {}).get("title"),
-                    "file_size": (download_result or {}).get("file_size"),
-                    "filename": (download_result or {}).get("filename"),
-                    "provider_response_shape": page.response_shape,
+                    **(download_result or {}),
                 },
                 ensure_ascii=False,
             )
@@ -1085,7 +1079,7 @@ def run_detail(db: Session, run_id: str) -> dict[str, Any] | None:
                 "provider_id": row.provider_id,
                 "platform_video_id": row.platform_video_id,
                 "canonical_url": row.canonical_url,
-                "cover_url": _json_load(row.source_refs_json, {}).get("tikhub_cover_url"),
+                **_public_video_fields(row),
                 "platform_account_id": row.platform_account_id,
                 "account_name": row.account_name,
                 "title": row.title,
@@ -1094,11 +1088,6 @@ def run_detail(db: Session, run_id: str) -> dict[str, Any] | None:
                 "metrics": _json_load(row.metrics_json, {}),
                 "field_availability": _json_load(row.field_availability_json, {}),
                 "filter_flags": _json_load(row.filter_flags_json, {}),
-                "can_fetch_detail": bool(
-                    row.provider_id == "tikhub"
-                    and _json_load(row.source_refs_json, {}).get("tikhub_export_id")
-                ),
-                "detail_fetched_at": _json_load(row.source_refs_json, {}).get("tikhub_detail_fetched_at"),
                 "labels": {
                     label.label_type: {
                         "value": label.label_value,
@@ -1179,6 +1168,12 @@ def list_observations(
     return _serialize_observations(db, rows)
 
 
+def _json_field(db: Session, column, key: str):
+    if db.get_bind().dialect.name == "postgresql":
+        return cast(column, JSONB)[key].as_string()
+    return func.json_extract(column, "$." + key)
+
+
 def review_observations(
     db: Session, *, kind: str | None, provider_id: str | None, target_id: str | None,
     status: str | None, detail_status: str | None, q: str, date_field: str,
@@ -1190,9 +1185,7 @@ def review_observations(
     query = _observation_query(db, kind=kind, provider_id=provider_id, target_id=target_id, status=status)
 
     def json_field(column, key):
-        if db.get_bind().dialect.name == "postgresql":
-            return cast(column, JSONB)[key].as_string()
-        return func.json_extract(column, "$." + key)
+        return _json_field(db, column, key)
 
     def metric_value(key):
         return cast(json_field(obs.metrics_json, key), BigInteger)
@@ -1207,9 +1200,20 @@ def review_observations(
             available = (obs.provider_id == "tikhub") & export_id.isnot(None)
             query = query.filter(available if detail_status == "available" else ~available)
     if q:
-        query = query.filter(or_(*(field.icontains(q, autoescape=True) for field in (
+        fields = (
             obs.title, obs.account_name, obs.platform_video_id, obs.platform_account_id, ChannelRadarTarget.label,
-        ))))
+            *(json_field(obs.source_refs_json, key) for key in ("short_title", "description", "summary")),
+        )
+        # Compare decoded tag values, including Unicode escapes in stored JSON.
+        if db.get_bind().dialect.name == "postgresql":
+            tags = func.jsonb_array_elements_text(cast(obs.source_refs_json, JSONB)["tags"])
+        else:
+            tags = func.json_each(obs.source_refs_json, "$.tags")
+        topics = tags.table_valued("value")
+        query = query.filter(or_(
+            *(field.icontains(q, autoescape=True) for field in fields),
+            exists().select_from(topics).where(topics.c.value.icontains(q, autoescape=True)),
+        ))
     timestamp = obs.published_at if date_field == "published" else obs.observed_at
     if start:
         since = datetime.combine(start, time.min, BEIJING_TZ)
@@ -1257,7 +1261,55 @@ def review_observations(
     return {"items": _serialize_observations(db, rows), "total": total, "page": page, "limit": limit}
 
 
+def _public_video_fields(row: ChannelRadarObservation) -> dict[str, Any]:
+    refs = _json_load(row.source_refs_json, {})
+    return {
+        "cover_url": refs.get("tikhub_cover_url"),
+        "can_fetch_detail": bool(row.provider_id == "tikhub" and refs.get("tikhub_export_id")),
+        "detail_fetched_at": refs.get("tikhub_detail_fetched_at"),
+        "short_title": refs.get("short_title"),
+        "description": refs.get("description"),
+        "summary": refs.get("summary"),
+        "tags": video_topics(
+            refs.get("tags"), row.title, refs.get("description"), refs.get("summary"), refs.get("short_title")
+        ),
+    }
+
+
+def _review_downloads(db: Session, rows) -> dict[str, dict[str, Any]]:
+    """Resolve existing downloads in one query, including earlier samples of the same video."""
+    from services.wechat_channels_download.service import cached_download_link_for_source
+
+    videos = {row.id: row.platform_video_id for row, _, _ in rows if row.provider_id == "tikhub"}
+    if not videos:
+        return {}
+    obs, run = ChannelRadarObservation, ChannelRadarProbeRun
+    records = db.query(obs.id, obs.platform_video_id).join(
+        run, obs.id == _json_field(db, run.result_summary_json, "observation_id")
+    ).filter(
+        run.kind == "video_download", run.status == "succeeded", obs.provider_id == "tikhub",
+        or_(obs.id.in_(videos.keys()), obs.platform_video_id.in_({v for v in videos.values() if v})),
+    ).order_by(run.finished_at.desc())
+
+    def work_key(source_id, video_id):
+        return ("video", video_id) if video_id else ("observation", source_id)
+
+    by_video = {}
+    for source_id, video_id in records:
+        key = work_key(source_id, video_id)
+        if by_video.get(key, {}).get("download_url"):
+            continue
+        try:
+            link = cached_download_link_for_source(source_id)
+        except OSError:
+            logger.warning("Cannot read cached video for observation %s", source_id)
+            link = None
+        by_video[key] = link or {"cached": False}
+    return {oid: by_video[key] for oid, vid in videos.items() if (key := work_key(oid, vid)) in by_video}
+
+
 def _serialize_observations(db: Session, rows) -> list[dict[str, Any]]:
+    downloads = _review_downloads(db, rows)
     observation_ids = [row.id for row, _kind, _label in rows]
     target_ids = sorted({row.target_id for row, _kind, _label in rows if row.target_id})
     baseline_by_key: dict[tuple[str, str, str], ChannelRadarBaseline] = {}
@@ -1296,10 +1348,11 @@ def _serialize_observations(db: Session, rows) -> list[dict[str, Any]]:
                 "target_id": row.target_id,
                 "target_kind": target_kind,
                 "target_label": target_label or "已删除目标",
+                "download": downloads.get(row.id),
                 "provider_id": row.provider_id,
                 "platform_video_id": row.platform_video_id,
                 "canonical_url": row.canonical_url,
-                "cover_url": _json_load(row.source_refs_json, {}).get("tikhub_cover_url"),
+                **_public_video_fields(row),
                 "platform_account_id": row.platform_account_id,
                 "account_name": row.account_name,
                 "title": row.title,
@@ -1308,11 +1361,6 @@ def _serialize_observations(db: Session, rows) -> list[dict[str, Any]]:
                 "metrics": _json_load(row.metrics_json, {}),
                 "field_availability": _json_load(row.field_availability_json, {}),
                 "filter_flags": _json_load(row.filter_flags_json, {}),
-                "can_fetch_detail": bool(
-                    row.provider_id == "tikhub"
-                    and _json_load(row.source_refs_json, {}).get("tikhub_export_id")
-                ),
-                "detail_fetched_at": _json_load(row.source_refs_json, {}).get("tikhub_detail_fetched_at"),
                 "baseline": (
                     {
                         "id": baseline.id,

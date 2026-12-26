@@ -82,3 +82,38 @@ def test_review_filters_before_grouping_and_pagination(review_client):
     assert ids(metric="shares", minimum=0) == []
     assert review_client.get(URL, params={"start": "2026-12-26", "end": "2026-12-25"}).status_code == 400
     assert review_client.get(URL, params={"minimum": -1}).status_code == 422
+
+
+def test_review_searches_public_copy_and_topics_only(review_client):
+    db = review_client.app.dependency_overrides[channel_radar_routes.get_db]()
+    db.get(ChannelRadarObservation, "new").source_refs_json = json.dumps({
+        "short_title": "短标题", "description": "湖边散步", "summary": "夜游攻略",
+        "tags": ["旅行", "摄影"], "tikhub_export_id": "private-reference",
+    })
+    db.commit()
+    for keyword in ("短标题", "散步", "攻略", "摄影"):
+        result = review_client.get(URL, params={"q": keyword}).json()
+        assert [row["id"] for row in result["items"]] == ["new"]
+        assert "private-reference" not in str(result)
+    assert review_client.get(URL, params={"q": "private-reference"}).json()["total"] == 0
+
+
+def test_review_recovers_old_download_without_merging_missing_ids(review_client, monkeypatch):
+    from services.wechat_channels_download import service as files
+
+    db = review_client.app.dependency_overrides[channel_radar_routes.get_db]()
+    db.get(ChannelRadarObservation, "new").title = "历史标题 #杭州#西湖 #杭州"
+    for oid in ("old", "missing"):
+        db.add(ChannelRadarProbeRun(
+            id="run-" + oid, group_id=oid, provider_id="tikhub", kind="video_download",
+            status="succeeded", result_summary_json=json.dumps({"observation_id": oid}),
+        ))
+    db.commit()
+    link = {"cached": True, "download_url": "/api/wechat-channels/files/example"}
+    monkeypatch.setattr(files, "cached_download_link_for_source", lambda key: link if key == "old" else None)
+    items = {item["id"]: item for item in review_client.get(URL).json()["items"]}
+    assert items["new"]["download"] == link
+    assert items["new"]["tags"] == ["杭州", "西湖"]
+    assert items["other"]["download"] is None
+    assert items["missing"]["download"] == {"cached": False}
+    assert items["labelled"]["download"] is None

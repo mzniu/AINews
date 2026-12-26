@@ -221,6 +221,108 @@
             (busy ? '获取中…' : (item.detail_fetched_at ? '刷新详情' : '获取详情') + ' · 约 ' + price) + '</button>';
     }
 
+    function workTitle(item) {
+        return item.short_title || item.title || '标题未提供';
+    }
+
+    function workCopy(item) {
+        const seen = new Set([workTitle(item)]);
+        const lines = [];
+        for (const [label, value] of [['作品摘要', item.summary], ['作品简介', item.description], ['原文', item.title]]) {
+            if (!value || seen.has(value)) continue;
+            seen.add(value);
+            lines.push('<div><strong>' + label + '</strong><p>' + esc(value) + '</p></div>');
+        }
+        if (item.tags?.length) {
+            lines.push('<div class="review-topics" aria-label="作品话题">' +
+                item.tags.map(tag => '<span>#' + esc(tag) + '</span>').join('') + '</div>');
+        }
+        return lines.length ? '<div class="review-copy">' + lines.join('') + '</div>' : '';
+    }
+
+    function videoPreview(item) {
+        const file = item.download;
+        if (!file) return '';
+        const available = !!file.download_url;
+        return '<div class="review-preview">' +
+            '<video controls playsinline preload="none" aria-label="已下载视频" ' +
+            (available ? 'data-src="' + esc(file.download_url + '?preview=1') + '"' : 'hidden') + '></video>' +
+            '<div class="review-preview-info">' +
+            (available ? '<span>本地视频 · ' + formatBytes(file.file_size) + '</span>' +
+                '<button type="button" class="text-button" data-save-cached="' + esc(file.download_url) +
+                '" data-filename="' + esc(file.filename) + '">再次保存</button>' : '') +
+            '</div><div class="review-preview-fallback"' + (available ? ' hidden' : '') + '>' +
+            '<span role="status">缓存已过期或清理，可直接打开已保存的 MP4。</span> ' +
+            '<button type="button" class="text-button" data-pick-video>选择本地视频</button>' +
+            '<input type="file" hidden accept="video/mp4,.mp4" data-local-video>' +
+            '</div></div>';
+    }
+
+    function pausePreviews(except) {
+        $('observationList').querySelectorAll('video').forEach(video => {
+            if (video !== except && !video.paused) video.pause();
+        });
+    }
+
+    function releasePreviews() {
+        pausePreviews();
+        $('observationList').querySelectorAll('video[src^="blob:"]').forEach(video => URL.revokeObjectURL(video.src));
+    }
+
+    function bindPreviews() {
+        const list = $('observationList');
+        list.addEventListener('toggle', event => {
+            const row = event.target;
+            if (!row.matches('.review-row')) return;
+            const video = row.querySelector('video');
+            if (!video) return;
+            if (!row.open) video.pause();
+            else if (video.dataset.src && !video.src) {
+                video.preload = 'metadata';
+                video.src = video.dataset.src;
+            }
+        }, true);
+        list.addEventListener('play', event => pausePreviews(event.target), true);
+        list.addEventListener('error', event => {
+            const video = event.target;
+            if (!video.matches('.review-preview video')) return;
+            const area = video.closest('.review-preview');
+            video.hidden = true;
+            area.querySelector('.review-preview-info').replaceChildren();
+            const fallback = area.querySelector('.review-preview-fallback');
+            fallback.hidden = false;
+            fallback.querySelector('span').textContent = '无法播放，请刷新列表或选择本地 MP4。';
+        }, true);
+        list.addEventListener('change', event => {
+            const input = event.target;
+            if (!input.matches('[data-local-video]') || !input.files.length) return;
+            const area = input.closest('.review-preview');
+            const video = area.querySelector('video');
+            if (video.src.startsWith('blob:')) URL.revokeObjectURL(video.src);
+            const file = input.files[0];
+            video.src = URL.createObjectURL(file);
+            video.preload = 'metadata';
+            video.hidden = false;
+            area.querySelector('.review-preview-info').textContent = file.name + ' · ' + formatBytes(file.size);
+            area.querySelector('.review-preview-fallback span').textContent = '';
+            input.value = '';
+        });
+        list.addEventListener('click', async event => {
+            const pick = event.target.closest('[data-pick-video]');
+            if (pick) return pick.nextElementSibling.click();
+            const save = event.target.closest('[data-save-cached]');
+            if (!save) return;
+            save.disabled = true;
+            try {
+                await saveVideoToDownloads({ download_url: save.dataset.saveCached, filename: save.dataset.filename });
+            } catch (error) {
+                toast(errorText(error) + '，请刷新列表后重试', true);
+            } finally {
+                save.disabled = false;
+            }
+        });
+    }
+
     function observationDetails(item, price, quickFetch) {
         const baseline = item.baseline;
         const missing = Object.entries(item.field_availability || {}).filter(([, field]) => field?.state === 'missing');
@@ -234,20 +336,24 @@
         ].filter(Boolean);
         let actions = '';
         if (item.provider_id === 'tikhub') {
-            actions = item.can_fetch_detail
-                ? (quickFetch ? '' : detailButton(item, price)) +
-                    '<button class="btn btn-soft btn-sm" data-download-video="' + esc(item.id) + '" type="button">下载视频 · 约 ' + price + '</button>' +
-                    '<span class="small text-muted">下载会调用一次 TikHub 详情（计费），缓存有效期内重下免费</span>'
-                : '<span class="small text-muted">缺少详情引用，重新搜索后才能获取详情或下载视频。</span>';
+            if (item.can_fetch_detail && !quickFetch) actions += detailButton(item, price);
+            if (!item.download?.download_url) {
+                actions += item.can_fetch_detail
+                    ? '<button class="btn btn-soft btn-sm" data-download-video="' + esc(item.id) + '" type="button">下载视频 · 约 ' + price + '</button>' +
+                      '<span class="small text-muted">下载会调用一次 TikHub 详情（计费），缓存有效期内重下免费</span>'
+                    : '<span class="small text-muted">缺少详情引用，重新搜索后才能获取详情或下载视频。</span>';
+            }
         }
-        return '<div class="review-detail"><div class="observation-meta">' + notes.map(note => '<span>' + esc(note) + '</span>').join('') +
+        return '<div class="review-detail"><div class="review-content">' + videoPreview(item) +
+            '<div class="review-info">' + workCopy(item) +
+            '<div class="observation-meta">' + notes.map(note => '<span>' + esc(note) + '</span>').join('') +
             (item.canonical_url ? '<a class="text-button" href="' + esc(item.canonical_url) + '" target="_blank" rel="noopener noreferrer">平台作品页 ↗</a>' : '') + '</div>' +
             (baseline ? '<div class="observation-field-note">微信客户端基准 · ' + Object.entries(baseline.metrics || {}).map(([key, value]) =>
                 esc(METRICS[key] || key) + ' ' + (value == null ? '未记录' : Number(value).toLocaleString('zh-CN'))).join(' · ') + '</div>' : '') +
             (excluded.length ? '<div class="observation-field-note">命中排除词 · ' + esc(excluded.join('、')) + '</div>' : '') +
             (missing.length ? '<div class="observation-field-note">未提供字段 · ' + missing.map(([key, field]) =>
                 esc(fields[key] || key) + (field.reason && field.reason !== 'not_returned' ? '（' + esc(field.reason) + '）' : '')).join('、') + '</div>' : '') +
-            (actions ? '<div class="observation-detail-actions">' + actions + '</div>' : '') + renderLabels(item) + '</div>';
+            (actions ? '<div class="observation-detail-actions">' + actions + '</div>' : '') + '</div></div>' + renderLabels(item) + '</div>';
     }
 
     function observationRow(item, open) {
@@ -269,17 +375,19 @@
         return '<details class="review-row" data-observation-id="' + esc(item.id) + '"' + (open ? ' open' : '') + '>' +
             '<summary>' +
                 '<span class="review-work">' + cover + '<span class="observation-heading">' +
-                    '<span class="observation-title" title="' + esc(item.title) + '">' + esc(item.title || '标题未提供') + '</span>' +
+                    '<span class="observation-title" title="' + esc(item.title) + '">' + esc(workTitle(item)) + '</span>' +
                     '<span class="observation-meta">' + meta.filter(Boolean).map(text => '<span>' + esc(text) + '</span>').join('') + '</span>' +
                 '</span></span>' +
                 '<span class="review-metrics">' + metrics + '</span>' +
                 '<span class="review-status">' + status(reviewed ? '已复核' : '待复核', reviewed ? 'good' : 'warn') +
+                (item.download?.download_url ? '<span>已下载</span>' : '') +
                 (state.activePanel === 'fetched' || quickFetch ? '' : '<span>' + (fetched ? '已获取详情' : item.can_fetch_detail ? '可获取详情' : '暂不可获取') + '</span>') +
                 '</span><span class="review-toggle"><span>' + (reviewed ? '查看' : '复核') + '</span></span>' +
             '</summary>' + observationDetails(item, price, quickFetch) + '</details>';
     }
 
     function renderObservations(items) {
+        releasePreviews();
         const list = $('observationList');
         if (!items.length) {
             list.innerHTML = '<div class="empty-cell">' + (state.activePanel === 'fetched'
@@ -312,6 +420,7 @@
     }
 
     function openReview(reset = false) {
+        releasePreviews();
         const view = reviews[state.activePanel];
         const fetched = state.activePanel === 'fetched';
         const form = $('reviewFilters');
@@ -352,7 +461,9 @@
     async function loadObservations(quiet = false) {
         const view = reviews[state.activePanel];
         if (!view) return;
-        if (quiet && ($('observationList').contains(document.activeElement) || $('reviewPanel').ariaBusy === 'true')) return;
+        const interacting = () => $('observationList').contains(document.activeElement) ||
+            $('observationList').querySelector('details[open] video[src]');
+        if (quiet && (interacting() || $('reviewPanel').ariaBusy === 'true')) return;
         const request = ++reviewRequest;
         const form = $('reviewFilters');
         const params = new URLSearchParams();
@@ -364,6 +475,7 @@
         if (!form.checkValidity() || (f.start.value && f.end.value && f.start.value > f.end.value)) {
             $('reviewPanel').ariaBusy = 'false';
             $('reviewTotal').textContent = f.minimum.validity.valid ? '请检查起止日期' : '指标下限须为非负整数';
+            releasePreviews();
             $('observationList').replaceChildren();
             $('reviewPages').hidden = true;
             return;
@@ -377,7 +489,7 @@
         try {
             const data = await api('/api/channel-radar/pilot/observations/review?' + params);
             if (request !== reviewRequest) return;
-            if (quiet && $('observationList').contains(document.activeElement)) return;
+            if (quiet && interacting()) return;
             view.page = data.page;
             const pages = Math.ceil(data.total / data.limit);
             $('reviewTotal').textContent = '共 ' + data.total.toLocaleString('zh-CN') + ' 组作品';
@@ -389,6 +501,7 @@
         } catch (error) {
             if (request !== reviewRequest || quiet) return;
             $('reviewTotal').textContent = '查询失败';
+            releasePreviews();
             $('reviewPages').hidden = true;
             $('observationList').innerHTML = '<div class="empty-cell">' + esc(errorText(error)) +
                 ' <button type="button" class="text-button" data-retry-review>重试</button></div>';
@@ -398,6 +511,7 @@
     }
 
     function bindReview() {
+        bindPreviews();
         const form = $('reviewFilters');
         const f = form.elements;
         for (const [key, title] of Object.entries(METRICS)) f.metric.add(new Option(title, key));
@@ -902,6 +1016,7 @@
         try {
             var queued = await api('/api/channel-radar/pilot/observations/' + encodeURIComponent(observationId) + '/download', { method: 'POST' });
             if (queued.cached && queued.download) {
+                await loadObservations();
                 await saveVideoToDownloads(queued.download);
                 return;
             }
@@ -920,6 +1035,7 @@
                 }
             }
             if (detail && detail.status === 'succeeded' && detail.summary && detail.summary.download_url) {
+                await loadObservations();
                 await saveVideoToDownloads(detail.summary);
             } else if (detail && (detail.status === 'pending' || detail.status === 'running')) {
                 setDownloadProgress('任务仍在后台运行，视频尚未保存到下载文件夹。', null, '', '稍后可在运行记录中重试下载');
@@ -953,6 +1069,7 @@
         reviewRequest++;
         const previous = reviews[state.activePanel];
         if (previous) {
+            pausePreviews();
             previous.filters = Object.fromEntries(new FormData($('reviewFilters')));
             previous.advanced = !$('reviewAdvanced').hidden;
         }
@@ -1093,6 +1210,7 @@
             if (event.origin !== window.location.origin || event.source !== window.parent) return;
             if (!event.data || event.data.type !== 'ainews-tab-visibility') return;
             state.shellActive = Boolean(event.data.active);
+            if (!state.shellActive) pausePreviews();
             if (!state.shellActive && state.pollTimer) {
                 clearInterval(state.pollTimer);
                 state.pollTimer = null;

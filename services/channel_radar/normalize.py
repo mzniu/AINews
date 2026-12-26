@@ -5,6 +5,7 @@ import html
 import json
 import re
 from datetime import datetime, timezone
+from itertools import chain
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -134,6 +135,57 @@ def _tencent_image_url(value: Any) -> str | None:
     return urlunsplit(("https", parsed.netloc, parsed.path[:1800], parsed.query[:1800], ""))[:4096]
 
 
+def video_topics(tags: list[str] | None, *texts: str | None) -> list[str]:
+    """Keep the provider's order, then add unique hashtags from the copy."""
+    result: dict[str, str] = {}
+    hashtags = (
+        match.group(1)
+        for text in texts if isinstance(text, str)
+        for match in re.finditer(r"[#＃]([\w·-]+)", text)
+    )
+    for tag in chain(tags if isinstance(tags, list) else [], hashtags):
+        if not isinstance(tag, str):
+            continue
+        tag = tag.strip().strip("#＃").strip()
+        if tag and len(tag) <= 80 and "://" not in tag:
+            result.setdefault(tag.casefold(), tag)
+            if len(result) == 32:
+                break
+    return list(result.values())
+
+
+def _video_copy(item: dict[str, Any], obj: dict[str, Any]) -> dict[str, Any]:
+    """Allowlist public text. Never stringify nested provider objects or media."""
+    def text(*keys: str) -> str | None:
+        for row in (item, obj):
+            for key in keys:
+                value = row.get(key)
+                if isinstance(value, str) and (clean := _text(value, 4000)):
+                    return clean
+        return None
+
+    tags = []
+    for row in (item, obj):
+        for key in ("tags", "topics", "hashtags", "hashTags", "tagList", "tag_list", "topicList", "topic_list"):
+            values = row.get(key)
+            if isinstance(values, str):
+                values = re.split(r"[,，、;；#＃]", values)
+            if not isinstance(values, list):
+                continue
+            for value in values[:64]:
+                if isinstance(value, dict):
+                    value = _first(value, "name", "title", "text", "tag_name", "tagName", "topic_name", "topicName")
+                if isinstance(value, str) and (tag := _text(value, 81)):
+                    tags.append(tag)
+    fields = {
+        "short_title": text("short_title", "shortTitle"),
+        "description": text("description", "desc", "content", "text"),
+        "summary": text("summary", "abstract"),
+        "tags": video_topics(tags),
+    }
+    return {key: value for key, value in fields.items() if value}
+
+
 def normalize_video(
     item: dict[str, Any], *, provider_id: str, unavailable_fields: dict[str, str] | None = None
 ) -> dict[str, Any]:
@@ -196,7 +248,10 @@ def normalize_video(
             if value is not None
             else {"state": "missing", "reason": unavailable_reason or "not_returned"}
         )
+    object_desc = _nested(item, "object_desc", "objectDesc")
+    copy = _video_copy(item, object_desc)
     title = _text(_first(item, "title", "text", "desc", "description", "content"), 2000)
+    title = title or copy.get("short_title") or copy.get("description")
     published_at = _datetime(
         _first(
             item,
@@ -240,7 +295,6 @@ def normalize_video(
         else {"state": "missing", "reason": "not_returned_or_unsafe_url"}
     )
     media = _nested(item, "media")
-    object_desc = _nested(item, "object_desc", "objectDesc")
     if not media:
         media_list = _first(object_desc, "media")
         if isinstance(media_list, list) and media_list and isinstance(media_list[0], dict):
@@ -271,7 +325,8 @@ def normalize_video(
             "tikhub_export_id": str(export_id)[:1024] if export_id is not None else None,
             "tikhub_feed_nonce_id": str(feed_nonce_id)[:512] if feed_nonce_id is not None else None,
             "tikhub_cover_url": cover_url,
-        } if provider_id == "tikhub" else {},
+            **copy,
+        } if provider_id == "tikhub" else copy,
     }
 
 

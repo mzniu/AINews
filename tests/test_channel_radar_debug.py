@@ -295,6 +295,10 @@ def test_detail_run_merges_metadata_and_metrics_into_existing_observation(monkey
                     "id": "14941130915890399732",
                     "username": "v2_detail@finder",
                     "nickname": "detail author",
+                    "short_title": "西湖夜景",
+                    "description": "沿湖漫步 #杭州＃夜景 #AI",
+                    "tags": [{"name": "杭州", "extra": "transient"}, "ai", {"media": "transient"}],
+                    "objectDesc": {"summary": "湖畔夜游", "topicList": [{"topicName": "旅行"}]},
                     "create_time": 1_700_000_100,
                     "like_count": 12,
                     "comment_count": 3,
@@ -383,6 +387,13 @@ def test_detail_run_merges_metadata_and_metrics_into_existing_observation(monkey
         result = run_detail(db, run_id)
         assert result["status"] == "succeeded"
         assert "metrics.likes" in result["summary"]["updated_fields"]
+        assert "description" in result["summary"]["updated_fields"]
+        fields = radar_service._public_video_fields(observation)
+        assert fields["short_title"] == "西湖夜景"
+        assert fields["description"] == "沿湖漫步 #杭州＃夜景 #AI"
+        assert fields["summary"] == "湖畔夜游"
+        assert fields["tags"] == ["杭州", "ai", "旅行", "夜景"]
+        assert "transient" not in observation.source_refs_json
 
 
 def test_video_download_run_fetches_fresh_detail_and_returns_signed_file_link(

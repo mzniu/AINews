@@ -6,7 +6,7 @@
     <title>AINews · 视频号雷达试点</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
-    <link rel="stylesheet" href="/static/css/channel_radar_pilot.css?v=20261226-review">
+    <link rel="stylesheet" href="/static/css/channel_radar_pilot.css?v=20261226-media">
     <script src="/static/js/shared/datetime.js?v=20260813f"></script>
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20261219a" defer></script>
@@ -114,7 +114,7 @@
                 </div>
                 <form id="reviewFilters" role="search" aria-label="筛选作品">
                     <div class="review-primary">
-                        <input class="form-control" name="q" type="search" maxlength="200" aria-label="搜索作品" placeholder="搜索标题、账号、目标或 ID">
+                        <input class="form-control" name="q" type="search" maxlength="200" aria-label="搜索作品" placeholder="搜索标题、简介、话题、账号或 ID">
                         <select id="reviewStateFilter" name="review_status" class="form-control" aria-label="复核状态"><option value="">全部复核状态</option><option value="unreviewed">待复核</option><option value="reviewed">已复核</option></select>
                         <select id="reviewDetailFilter" name="detail_status" class="form-control" aria-label="详情状态"><option value="">全部详情状态</option><option value="unfetched">未获取详情</option><option value="available">可获取详情</option><option value="unavailable">暂不可获取</option><option value="fetched">已获取详情</option></select>
                         <select name="sort" class="form-control" aria-label="作品排序"><option value="observed">最新观测</option><option value="published">最新发布</option><option value="fetched">最近获取详情</option><option value="likes">点赞最多</option><option value="comments">评论最多</option><option value="shares">转发最多</option><option value="favorites">收藏最多</option><option value="views">播放最多</option></select>
@@ -259,6 +259,6 @@
         <div id="downloadProgressMessage" class="channel-radar-download-progress-message"></div>
         <div id="downloadProgressPath" class="channel-radar-download-progress-path" hidden></div>
     </section>
-    <script src="/static/js/channel_radar_pilot.js?v=20261226-review"></script>
+    <script src="/static/js/channel_radar_pilot.js?v=20261226-media"></script>
 </body>
 </html>

@@ -20,6 +20,7 @@ from services.wechat_channels_download import service as download_service
 from services.wechat_channels_download.settings import KEYSTREAM_SIZE
 from src.db.engine import Base
 from src.db.models.channel_radar import (
+    ChannelRadarBaseline,
     ChannelRadarLabel,
     ChannelRadarObservation,
     ChannelRadarProbeRun,
@@ -74,6 +75,7 @@ def _session_factory():
     Base.metadata.create_all(
         engine,
         tables=[
+            ChannelRadarBaseline.__table__,
             ChannelRadarTarget.__table__,
             ChannelRadarProbeRun.__table__,
             ChannelRadarObservation.__table__,
@@ -116,6 +118,8 @@ def _patch_provider(monkeypatch, downloaded: list[str], seen_keys: list[str]):
                     {
                         "id": "14941130915890399732",
                         "title": TITLE,
+                        "description": "视频简介 #城市 #风景",
+                        "read_count": 987,
                         "media": {
                             "full_url": f"https://finder.video.qq.com/123/media.mp4?token={MEDIA_TOKEN}",
                             "decode_key": DECODE_KEY,
@@ -218,6 +222,21 @@ def test_radar_download_end_to_end_serves_decrypted_file_and_hits_cache(monkeypa
         assert served.status_code == 200
         assert served.headers["content-type"] == "video/mp4"
         assert served.content == plain
+        assert "attachment" in served.headers["content-disposition"]
+
+        review_url = "/api/channel-radar/pilot/observations/review"
+        review = client.get(review_url, params={"detail_status": "fetched", "q": "风景"}).json()
+        assert review["total"] == 1
+        work = review["items"][0]
+        assert work["description"] == "视频简介 #城市 #风景"
+        assert work["tags"] == ["城市", "风景"]
+        assert work["metrics"]["views"] == 987
+        assert work["download"]["cached"] and work["download"]["file_size"] == len(plain)
+        preview = client.get(work["download"]["download_url"] + "?preview=1", headers={"Range": "bytes=1-7"})
+        assert preview.status_code == 206
+        assert preview.content == plain[1:8]
+        assert preview.headers["content-disposition"].startswith("inline")
+        assert MEDIA_TOKEN not in str(work) and DECODE_KEY not in str(work)
 
         # Second click reuses the cache: no TikHub call, no new run, same bytes.
         again = client.post(f"/api/channel-radar/pilot/observations/{observation_id}/download")

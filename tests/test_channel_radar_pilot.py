@@ -155,7 +155,7 @@ def test_channel_radar_page_route_serves_the_key_settings_ui() -> None:
     response = TestClient(app).get("/channel-radar")
     assert response.status_code == 200
     assert 'id="settingsOpenBtn"' in response.text
-    assert "channel_radar_pilot.js?v=20261226-review" in response.text
+    assert "channel_radar_pilot.js?v=20261226-media" in response.text
     assert 'data-panel="fetched"' in response.text
     assert 'id="reviewFilters"' in response.text
     assert 'id="downloadProgress"' in response.text

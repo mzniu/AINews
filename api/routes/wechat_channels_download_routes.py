@@ -86,7 +86,7 @@ async def resolve_wechat_channels_video(
 
 
 @router.get("/files/{token}")
-async def download_wechat_channels_file(token: str):
+async def download_wechat_channels_file(token: str, preview: bool = False):
     """通过 resolve 接口返回的 token 下载 MP4（无需 API Key，链接带签名与过期时间）。"""
     try:
         parsed = DownloadToken.decode(token)
@@ -105,4 +105,5 @@ async def download_wechat_channels_file(token: str):
         path=video_path,
         media_type="video/mp4",
         filename=filename,
+        content_disposition_type="inline" if preview else "attachment",
     )
