@@ -176,6 +176,40 @@ def test_local_import_is_local_only_and_select_reference(browser, studio, monkey
     page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
 
 
+def test_narration_duration_and_audio_follow_the_selected_part(browser, production, monkeypatch, tmp_path):
+    import subprocess
+
+    from services.premium_video import narration
+    from src.utils.ffmpeg_bin import resolve_ffmpeg_exe
+    from tests.test_video_remake_production import run
+
+    page, address = browser
+    client, _, url, _ = production
+    for seconds in (2, 3):
+        subprocess.run([resolve_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i",
+                        f"sine=frequency=550:duration={seconds}", str(tmp_path / f"{seconds}.mp3")], check=True)
+
+    def speak(text, voice):
+        seconds = 2 if text.startswith("开场") else 3
+        return {"audio_path": str(tmp_path / f"{seconds}.mp3"), "duration": seconds}
+
+    monkeypatch.setattr(narration, "production_backends",
+                        lambda rate: {"preset_tts": speak, "clone_tts": None, "transcribe": None})
+    run(client, url, "narrate")
+    page.goto(address + "?work=" + url.split("/")[-1])
+    for part, seconds in enumerate((2, 3)):
+        if part:
+            page.locator(f'[data-part="{part}"]').click()
+        page.wait_for_function("document.querySelector('#rm-listen')?.duration > 0")
+        audio = page.locator("#rm-listen")
+        assert audio.evaluate("e => e.duration") == pytest.approx(seconds, abs=.1)
+        assert audio.evaluate("e => e.paused")
+        audio.evaluate("e => e.play()")
+        assert not audio.evaluate("e => e.paused")
+    page.locator("#rm-text").fill("修改口播后请重新试听")
+    assert not page.locator("#rm-listen").count()
+
+
 def test_preview_and_explicit_export(browser, production):
     page, address = browser
     client, _, url, calls = production

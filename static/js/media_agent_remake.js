@@ -451,7 +451,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
                 ${btn('copy', '填入完整句', disabled(locked('text')))}</details>` : ''}
             <label class="rm-col">新版口播<textarea id="rm-text" maxlength="2000" rows="3" placeholder="用自己的话讲这一段" ${locked('text') ? 'readonly' : ''}>${esc(line.text)}</textarea></label>
             <label class="rm-col">依据或补充资料<input id="rm-note" value="${esc(line.source_note)}" maxlength="3000" placeholder="例如原始报告中的数值和出处" ${disabled(locked('text'))}></label>
-            ${state.audio_ready && !dirty ? `<audio id="rm-listen" controls preload="none" aria-label="本段配音" src="${endpoint}/lines/${enc(line.id)}/audio?v=${state.version}"></audio>` : ''}
+            ${state.audio_ready && !dirty ? `<audio id="rm-listen" controls preload="metadata" aria-label="本段配音" src="${endpoint}/lines/${enc(line.id)}/audio?v=${state.version}"></audio>` : ''}
             ${issues(line).map(item => `<div class="rm-warning">${esc(item.message)}</div>`).join('')}
             ${readOnly ? '' : `<div class="rm-row">${Object.entries(locks).map(([key, label]) =>
                 btn('lock', label, `data-key="${key}" ${selected(locked(key))}`)).join('')}</div>
