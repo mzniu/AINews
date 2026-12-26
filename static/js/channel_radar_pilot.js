@@ -15,7 +15,7 @@
     }
     function time(value) {
         if (!value) return '—';
-        if (window.DateTimeUtil && typeof window.DateTimeUtil.formatBeijing === 'function') return window.DateTimeUtil.formatBeijing(value);
+        if (window.formatBeijingDateTime) return window.formatBeijingDateTime(value, { second: false });
         var d = new Date(value);
         return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
     }
@@ -29,6 +29,15 @@
         if (message) state.statusTimer = setTimeout(function () { bar.className = 'channel-radar-live-status'; }, 3600);
     }
     function pageMessage(message) { $('pageStatus').textContent = message || ''; }
+    function errorText(error, fallback) {
+        if (error && typeof error.message === 'string' && error.message) return error.message;
+        if (typeof error === 'string' && error) return error;
+        try {
+            var text = String(error);
+            if (text && text !== '[object Object]' && text !== 'undefined') return text;
+        } catch (ignored) {}
+        return fallback || '未知错误';
+    }
     async function api(path, options) {
         var response = await fetch(path, options);
         var data = await response.json().catch(function () { return {}; });
@@ -116,9 +125,10 @@
         if (!select) return;
         var current = select.value;
         select.innerHTML = '<option value="">所有目标</option>' + state.targets.map(function (target) {
-            return '<option value="' + esc(target.id) + '"' + (current === target.id ? ' selected' : '') + '>' +
+            return '<option value="' + esc(target.id) + '">' +
                 esc((KINDS[target.kind] || target.kind) + ' · ' + target.label) + '</option>';
         }).join('');
+        if (state.targets.some(target => target.id === current)) select.value = current;
     }
     function renderTargets() {
         var kind = $('targetKindFilter').value;
@@ -178,94 +188,259 @@
                 '<td>' + runAction + '</td></tr>';
         }).join('');
     }
-    function renderLabels(type, title, options, current) {
-        return '<label><span class="field-label">' + esc(title) + '</span><select class="form-control" data-label-type="' + esc(type) + '">' +
-            '<option value="">未标注</option>' + options.map(function (o) {
-                return '<option value="' + esc(o[0]) + '"' + (current === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
-            }).join('') + '</select></label>';
+    const labelOptions = {
+        account_match: ['账号身份', { matched: '匹配', not_matched: '不匹配', uncertain: '无法判断' }],
+        relevance: ['关键词相关性', { relevant: '相关', irrelevant: '不相关', uncertain: '无法判断' }],
+        candidate_viral: ['候选热度', { above_baseline: '达到账号基线', below_baseline: '未达到', insufficient_evidence: '证据不足' }]
+    };
+    const reviews = { review: { page: 1 }, fetched: { page: 1 } };
+    const drafts = new Map();
+    const fetching = new Set();
+    let reviewRequest = 0;
+    let searchTimer;
+
+    function renderLabels(item) {
+        const labels = item.labels || {};
+        const draft = drafts.get(item.id);
+        const reason = draft ? draft.reason : (Object.values(labels).find(label => label.reason)?.reason || '');
+        return '<div class="observation-labels">' + Object.entries(labelOptions).map(([type, [title, options]]) => {
+            const current = draft ? draft[type] : labels[type]?.value;
+            return '<label><span class="field-label">' + title + '</span><select class="form-control" data-label-type="' + type + '">' +
+                '<option value="">未标注</option>' + Object.entries(options).map(([value, text]) =>
+                    '<option value="' + value + '"' + (value === current ? ' selected' : '') + '>' + text + '</option>'
+                ).join('') + '</select></label>';
+        }).join('') +
+            '<label><span class="field-label">复核说明</span><input class="form-control" data-label-reason type="text" maxlength="500" value="' +
+            esc(reason) + '" placeholder="选填"></label><button class="btn btn-primary btn-sm" data-save-labels="' + esc(item.id) + '" type="button">保存标注</button></div>';
     }
+
+    function detailButton(item, price) {
+        const busy = fetching.has(item.id);
+        return '<button class="btn btn-soft btn-sm" data-fetch-detail="' + esc(item.id) + '" type="button"' +
+            (busy ? ' disabled' : '') + '>' +
+            (busy ? '获取中…' : (item.detail_fetched_at ? '刷新详情' : '获取详情') + ' · 约 ' + price) + '</button>';
+    }
+
+    function observationDetails(item, price, quickFetch) {
+        const baseline = item.baseline;
+        const missing = Object.entries(item.field_availability || {}).filter(([, field]) => field?.state === 'missing');
+        const fields = { ...METRICS, title: '标题', published_at: '发布时间', platform_account_id: '账号 ID', platform_video_id: '作品 ID', account_name: '账号', canonical_url: '作品链接' };
+        const excluded = item.filter_flags?.excluded_terms_hit || [];
+        const notes = [
+            '发布 ' + time(item.published_at), '观测 ' + time(item.observed_at),
+            item.detail_fetched_at && '获取详情 ' + time(item.detail_fetched_at),
+            item.platform_video_id && '作品 ID ' + item.platform_video_id,
+            item.platform_account_id && '账号 ID ' + item.platform_account_id
+        ].filter(Boolean);
+        let actions = '';
+        if (item.provider_id === 'tikhub') {
+            actions = item.can_fetch_detail
+                ? (quickFetch ? '' : detailButton(item, price)) +
+                    '<button class="btn btn-soft btn-sm" data-download-video="' + esc(item.id) + '" type="button">下载视频 · 约 ' + price + '</button>' +
+                    '<span class="small text-muted">下载会调用一次 TikHub 详情（计费），缓存有效期内重下免费</span>'
+                : '<span class="small text-muted">缺少详情引用，重新搜索后才能获取详情或下载视频。</span>';
+        }
+        return '<div class="review-detail"><div class="observation-meta">' + notes.map(note => '<span>' + esc(note) + '</span>').join('') +
+            (item.canonical_url ? '<a class="text-button" href="' + esc(item.canonical_url) + '" target="_blank" rel="noopener noreferrer">平台作品页 ↗</a>' : '') + '</div>' +
+            (baseline ? '<div class="observation-field-note">微信客户端基准 · ' + Object.entries(baseline.metrics || {}).map(([key, value]) =>
+                esc(METRICS[key] || key) + ' ' + (value == null ? '未记录' : Number(value).toLocaleString('zh-CN'))).join(' · ') + '</div>' : '') +
+            (excluded.length ? '<div class="observation-field-note">命中排除词 · ' + esc(excluded.join('、')) + '</div>' : '') +
+            (missing.length ? '<div class="observation-field-note">未提供字段 · ' + missing.map(([key, field]) =>
+                esc(fields[key] || key) + (field.reason && field.reason !== 'not_returned' ? '（' + esc(field.reason) + '）' : '')).join('、') + '</div>' : '') +
+            (actions ? '<div class="observation-detail-actions">' + actions + '</div>' : '') + renderLabels(item) + '</div>';
+    }
+
+    function observationRow(item, open) {
+        const reviewed = Object.keys(item.labels || {}).length > 0;
+        const fetched = item.detail_fetched_at;
+        const meta = [item.account_name, item.target_label, PROVIDERS[item.provider_id] || item.provider_id,
+            state.activePanel === 'fetched' ? '获取 ' + time(fetched) : '观测 ' + time(item.observed_at)];
+        const cover = item.cover_url
+            ? '<img class="observation-cover" src="' + esc(item.cover_url) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true">'
+            : '';
+        const price = money(state.providers.find(p => p.id === 'tikhub')?.estimated_unit_cost_usd || 0.01);
+        const hasMetrics = Object.keys(METRICS).some(key => item.metrics?.[key] != null);
+        const quickFetch = !hasMetrics && !fetched && item.can_fetch_detail;
+        const metrics = hasMetrics ? Object.entries(METRICS).map(([key, title]) => {
+            const value = item.metrics?.[key];
+            return '<span class="review-number"><span>' + title + '</span><b>' +
+                (value == null ? '—' : Number(value).toLocaleString('zh-CN')) + '</b></span>';
+        }).join('') : '<span class="review-no-metrics">' + (quickFetch ? detailButton(item, price) : '暂无互动数据') + '</span>';
+        return '<details class="review-row" data-observation-id="' + esc(item.id) + '"' + (open ? ' open' : '') + '>' +
+            '<summary>' +
+                '<span class="review-work">' + cover + '<span class="observation-heading">' +
+                    '<span class="observation-title" title="' + esc(item.title) + '">' + esc(item.title || '标题未提供') + '</span>' +
+                    '<span class="observation-meta">' + meta.filter(Boolean).map(text => '<span>' + esc(text) + '</span>').join('') + '</span>' +
+                '</span></span>' +
+                '<span class="review-metrics">' + metrics + '</span>' +
+                '<span class="review-status">' + status(reviewed ? '已复核' : '待复核', reviewed ? 'good' : 'warn') +
+                (state.activePanel === 'fetched' || quickFetch ? '' : '<span>' + (fetched ? '已获取详情' : item.can_fetch_detail ? '可获取详情' : '暂不可获取') + '</span>') +
+                '</span><span class="review-toggle"><span>' + (reviewed ? '查看' : '复核') + '</span></span>' +
+            '</summary>' + observationDetails(item, price, quickFetch) + '</details>';
+    }
+
     function renderObservations(items) {
+        const list = $('observationList');
         if (!items.length) {
-            $('observationList').innerHTML = '<div class="empty-cell">当前筛选条件下没有作品记录。先运行采样，再回来复核结果。</div>';
+            list.innerHTML = '<div class="empty-cell">' + (state.activePanel === 'fetched'
+                ? '没有符合条件的已获取作品。可在“结果复核”中展开作品并获取详情。'
+                : '没有符合条件的作品。请调整筛选条件，或在“监控目标”中执行采样。') + '</div>';
             return;
         }
-        var grouped = [];
-        var stableGroups = new Map();
-        items.forEach(function (item) {
-            if (!item.platform_video_id) {
-                grouped.push({ items: [item], comparable: false });
-                return;
-            }
-            var key = String(item.target_id || '') + '|' + String(item.platform_video_id);
-            var group = stableGroups.get(key);
-            if (!group) {
-                group = { items: [], providers: new Set(), comparable: true };
-                stableGroups.set(key, group);
-                grouped.push(group);
-            }
-            if (!group.providers.has(item.provider_id)) {
-                group.items.push(item);
-                group.providers.add(item.provider_id);
-            }
-        });
-        $('observationList').innerHTML = grouped.map(function (group) {
-            var cards = group.items.map(function (item) {
-            var metrics = item.metrics || {};
-            var labels = item.labels || {};
-            var missing = Object.entries(item.field_availability || {}).filter(function (e) { return e[1] && e[1].state === 'missing'; });
-            var missingText = missing.map(function (e) {
-                return (METRICS[e[0]] || ({ title: '标题', published_at: '发布时间', platform_account_id: '账号 ID', platform_video_id: '作品 ID' })[e[0]] || e[0]) + '：' + (e[1].reason || '未提供');
-            }).join('；');
-            var excluded = (item.filter_flags && item.filter_flags.excluded_terms_hit) || [];
-            var baseline = item.baseline || {};
-            var detailProvider = state.providers.find(function (provider) { return provider.id === 'tikhub'; });
-            var detailEstimate = Number(detailProvider && detailProvider.estimated_unit_cost_usd || 0.01);
-            var detailButton = item.provider_id !== 'tikhub' ? '' : (item.can_fetch_detail
-                ? '<button class="btn btn-soft btn-sm" data-fetch-detail="' + esc(item.id) + '" type="button">' +
-                    (item.detail_fetched_at ? '刷新详情' : '获取详情') + ' · 约 $' + detailEstimate.toFixed(3) + '</button>'
-                : '<button class="btn btn-soft btn-sm" type="button" disabled title="请重新搜索结果以获取 exportId">缺少详情引用</button>');
-            var downloadButton = item.provider_id !== 'tikhub' ? '' : (item.can_fetch_detail
-                ? '<button class="btn btn-primary btn-sm" data-download-video="' + esc(item.id) + '" type="button">下载视频 · 约 $' + detailEstimate.toFixed(3) + '</button>'
-                : '<button class="btn btn-soft btn-sm" type="button" disabled title="请重新搜索结果以获取 exportId">缺少下载引用</button>');
-            return '<article class="channel-radar-observation-card" data-observation-id="' + esc(item.id) + '">' +
-                '<div class="observation-card-head">' + (item.cover_url ? '<img class="observation-cover" src="' + esc(item.cover_url) + '" alt="' + esc(item.title || '视频封面') + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true">' : '') + '<div class="observation-heading"><h3 class="observation-title">' + esc(item.title || '标题未提供') + '</h3><div class="observation-meta">' +
-                '<span>' + esc(item.target_label || '目标已删除') + '</span><span>' + esc(item.account_name || '账号名称未提供') + '</span>' +
-                '<span>' + esc(PROVIDERS[item.provider_id] || item.provider_id) + '</span><span>发布 ' + esc(time(item.published_at)) +
-                '</span><span>观测 ' + esc(time(item.observed_at)) + '</span>' + (item.canonical_url ? '<a href="' + esc(item.canonical_url) + '" target="_blank" rel="noopener noreferrer">平台作品页</a>' : '') + '</div></div>' + status(Object.keys(labels).length ? '已复核' : '待复核', Object.keys(labels).length ? 'good' : 'warn') + '</div>' +
-                '<div class="observation-metrics">' + Object.entries(METRICS).map(function (e) {
-                    var value = metrics[e[0]];
-                    return '<span class="observation-metric' + (value == null ? ' missing' : '') + '">' + esc(e[1]) + ' ' + (value == null ? '未提供' : Number(value).toLocaleString('zh-CN')) + '</span>';
-                }).join('') + '</div>' +
-                (baseline.id ? '<div class="observation-field-note">微信客户端基准 ' + Object.entries(baseline.metrics || {}).map(function (e) { return esc(METRICS[e[0]] || e[0]) + ' ' + (e[1] == null ? '未记录' : Number(e[1]).toLocaleString('zh-CN')); }).join(' · ') + '</div>' : '') +
-                (missingText ? '<div class="observation-field-note">未提供字段 · ' + esc(missingText) + '</div>' : '') +
-                (item.detail_fetched_at ? '<div class="observation-field-note">TikHub 详情补充时间 ' + esc(time(item.detail_fetched_at)) + '</div>' : '') +
-                (excluded.length ? '<div class="observation-field-note">命中排除词 · ' + esc(excluded.join('、')) + '</div>' : '') +
-                (detailButton ? '<div class="observation-detail-actions">' + detailButton + downloadButton + '<span class="small text-muted">下载会调用一次 TikHub 详情（计费），缓存有效期内重下免费；新鲜媒体地址和解密密钥只在内存中使用</span></div>' : '') +
-                '<div class="observation-labels">' +
-                renderLabels('account_match', '账号身份', [['matched', '匹配'], ['not_matched', '不匹配'], ['uncertain', '无法判断']], labels.account_match && labels.account_match.value) +
-                renderLabels('relevance', '关键词相关性', [['relevant', '相关'], ['irrelevant', '不相关'], ['uncertain', '无法判断']], labels.relevance && labels.relevance.value) +
-                renderLabels('candidate_viral', '候选热度', [['above_baseline', '达到账号基线'], ['below_baseline', '未达到'], ['insufficient_evidence', '证据不足']], labels.candidate_viral && labels.candidate_viral.value) +
-                '<label><span class="field-label">复核说明</span><input class="form-control" data-label-reason type="text" maxlength="500" value="' +
-                esc((labels.relevance && labels.relevance.reason) || (labels.candidate_viral && labels.candidate_viral.reason) || '') + '" placeholder="选填"></label>' +
-                '<button class="btn btn-soft btn-sm" data-save-labels="' + esc(item.id) + '" type="button">保存标注</button></div></article>';
-            }).join('');
-            var title = group.items[0] && group.items[0].title || '作品来源对照';
-            return '<section class="observation-comparison-group"><div class="observation-comparison-head"><strong>' + esc(title) + '</strong>' +
-                (group.comparable && group.items.length > 1 ? status('按平台作品 ID 对照', 'good') : status(group.comparable ? '单一来源' : '缺少稳定 ID，分开展示', 'warn')) +
-                '</div><div class="observation-source-list">' + cards + '</div></section>';
+        const open = new Set(Array.from(list.querySelectorAll('details[open]'), row => row.dataset.observationId));
+        const groups = new Map();
+        for (const item of items) {
+            const key = item.target_id && item.platform_video_id ? item.target_id + ':' + item.platform_video_id : item.id;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(item);
+        }
+        const sort = $('reviewFilters').elements.sort.value;
+        const header = '<div class="review-columns"><span>作品与来源</span><span class="review-metrics">' +
+            Object.entries(METRICS).map(([key, title]) =>
+                '<button type="button" data-sort-metric="' + key + '" aria-pressed="' + (key === sort) +
+                '" title="按' + title + '从高到低排序">' + title + (key === sort ? ' ↓' : '') + '</button>'
+            ).join('') + '</span><span>状态</span><span>操作</span></div>';
+        list.innerHTML = header + Array.from(groups.values(), group => {
+            const rows = group.map(item => observationRow(item, open.has(item.id))).join('');
+            return group.length === 1 ? rows : '<section class="review-comparison"><strong>同一作品 · ' + group.length + ' 个来源对照</strong>' + rows + '</section>';
         }).join('');
     }
-    async function loadObservations() {
-        var params = new URLSearchParams();
-        if ($('reviewKindFilter').value) params.set('kind', $('reviewKindFilter').value);
-        if ($('reviewTargetFilter').value) params.set('target_id', $('reviewTargetFilter').value);
-        if ($('reviewProviderFilter').value) params.set('provider_id', $('reviewProviderFilter').value);
-        if ($('reviewStateFilter').value) params.set('review_status', $('reviewStateFilter').value);
-        params.set('limit', '250');
-        var data = await api('/api/channel-radar/pilot/observations?' + params.toString());
-        renderObservations(data.items || []);
-        await loadBaselines();
+    function showAdvanced(show) {
+        $('reviewAdvanced').hidden = !show;
+        $('toggleReviewFilters').setAttribute('aria-expanded', String(show));
+        $('toggleReviewFilters').textContent = show ? '收起筛选' : '更多筛选';
     }
+
+    function openReview(reset = false) {
+        const view = reviews[state.activePanel];
+        const fetched = state.activePanel === 'fetched';
+        const form = $('reviewFilters');
+        if (reset) {
+            view.page = 1;
+            view.filters = null;
+            view.advanced = false;
+        }
+        $('reviewTitle').textContent = fetched ? '已获取数据' : '结果复核';
+        $('reviewHint').textContent = fetched
+            ? '已成功获取详情的作品，包含待复核和已复核记录。展开可查看详情或继续标注。'
+            : '展开作品可标注、获取详情或下载。每个来源显示最近一次匹配记录，缺失指标显示为“—”。';
+        $('reviewDetailFilter').hidden = fetched;
+        $('reviewBaselines').hidden = fetched;
+        $('addBaselineBtn').hidden = fetched;
+        form.reset();
+        const filters = view.filters || (fetched ? { detail_status: 'fetched', sort: 'fetched' } : { review_status: 'unreviewed' });
+        for (const [name, value] of Object.entries(filters)) {
+            const control = form.elements[name];
+            control.value = value;
+            if (control.tagName === 'SELECT' && control.selectedIndex < 0) control.selectedIndex = 0;
+        }
+        showAdvanced(!!view.advanced);
+        $('observationList').replaceChildren();
+        $('reviewPages').hidden = true;
+        loadObservations();
+    }
+
+    function summarizeFilters(form) {
+        const f = form.elements;
+        const selected = field => field.selectedOptions[0]?.textContent;
+        const conditions = [f.kind, f.target_id, f.provider_id, f.label].filter(field => field.value).map(selected);
+        if (f.start.value || f.end.value) conditions.push(selected(f.date_field) + ' ' + (f.start.value || '不限') + ' 至 ' + (f.end.value || '不限'));
+        if (f.minimum.value) conditions.push(selected(f.metric) + ' ≥ ' + f.minimum.value);
+        $('reviewConditions').textContent = conditions.join(' · ');
+    }
+
+    async function loadObservations(quiet = false) {
+        const view = reviews[state.activePanel];
+        if (!view) return;
+        if (quiet && ($('observationList').contains(document.activeElement) || $('reviewPanel').ariaBusy === 'true')) return;
+        const request = ++reviewRequest;
+        const form = $('reviewFilters');
+        const params = new URLSearchParams();
+        for (const [name, value] of new FormData(form)) {
+            if (value.trim()) params.set(name, value.trim());
+        }
+        summarizeFilters(form);
+        const f = form.elements;
+        if (!form.checkValidity() || (f.start.value && f.end.value && f.start.value > f.end.value)) {
+            $('reviewPanel').ariaBusy = 'false';
+            $('reviewTotal').textContent = f.minimum.validity.valid ? '请检查起止日期' : '指标下限须为非负整数';
+            $('observationList').replaceChildren();
+            $('reviewPages').hidden = true;
+            return;
+        }
+        params.set('page', view.page);
+        if (!quiet) {
+            $('reviewPanel').ariaBusy = 'true';
+            $('reviewTotal').textContent = '查询中…';
+            $('reviewPrev').disabled = $('reviewNext').disabled = true;
+        }
+        try {
+            const data = await api('/api/channel-radar/pilot/observations/review?' + params);
+            if (request !== reviewRequest) return;
+            if (quiet && $('observationList').contains(document.activeElement)) return;
+            view.page = data.page;
+            const pages = Math.ceil(data.total / data.limit);
+            $('reviewTotal').textContent = '共 ' + data.total.toLocaleString('zh-CN') + ' 组作品';
+            $('reviewPages').hidden = pages <= 1;
+            $('reviewPrev').disabled = view.page <= 1;
+            $('reviewNext').disabled = view.page >= pages;
+            $('reviewPage').textContent = '第 ' + view.page + ' / ' + pages + ' 页';
+            renderObservations(data.items);
+        } catch (error) {
+            if (request !== reviewRequest || quiet) return;
+            $('reviewTotal').textContent = '查询失败';
+            $('reviewPages').hidden = true;
+            $('observationList').innerHTML = '<div class="empty-cell">' + esc(errorText(error)) +
+                ' <button type="button" class="text-button" data-retry-review>重试</button></div>';
+        } finally {
+            if (request === reviewRequest) $('reviewPanel').ariaBusy = 'false';
+        }
+    }
+
+    function bindReview() {
+        const form = $('reviewFilters');
+        const f = form.elements;
+        for (const [key, title] of Object.entries(METRICS)) f.metric.add(new Option(title, key));
+        for (const [type, [title, options]] of Object.entries(labelOptions)) {
+            for (const [key, text] of Object.entries(options)) f.label.add(new Option(title + ' · ' + text, type + ':' + key));
+        }
+        function applyFilters(delay) {
+            clearTimeout(searchTimer);
+            reviewRequest++;
+            reviews[state.activePanel].page = 1;
+            searchTimer = setTimeout(() => loadObservations(), delay);
+        }
+        form.addEventListener('submit', event => { event.preventDefault(); applyFilters(0); });
+        form.addEventListener('input', event => {
+            if (event.target === f.q || event.target === f.minimum) applyFilters(250);
+        });
+        form.addEventListener('change', event => {
+            if (event.target === f.q || event.target === f.minimum) return;
+            if (event.target === f.label && f.label.value) f.review_status.value = 'reviewed';
+            if (event.target === f.review_status && f.review_status.value === 'unreviewed') f.label.value = '';
+            applyFilters(0);
+        });
+        $('toggleReviewFilters').addEventListener('click', () => showAdvanced($('reviewAdvanced').hidden));
+        $('resetReview').addEventListener('click', () => { clearTimeout(searchTimer); openReview(true); });
+        function turnPage(step) {
+            reviews[state.activePanel].page += step;
+            loadObservations();
+            $('reviewPanel').scrollIntoView({ block: 'start' });
+        }
+        $('reviewPrev').addEventListener('click', () => turnPage(-1));
+        $('reviewNext').addEventListener('click', () => turnPage(1));
+        $('reviewBaselines').addEventListener('toggle', () => {
+            if ($('reviewBaselines').open) loadBaselines().catch(error => toast(errorText(error), true));
+        });
+        $('observationList').addEventListener('input', event => {
+            const card = event.target.closest('[data-observation-id]');
+            if (!card) return;
+            const draft = { reason: card.querySelector('[data-label-reason]').value };
+            card.querySelectorAll('[data-label-type]').forEach(field => { draft[field.dataset.labelType] = field.value; });
+            drafts.set(card.dataset.observationId, draft);
+        });
+    }
+
     async function loadBaselines() {
         var data = await api('/api/channel-radar/pilot/baselines?limit=300');
         var items = data.items || [];
@@ -428,8 +603,9 @@
             closeModal('baselineBackdrop');
             toast('微信客户端基准已保存');
             await loadBaselines();
+            await loadObservations();
             await loadReport();
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
     }
     async function deleteBaseline(id) {
         if (!window.confirm('删除这条人工基准样本？')) return;
@@ -437,8 +613,9 @@
             await api('/api/channel-radar/pilot/baselines/' + encodeURIComponent(id), { method: 'DELETE' });
             toast('人工基准已删除');
             await loadBaselines();
+            await loadObservations();
             await loadReport();
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
     }
     function settingsPayload() {
         var providers = {};
@@ -465,7 +642,7 @@
             closeModal('settingsBackdrop');
             toast('试点设置已保存');
             await refreshData();
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
     }
     function estimateTargets(targets) {
         var result = {};
@@ -496,7 +673,7 @@
             toast('已加入 ' + result.queued_count + ' 个采样请求');
             await refreshData();
             setPanel('runs');
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
     }
     async function saveTarget(event) {
         event.preventDefault();
@@ -523,14 +700,14 @@
             toast('监控目标已保存');
             await refreshData();
             setPanel('targets');
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
     }
     async function toggleTarget(id, enabled) {
         try {
             await api('/api/channel-radar/pilot/targets/' + encodeURIComponent(id), json('PUT', { enabled: enabled }));
             toast(enabled ? '目标已启用' : '目标已暂停');
             await refreshData();
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
     }
     async function deleteTarget(id) {
         if (!window.confirm('删除目标后仍保留已有采样记录，但无法继续跟踪。确定删除吗？')) return;
@@ -538,7 +715,7 @@
             await api('/api/channel-radar/pilot/targets/' + encodeURIComponent(id), { method: 'DELETE' });
             toast('目标已删除');
             await refreshData();
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
     }
     async function retryRun(id) {
         try {
@@ -547,7 +724,7 @@
             await loadRuns();
             setPanel('runs');
             return result;
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
     }
     async function resolveAccount() {
         var query = $('accountSearchQuery').value.trim();
@@ -580,7 +757,7 @@
             }).join('');
             await loadRuns();
         } catch (error) {
-            $('accountResolveResults').innerHTML = '<span class="small text-muted">' + esc(error.message) + '</span>';
+            $('accountResolveResults').innerHTML = '<span class="small text-muted">' + esc(errorText(error)) + '</span>';
         } finally {
             button.disabled = false;
             button.textContent = '搜索账号';
@@ -599,10 +776,11 @@
             for (var i = 0; i < updates.length; i += 1) {
                 await api('/api/channel-radar/pilot/labels/' + encodeURIComponent(id), json('PUT', updates[i]));
             }
+            drafts.delete(id);
             toast('人工标注已保存');
             await loadObservations();
             if (state.activePanel === 'report') await loadReport();
-        } catch (error) { toast(error.message, true); }
+        } catch (error) { toast(errorText(error), true); }
         finally { button.disabled = false; }
     }
     async function fetchObservationDetail(button) {
@@ -611,6 +789,7 @@
         var estimate = Number(provider && provider.estimated_unit_cost_usd || 0.01);
         if (!window.confirm('将对这条作品调用 TikHub 视频详情接口。预估费用约 $' + estimate.toFixed(3) + '，实际费用以 TikHub 账单为准。继续吗？')) return;
         button.disabled = true;
+        fetching.add(observationId);
         var originalText = button.textContent;
         button.textContent = '正在排队…';
         try {
@@ -626,16 +805,17 @@
             if (detail && detail.status === 'succeeded') {
                 var fields = (detail.summary && detail.summary.updated_fields) || [];
                 toast(fields.length ? '详情已获取，补全 ' + fields.length + ' 个字段' : 'TikHub 响应成功，但没有返回新的可用字段');
-            } else if (detail) {
+            } else if (detail && detail.status !== 'pending' && detail.status !== 'running') {
                 toast(detail.error_message || (detail.status === 'budget_blocked' ? '详情调用被今日费用限额阻止' : '详情补充失败'), true);
             } else {
                 toast('详情仍在队列中，可在运行记录中查看进度');
             }
-            await loadObservations();
             await refreshData();
         } catch (error) {
-            toast(error.message, true);
+            toast(errorText(error), true);
         } finally {
+            fetching.delete(observationId);
+            await loadObservations();
             if (button.isConnected) {
                 button.disabled = false;
                 button.textContent = originalText;
@@ -702,8 +882,9 @@
             toast('视频已保存到：' + savedPath);
             return savedPath;
         } catch (error) {
-            setDownloadProgress('保存失败：' + (error && error.message ? error.message : String(error)), null, '', '请重试或查看应用日志');
-            throw error;
+            var saveFailure = errorText(error, '保存失败');
+            setDownloadProgress('保存失败：' + saveFailure, null, '', '请重试或查看应用日志');
+            throw new Error(saveFailure);
         } finally {
             if (typeof unlisten === 'function') unlisten();
         }
@@ -757,8 +938,9 @@
             }
             await loadRuns().catch(function () {});
         } catch (error) {
-            setDownloadProgress('下载失败：' + error.message, null, '', '请重试，或查看运行记录中的错误信息');
-            toast(error.message, true);
+            var downloadFailure = errorText(error, '视频下载失败');
+            setDownloadProgress('下载失败：' + downloadFailure, null, '', '请重试，或查看运行记录中的错误信息');
+            toast(downloadFailure, true);
         } finally {
             if (button.isConnected) {
                 button.disabled = false;
@@ -767,6 +949,14 @@
         }
     }
     function setPanel(name) {
+        clearTimeout(searchTimer);
+        reviewRequest++;
+        const previous = reviews[state.activePanel];
+        if (previous) {
+            previous.filters = Object.fromEntries(new FormData($('reviewFilters')));
+            previous.advanced = !$('reviewAdvanced').hidden;
+        }
+        $('reviewPanel').dataset.panelBody = name === 'fetched' ? 'fetched' : 'review';
         state.activePanel = name;
         document.querySelectorAll('.channel-radar-tab').forEach(function (button) {
             var active = button.dataset.panel === name;
@@ -776,8 +966,8 @@
         document.querySelectorAll('[data-panel-body]').forEach(function (panel) { panel.hidden = panel.dataset.panelBody !== name; });
         if (name === 'targets') renderTargets();
         if (name === 'runs') renderRuns();
-        if (name === 'review') loadObservations().catch(function (error) { toast(error.message, true); });
-        if (name === 'report') loadReport().catch(function (error) { toast(error.message, true); });
+        if (reviews[name]) openReview();
+        if (name === 'report') loadReport().catch(function (error) { toast(errorText(error), true); });
     }
     function schedulePoll() {
         if (state.pollTimer) clearInterval(state.pollTimer);
@@ -785,7 +975,7 @@
         if (!state.shellActive || !state.runs.some(function (r) { return r.status === 'pending' || r.status === 'running'; })) return;
         state.pollTimer = setInterval(function () {
             loadRuns().then(function () {
-                if (state.activePanel === 'review') loadObservations().catch(function () {});
+                if (reviews[state.activePanel]) loadObservations(true);
                 if (state.activePanel === 'report') loadReport().catch(function () {});
             }).catch(function () {});
         }, 6500);
@@ -839,9 +1029,7 @@
         $('refreshRunsBtn').addEventListener('click', function () { loadRuns().catch(function (e) { toast(e.message, true); }); });
         $('targetKindFilter').addEventListener('change', renderTargets);
         $('targetStateFilter').addEventListener('change', renderTargets);
-        ['reviewKindFilter', 'reviewTargetFilter', 'reviewProviderFilter', 'reviewStateFilter'].forEach(function (id) {
-            $(id).addEventListener('change', function () { loadObservations().catch(function (e) { toast(e.message, true); }); });
-        });
+        bindReview();
         $('settingsForm').addEventListener('submit', saveSettings);
         $('targetForm').addEventListener('submit', saveTarget);
         $('targetKind').addEventListener('change', setTargetKind);
@@ -871,10 +1059,21 @@
             if (button) retryRun(button.dataset.retryRun);
         });
         $('observationList').addEventListener('click', function (event) {
+            if (event.target.closest('[data-retry-review]')) return loadObservations();
+            const metric = event.target.closest('[data-sort-metric]');
+            if (metric) {
+                $('reviewFilters').elements.sort.value = metric.dataset.sortMetric;
+                reviews[state.activePanel].page = 1;
+                if ($('observationList').getBoundingClientRect().top < 0) $('observationList').scrollIntoView();
+                return loadObservations();
+            }
             var button = event.target.closest('[data-save-labels]');
             if (button) saveLabels(button);
             var detailButton = event.target.closest('[data-fetch-detail]');
-            if (detailButton) fetchObservationDetail(detailButton);
+            if (detailButton) {
+                event.preventDefault();
+                return fetchObservationDetail(detailButton);
+            }
             var downloadButton = event.target.closest('[data-download-video]');
             if (downloadButton) downloadObservationVideo(downloadButton);
         });
@@ -902,6 +1101,6 @@
     }
     document.addEventListener('DOMContentLoaded', function () {
         bind();
-        refreshData().catch(function (error) { pageMessage('无法加载试点数据：' + error.message); });
+        refreshData().catch(function (error) { pageMessage('无法加载试点数据：' + errorText(error)); });
     });
 })();
