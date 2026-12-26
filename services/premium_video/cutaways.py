@@ -114,7 +114,7 @@ def _suggest(reference: dict, start: float, duration: float, total: float) -> li
     return shots if any(s["kind"] != "base" for s in shots) else []
 
 
-def material_issue(job, pack: dict, shot: dict) -> str:
+def material_issue(job, pack: dict, shot: dict, *, asset_checks: dict[str, str] | None = None) -> str:
     if shot["kind"] == "missing":
         return shot["need"]
     if shot["kind"] == "image":
@@ -138,7 +138,14 @@ def material_issue(job, pack: dict, shot: dict) -> str:
         if pack.get("remake"):
             from services.premium_video.remake_media import asset_issue
 
-            issue = asset_issue(str(job.id), pack, asset)
+            # One check per private file in a single pass. Trim checks below are per shot.
+            key = asset["id"]
+            if asset_checks is None:
+                issue = asset_issue(str(job.id), pack, asset)
+            else:
+                if key not in asset_checks:
+                    asset_checks[key] = asset_issue(str(job.id), pack, asset)
+                issue = asset_checks[key]
             if issue:
                 return issue
         if shot.get("trim_sec", 0) and (
@@ -164,6 +171,7 @@ def editor_rows(job) -> list[dict]:
     total = sum(durations)
     cursor = 0.0
     rows = []
+    asset_checks = {}
     for line, duration in zip(lines, durations):
         key = str(line.get("id") or "")
         track = (pack.get("cutaways") or {}).get(key) or {}
@@ -177,7 +185,7 @@ def editor_rows(job) -> list[dict]:
             if changed:
                 issues.append("口播或来源已更改，请重新确认镜头")
             for index, shot in enumerate(track["shots"], 1):
-                issue = material_issue(job, pack, shot)
+                issue = material_issue(job, pack, shot, asset_checks=asset_checks)
                 shot_issues.append(issue)
                 if issue:
                     issues.append(f"镜头 {index} · {issue}")

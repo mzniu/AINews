@@ -78,6 +78,34 @@ def test_extract_exact_interval_and_reuse_after_original_removed(colored, kind, 
     assert any("已变化" in i["message"] for i in read(client, url)[0]["remake"]["issues"])
 
 
+def test_repeated_recording_is_checked_once_per_read_but_never_across_reads(colored, monkeypatch):
+    from services.premium_video import remake
+
+    client, url, _ = colored
+    asset = client.post(url + "/remake/extract", json=SEGMENT).json()["asset"]
+    draft = edit(client, url)
+    for index, line in enumerate(draft["lines"]):
+        line["shots"] = [{"kind": "asset", "asset_id": asset["id"], "trim_sec": index / 10,
+                          "presenter": "hidden"}]
+    save(client, url, draft)
+    digests = []
+    original = remake.file_digest
+
+    def count(path):
+        if path.stem == asset["id"]:
+            digests.append(path)
+        return original(path)
+
+    monkeypatch.setattr(remake, "file_digest", count)
+    work = read(client, url)[0]
+    assert len(digests) == 1
+    assert not any("已变化" in item["message"] for item in work["remake"]["issues"])
+    digests[0].write_bytes(b"new content")
+    work = read(client, url)[0]
+    assert len(digests) == 2
+    assert sum("已变化" in item["message"] for item in work["remake"]["issues"]) == len(draft["lines"])
+
+
 def test_revoke_rights_blocks_original_copies_and_clears_imported_speech(colored):
     client, url, _ = colored
     asset = client.post(url + "/remake/extract", json=SEGMENT).json()["asset"]

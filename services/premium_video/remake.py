@@ -320,6 +320,7 @@ def save(db, job, data: Edit, *, undo=False):
     valid = {s["id"] for s in snap["shots"]}
     used = set()
     lines, tracks = [], {}
+    asset_checks = {}
     for number, part in enumerate(data.lines, 1):
         if any(contains_path(value) for value in (part.text, part.role, part.source_note)):
             raise ValueError(f"第 {number} 段不可使用本机路径")
@@ -338,7 +339,7 @@ def save(db, job, data: Edit, *, undo=False):
                 existing.remove(shot)
                 continue
             if shot["kind"] not in ("base", "missing"):
-                issue = material_issue(job, pack, shot)
+                issue = material_issue(job, pack, shot, asset_checks=asset_checks)
                 if issue:
                     raise ValueError(f"第 {number} 段 · {issue}")
         tracks[part.id] = {"line_key": _line_key(line), "shots": shots}
@@ -372,6 +373,7 @@ def rollback(db, job, version: int):
 
 def issues(job, plan, pack):
     result = []
+    asset_checks = {}
     if not plan.get("profile_id"):
         result.append({"id": "", "message": "请选择试播通过的数字人"})
     for line in plan["lines"]:
@@ -384,7 +386,7 @@ def issues(job, plan, pack):
         if missing:
             problems.append("补充数字出处 · " + "、".join(sorted(missing)))
         for shot in (pack["cutaways"].get(line["id"]) or {}).get("shots", []):
-            problem = material_issue(job, pack, shot)
+            problem = material_issue(job, pack, shot, asset_checks=asset_checks)
             if problem:
                 problems.append(problem)
             if shot["kind"] == "image" and not shot.get("licensed"):

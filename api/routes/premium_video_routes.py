@@ -873,7 +873,10 @@ def get_job(job_id: str, db=Depends(get_db)):
     payload = _job_payload(job)
     if payload["production_mode"] == REMAKE_MODE:
         payload["remake"] = remake.state(job)
-    payload["cutaway_editor"] = editor_rows(job)
+        # The remake editor already receives its own validated timeline and shot list.
+        payload["cutaway_editor"] = []
+    else:
+        payload["cutaway_editor"] = editor_rows(job)
     payload["video_url"] = f"/api/premium-videos/{job.id}/video" if ready else ""
     plan = _load(job.plan_json)
     from services.premium_video.cover_brief import sync_content_studio
