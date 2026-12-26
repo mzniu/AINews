@@ -19,7 +19,7 @@ from services.premium_video.jobs import (
     agree, is_standard_work, list_finished, open_or_create_with_status, production_mode_for_job,
     touch, update_materials,
 )
-from services.premium_video.reference import ReferenceChoice
+from services.premium_video.reference import ReferenceChoice, VideoStyle, effective_style
 from services.premium_video.video_recipes import (
     NewRecipe, RecipeChoice, RecipeSettings, list_recipes, resolve_reference, retire, save_recipe,
 )
@@ -275,6 +275,24 @@ def _editable_work(db, job_id: str):
     if job_is_busy(job_id) or job.status != "active":
         raise HTTPException(status_code=409, detail="仅可修改空闲的创作中作品")
     return job
+
+
+@router.put("/{job_id}/video-style", dependencies=[Depends(_reserve_edit)])
+def put_video_style(job_id: str, payload: VideoStyle, db=Depends(get_db)):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="作品不存在")
+    if job.status not in {"active", "ready", "qa_failed"}:
+        raise HTTPException(status_code=409, detail="该作品不可修改")
+    pack = _load(job.materials_json)
+    style = payload.model_dump()
+    if effective_style(pack) != style:
+        pack["video_style"] = style
+        update_materials(job, pack)
+        job.error = ""
+        touch(job)
+        db.commit()
+    return {"ok": True}
 
 
 @router.put("/{job_id}/cutaways", dependencies=[Depends(_reserve_edit)])

@@ -4,6 +4,7 @@ import {fonts} from '../lib/fonts';
 import {DigitalNewsMotion, type DigitalNewsMotionData} from './DigitalNewsMotion';
 import {MediaLayer, resolveMediaSrc} from './MediaLayer';
 import {CutawayLayer, cutawayAt, type Cutaway} from './CutawayLayer';
+import {captionPage, captionPlate, paletteFor, pictureEntrance, StyledBackdrop, type VideoStyle} from './VideoStyle';
 
 type DigitalVisual = {
   type?: string;
@@ -36,6 +37,7 @@ type DigitalClip = {
 };
 
 export type DigitalHumanNewsProps = {
+  videoStyle?: VideoStyle;
   clips?: DigitalClip[];
   title?: string;
   titleLines?: string[];
@@ -185,12 +187,14 @@ const ShotVisual: React.FC<{clip: DigitalClip; frame: number; fps: number; width
 };
 
 const PresenterWindow: React.FC<{
+  accent?: string;
   path: string; startFrame?: number; playbackRate: number; size: number; right: number; bottom: number;
-}> = ({path, startFrame = 0, playbackRate, size, right, bottom}) => (
+}> = ({path, startFrame = 0, playbackRate, size, right, bottom, accent}) => (
   <div data-digital-news-avatar style={{
     position: 'absolute', right, bottom, width: size, height: size, borderRadius: '50%', overflow: 'hidden',
     border: '7px solid #78E9FF', boxSizing: 'border-box', background: '#17224B',
     boxShadow: '0 0 0 5px rgba(109, 91, 255, 0.52), 0 0 38px rgba(71, 201, 255, 0.52), 0 14px 42px rgba(0,0,0,0.58)',
+    ...(accent ? {borderColor: accent, boxShadow: '0 14px 42px rgba(0,0,0,.25)'} : {}),
   }}>
     <OffthreadVideo src={resolveMediaSrc(path)} startFrom={startFrame} playbackRate={playbackRate} muted
       style={{width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 42%',
@@ -291,6 +295,7 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
   aiDisclosure = '',
   bgm_path = '',
   bgm_volume_curve,
+  videoStyle,
 }) => {
   const frame = useCurrentFrame();
   const {fps, width, height} = useVideoConfig();
@@ -312,6 +317,12 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
   });
   const shownCaption = captionFor(clip);
   const shot = cutawayAt(clip?.cutaways, frame);
+  const palette = paletteFor(videoStyle);
+  const local = time - (clip?.start || 0);
+  const entrance = clip?.chapter === 'evidence' ? {} :
+    pictureEntrance(videoStyle, shot ? (frame - shot.from_frame) / fps : local);
+  const page = captionPage(shownCaption, local / (clip?.duration || 1), width - safeRight - 114,
+    videoStyle?.caption === 'large' ? 62 : 52);
   const shown = shot && shot.visual.type !== 'base' ? shot.visual : clip?.visual;
   const sourceLabel = shown?.type === 'image' ? shown.source_label?.trim() || '' : '';
   const visibleTitleLines = useMemo(() => titleLines.length >= 3
@@ -326,11 +337,12 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
   return (
     <AbsoluteFill style={{
       backgroundColor: '#060912',
-      color: '#FFFFFF',
+      color: palette?.ink || '#FFFFFF',
       fontFamily: fonts.notoSansSc,
     }}>
-      <PosterInspiredBackdrop width={width} height={height} frame={frame} fps={fps} />
-      {template?.background ? (
+      {palette ? <StyledBackdrop palette={palette} index={clip ? clips.indexOf(clip) : 0} count={clips.length} /> :
+        <PosterInspiredBackdrop width={width} height={height} frame={frame} fps={fps} />}
+      {!palette && template?.background ? (
         <Img
           src={resolveMediaSrc(template.background)}
           style={{
@@ -346,7 +358,7 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
       <div style={{
         position: 'absolute',
         inset: 0,
-        background: 'linear-gradient(180deg, rgba(5, 8, 22, 0.04), rgba(5, 8, 22, 0.3) 70%, rgba(5, 8, 22, 0.48))',
+        background: palette ? 'none' : 'linear-gradient(180deg, rgba(5, 8, 22, 0.04), rgba(5, 8, 22, 0.3) 70%, rgba(5, 8, 22, 0.48))',
       }} />
 
       <div style={{
@@ -365,6 +377,7 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
             borderRadius: 5,
             background: 'linear-gradient(135deg, #73F7FF, #597BFF)',
             boxShadow: '0 0 20px rgba(73, 195, 255, 0.75)',
+            ...(palette ? {background: palette.accent, boxShadow: 'none'} : {}),
           }} />
           <div style={{
             fontSize: 30,
@@ -374,8 +387,8 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
           }}>{series}</div>
         </div>
         <div style={{display: 'flex', alignItems: 'center', gap: 14}}>
-          {aiDisclosure ? <div style={{maxWidth: width * 0.34, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', padding: '8px 14px', borderRadius: 999, border: '1px solid rgba(143, 178, 255, 0.3)', background: 'rgba(255,255,255,0.08)', fontSize: 19, color: '#D7E3FF'}}>{aiDisclosure}</div> : null}
-          <div style={{padding: '8px 18px', borderRadius: 999, border: '1px solid rgba(93, 204, 255, 0.45)', background: 'rgba(38, 93, 160, 0.24)', fontSize: 26, fontWeight: 700, color: '#91E7FF'}}>{chapterLabel[clip?.chapter || ''] || '快讯'}</div>
+          {aiDisclosure ? <div style={{maxWidth: width * 0.34, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', padding: '8px 14px', borderRadius: 999, border: '1px solid rgba(143, 178, 255, 0.3)', background: 'rgba(255,255,255,0.08)', fontSize: 19, color: palette?.ink || '#D7E3FF'}}>{aiDisclosure}</div> : null}
+          <div style={{padding: '8px 18px', borderRadius: 999, border: '1px solid rgba(93, 204, 255, 0.45)', background: 'rgba(38, 93, 160, 0.24)', fontSize: 26, fontWeight: 700, color: '#91E7FF', ...captionPlate(palette)}}>{chapterLabel[clip?.chapter || ''] || '快讯'}</div>
         </div>
       </div>
 
@@ -395,8 +408,9 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
         opacity: 0.7 + titleProgress * 0.3,
         transform: `translateY(${(1 - titleProgress) * 18}px)`,
         textShadow: '0 4px 24px rgba(43, 91, 191, 0.38)',
+        ...(palette ? {border: 'none', background: palette.surface, borderRadius: palette.radius, boxShadow: 'none'} : {}),
       }}>
-        <div style={{position: 'absolute', left: 0, top: 0, bottom: 0, width: 8, background: 'linear-gradient(180deg, #5CE1FF, #2E40FF 62%, #7C5CFF)', boxShadow: '0 0 24px rgba(92, 225, 255, 0.62)'}} />
+        <div style={{position: 'absolute', left: 0, top: 0, bottom: 0, width: 8, background: palette?.accent || 'linear-gradient(180deg, #5CE1FF, #2E40FF 62%, #7C5CFF)', boxShadow: palette ? 'none' : '0 0 24px rgba(92, 225, 255, 0.62)'}} />
         <div style={{position: 'absolute', top: 0, bottom: 0, width: '32%', left: `${titleSweep}%`, transform: 'skewX(-22deg)', opacity: frame < 38 ? 1 : 0, background: 'linear-gradient(90deg, transparent, rgba(152,239,255,0.24), transparent)'}} />
         <div style={{
           position: 'relative',
@@ -416,11 +430,11 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
               fontSize: titleSizes[index],
               lineHeight: 1.045,
               fontWeight: 850,
-              color: index === 2 ? '#FFE45C' : '#FFFFFF',
+              color: index === 2 ? palette?.accent || '#FFE45C' : palette?.ink || '#FFFFFF',
               whiteSpace: 'nowrap',
               opacity: lineProgress,
               transform: `translateX(${(1 - lineProgress) * (index % 2 ? 22 : -22)}px)`,
-              textShadow: index === 2
+              textShadow: palette ? 'none' : index === 2
                 ? '0 0 26px rgba(255, 196, 48, 0.34)'
                 : '0 4px 24px rgba(43, 91, 191, 0.38)',
             }}>{line}</div>;
@@ -440,21 +454,23 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
         boxSizing: 'border-box',
         background: '#111936',
         boxShadow: '0 0 0 1px rgba(159, 94, 255, 0.25), 0 18px 58px rgba(1, 5, 20, 0.56), 0 0 34px rgba(32, 141, 255, 0.18)',
+        ...(palette ? {borderColor: palette.accent, borderRadius: palette.radius, boxShadow: 'none'} : {}),
+        ...entrance,
       }}>
         <CutawayLayer shot={shot} frame={frame}>
           {clip ? <ShotVisual clip={clip} frame={frame} fps={fps} width={width - 48 - safeRight} height={evidenceHeight} /> : null}
         </CutawayLayer>
         <div style={{position: 'absolute', inset: 0, pointerEvents: 'none', background: 'linear-gradient(180deg, rgba(4, 10, 28, 0.15), transparent 26%, transparent 72%, rgba(6, 10, 25, 0.28) 100%)'}} />
-        <div style={{position: 'absolute', left: 20, right: 20, top: 0, height: 5, background: 'linear-gradient(90deg, #73F7FF, #6684FF 55%, #C064FF)', boxShadow: '0 0 22px rgba(91, 188, 255, 0.68)'}} />
+        {!palette ? <div style={{position: 'absolute', left: 20, right: 20, top: 0, height: 5, background: 'linear-gradient(90deg, #73F7FF, #6684FF 55%, #C064FF)', boxShadow: '0 0 22px rgba(91, 188, 255, 0.68)'}} /> : null}
         {sourceLabel && Array.from(sourceLabel).length <= 16 ? <div style={{position: 'absolute', left: 20, top: 20, padding: '9px 16px', borderRadius: 999, border: '1px solid rgba(210, 227, 255, 0.24)', background: 'rgba(5, 10, 24, 0.76)', fontSize: 24, fontWeight: 650, color: '#E7F4FF'}}>{sourceLabel}</div> : null}
       </div>
 
       {avatar_path ? (
-        <PresenterWindow path={avatar_path} playbackRate={playbackRate}
+        <PresenterWindow path={avatar_path} playbackRate={playbackRate} accent={palette?.accent}
           size={avatarSize} right={avatarRight} bottom={avatarBottom} />
       ) : clip && legacyAvatar ? (
         <Sequence from={Math.round(clip.start * fps)} durationInFrames={Math.max(1, Math.round(clip.duration * fps))}>
-          <PresenterWindow path={legacyAvatar} startFrame={Math.round((clip.avatar_start ?? 0) * fps)}
+          <PresenterWindow path={legacyAvatar} accent={palette?.accent} startFrame={Math.round((clip.avatar_start ?? 0) * fps)}
             playbackRate={playbackRate} size={avatarSize} right={avatarRight} bottom={avatarBottom} />
         </Sequence>
       ) : null}
@@ -476,6 +492,7 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
           fontSize: 22,
           fontWeight: 700,
           color: '#B7F4FF',
+          ...captionPlate(palette),
         }}>{presenter}</div>
       ) : null}
 
@@ -502,7 +519,10 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
           WebkitBoxOrient: 'vertical',
           WebkitLineClamp: 2,
           textShadow: '0 2px 12px rgba(0, 0, 0, 0.25)',
-        }}>{shownCaption}</div>
+          ...(videoStyle ? {
+            fontSize: page.size, padding: '16px 26px', overflowWrap: 'anywhere', ...captionPlate(palette),
+          } : {}),
+        }}>{videoStyle ? page.text : shownCaption}</div>
       ) : null}
 
       {narration_path ? (

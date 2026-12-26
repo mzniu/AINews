@@ -285,8 +285,11 @@ def apply_render(session, job: PremiumVideoJob) -> None:
                 normalization_error = f"Loudness normalization failed: {exc}"
             os.replace(rendered, output)
     elif custom_comp and props_rel:
+        from services.premium_video.reference import VideoStyle, effective_style
         from services.premium_video.remotion_workspace import ensure_job_remotion
 
+        if effective_style(json.loads(job.materials_json or "{}")) != VideoStyle().model_dump():
+            raise RuntimeError("自定义出片工程不支持内置样式，请恢复默认样式或使用内置出片。")
         project = ensure_job_remotion(str(job.id))
         props_file = (project / props_rel).resolve()
         if not props_file.is_file() or project not in props_file.parents:

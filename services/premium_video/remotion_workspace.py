@@ -171,24 +171,25 @@ def remotion_cli_argv(project: Path) -> list[str]:
     return [str(node), str(cli)]
 
 
-def _sync_cutaway_layer(project: Path) -> None:
-    source = _remotion_source_root() / "compositions" / "CutawayLayer.tsx"
-    dest = project / "src" / "compositions" / source.name
-    if source.is_file() and source.resolve() != dest.resolve():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+def _sync_shared_layers(project: Path) -> None:
+    for name in ("CutawayLayer.tsx", "VideoStyle.tsx"):
+        source = _remotion_source_root() / "compositions" / name
+        dest = project / "src" / "compositions" / name
+        if source.is_file() and source.resolve() != dest.resolve():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, dest)
 
 
 def sync_narrated_sources(project: Path) -> None:
     """Fill a missing NarratedCut, or replace the stock composition with the current one."""
-    _sync_cutaway_layer(project)
+    _sync_shared_layers(project)
     source = _remotion_source_root() / "compositions" / "NarratedCut.tsx"
     dest = project / "src" / "compositions" / "NarratedCut.tsx"
     if not source.is_file():
         return
     if dest.is_file():
         current = dest.read_text(encoding="utf-8")
-        if "effect-library:5" in current:
+        if "effect-library:6" in current:
             return
         if "effect-library:" not in current and "const WordLine" not in current:
             return
@@ -213,7 +214,7 @@ def sync_motion_micro(project: Path) -> None:
 
 def sync_digital_human_news_sources(project: Path) -> None:
     """Install the app's digital-news composition in an existing job project."""
-    _sync_cutaway_layer(project)
+    _sync_shared_layers(project)
     source_root = _remotion_source_root()
     source_component = source_root / "compositions" / "DigitalHumanNews.tsx"
     root_source = source_root / "Root.tsx"

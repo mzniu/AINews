@@ -39,6 +39,8 @@ def preferred_image_path(image: dict) -> str:
 
 
 def _speech_props(job) -> dict:
+    from services.premium_video.reference import VideoStyle, effective_style
+
     plan = _load(getattr(job, "plan_json", None))
     timeline = _load(getattr(job, "timeline_json", None))
     materials = _load(getattr(job, "materials_json", None))
@@ -110,8 +112,10 @@ def _speech_props(job) -> dict:
         if index < len(lines) - 1:
             cursor += NARRATION_GAP_SECONDS
     template = _template_frame(plan)
+    style = effective_style(materials)
     return {
         "composition": "NarratedCut",
+        **({"videoStyle": style} if style != VideoStyle().model_dump() else {}),
         "width": int((template.get("canvas") or {}).get("width") or 1080),
         "height": int((template.get("canvas") or {}).get("height") or 1920),
         "fps": int((template.get("canvas") or {}).get("fps") or 24),
@@ -659,6 +663,12 @@ def render_narrated_cut(
     if comp_name == "DigitalHumanNews":
         sync_digital_human_news_sources(project)
     sync_narrated_sources(project)
+    if props.get("videoStyle") and comp_name in {"NarratedCut", "DigitalHumanNews"}:
+        components = project / "src" / "compositions"
+        target = components / f"{comp_name}.tsx"
+        if (not target.is_file() or "videoStyle" not in target.read_text("utf-8")
+                or not (components / "VideoStyle.tsx").is_file()):
+            raise RuntimeError("当前出片工程不支持视频样式，请更新工程或恢复默认样式。")
     if comp_name in {"NarratedCut", "DigitalHumanNews"} and any(
         isinstance(c, dict) and c.get("cutaways") for c in props.get("clips") or []
     ):

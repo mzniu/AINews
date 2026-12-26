@@ -1,10 +1,11 @@
-// effect-library:5
+// effect-library:6
 import React from 'react';
 import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig} from 'remotion';
 import {ANIM_TYPES, computeImageMotion, pickAnimType, type AnimType} from '../lib/classicMotion';
 import {fonts} from '../lib/fonts';
 import {MediaLayer, resolveMediaSrc} from './MediaLayer';
 import {CutawayLayer, cutawayAt, type Cutaway} from './CutawayLayer';
+import {captionPage, captionPlate, paletteFor, pictureEntrance, StyledBackdrop, type VideoStyle} from './VideoStyle';
 
 type Visual = {
   type?: string;
@@ -49,6 +50,7 @@ type TemplateFrame = {
 };
 
 export type NarratedCutProps = {
+  videoStyle?: VideoStyle;
   clips?: Clip[];
   title?: string;
   captions?: string;
@@ -167,6 +169,7 @@ export const NarratedCut: React.FC<NarratedCutProps> = ({
   title = '',
   captions = 'sentence',
   caption_plate = '',
+  videoStyle,
   template,
   aiDisclosure = '',
 }) => {
@@ -177,15 +180,18 @@ export const NarratedCut: React.FC<NarratedCutProps> = ({
   const clip = clipIndex >= 0 ? clips[clipIndex] : undefined;
   const previous = clipIndex > 0 ? clips[clipIndex - 1] : undefined;
   const local = clip ? Math.max(0, time - clip.start) : 0;
+  const palette = paletteFor(videoStyle);
+  const shot = cutawayAt(clip?.cutaways, frame);
+  const entrance = pictureEntrance(videoStyle, shot ? (frame - shot.from_frame) / fps : local);
   const titleBottom = height * 0.22;
   const motionFrame = clip?.visual?.type === 'motion' && Boolean(clip.visual.path);
   const summaryTop = height * 0.82;
   const slotTop = (title ? height * 0.2 : titleBottom) + 20;
-  const slotBottom = summaryTop - 20;
-  const slotW = Math.max(120, width - 40);
+  const slotBottom = (palette ? height * .775 : summaryTop) - 20;
+  const slotW = Math.max(120, palette ? width * .9 : width - 40);
   const slotH = Math.max(120, slotBottom - slotTop);
   const summarySize = template?.summary_size || 44;
-  const transition = (clip?.transition_in || '').trim();
+  const transition = videoStyle ? '' : (clip?.transition_in || '').trim();
   const crossing = Boolean(previous && transition && transition !== 'none' && local < TRANSITION_SEC);
   const progress = crossing ? local / TRANSITION_SEC : 1;
 
@@ -582,10 +588,12 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
   };
 
   const shownCaption = captions === 'off' ? '' : clip ? captionFor(clip) : '';
+  const page = captionPage(shownCaption, local / (clip?.duration || 1), width * .84 - 44,
+    Math.max(summarySize, width * (videoStyle?.caption === 'large' ? .059 : .047)));
 
   return (
     <AbsoluteFill style={{backgroundColor: '#070B10'}}>
-      {template?.background ? (
+      {palette ? <StyledBackdrop palette={palette} index={clipIndex} count={clips.length} /> : template?.background ? (
         <Img src={resolveMediaSrc(template.background)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
       ) : null}
       {motionFrame ? (
@@ -607,6 +615,11 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
           fontSize: 64,
           lineHeight: 1.2,
           textShadow: '0 2px 8px rgba(0,0,0,0.45)',
+          ...(palette ? {
+            color: palette.ink, textShadow: 'none', top: '4%', left: '5%', right: '5%',
+            fontSize: Math.min(width * .071, height * .041, width * 2.45 / Math.max(1, Array.from(title).length)),
+            borderLeft: `10px solid ${palette.accent}`, paddingLeft: 26, overflowWrap: 'anywhere',
+          } : {}),
         }}
         >
           {title}
@@ -619,6 +632,8 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
         top: slotTop,
         height: slotH,
         overflow: 'hidden',
+        ...(palette ? {background: '#0B1624', borderRadius: palette.radius,
+          boxShadow: '0 18px 44px rgba(0,0,0,.18)'} : {}),
       }}
       >
         {crossing && previous ? (
@@ -629,8 +644,8 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
           </div>
         ) : null}
         {clip ? (
-          <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', ...(crossing ? transitionStyle(transition, progress, true) : {})}}>
-            <CutawayLayer shot={cutawayAt(clip.cutaways, frame)} frame={frame}>
+          <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', ...(crossing ? transitionStyle(transition, progress, true) : entrance)}}>
+            <CutawayLayer shot={shot} frame={frame}>
               {frameFor(clip, clipIndex, local)}
             </CutawayLayer>
           </div>
@@ -650,7 +665,7 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
           position: 'absolute',
           left: 28,
           bottom: 28,
-          color: 'rgba(255,255,255,0.85)',
+          color: palette && !motionFrame ? palette.ink : 'rgba(255,255,255,0.85)',
           fontSize: 22,
           fontFamily: fonts.notoSansSc,
         }}
@@ -673,11 +688,16 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
           background: caption_plate === 'bar' ? 'rgba(0,0,0,0.55)' : undefined,
           borderRadius: caption_plate === 'bar' ? 16 : undefined,
           padding: caption_plate === 'bar' ? '12px 18px' : undefined,
+          ...(videoStyle ? {
+            bottom: height * .092, fontSize: page.size, padding: '14px 20px',
+            textWrap: 'balance', overflowWrap: 'anywhere', ...captionPlate(palette),
+            ...(captions === 'words' && palette ? {background: '#112333', color: '#FFFFFF'} : {}),
+          } : {}),
         }}
         >
           {captions === 'words' && clip ? (
             <WordLine words={clip.words || []} local={local} fallback={shownCaption} />
-          ) : shownCaption}
+          ) : videoStyle ? page.text : shownCaption}
         </div>
       ) : null}
     </AbsoluteFill>
