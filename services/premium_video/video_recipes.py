@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import update
@@ -31,9 +32,12 @@ class RecipeSettings(BaseModel):
     target_sec: int = Field(default=45, ge=10, le=180)
     direction: Direction = Field(default_factory=Direction)
     video_style: VideoStyle = Field(default_factory=VideoStyle)
+    weights: list[Annotated[float, Field(gt=0, le=100000, strict=True)]] | None = None
 
 
-class NewRecipe(RecipeSettings):
+class RecipeSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     reference: ReferenceChoice | None = None
     work_id: str | None = Field(default=None, pattern=_ID)
 
@@ -44,13 +48,33 @@ class NewRecipe(RecipeSettings):
         return self
 
 
-def _adjust(body: dict, target: int) -> dict:
-    scale = target / body["target_sec"]
-    return {
-        **body, "target_sec": target,
-        "shots": [{**row, "start": round(row["start"] * scale, 3), "end": round(row["end"] * scale, 3)}
-                  for row in body["shots"]],
-    }
+class NewRecipe(RecipeSource, RecipeSettings):
+    pass
+
+
+def _adjust(body: dict, target: int, weights: list[float] | None = None) -> dict:
+    # Preserve the original ratios across duration changes. Round only for display / the director.
+    body = dict(body)
+    if weights is not None:
+        if len(weights) != len(body["shots"]):
+            raise ValueError("镜头数量已变化，请重新查看分段")
+        body["pacing"] = True
+        body["_weights"] = weights
+    ratios = body.setdefault("_weights", [row["end"] - row["start"] for row in body["shots"]])
+    total, elapsed = sum(ratios), 0
+    shots = []
+    for row, ratio in zip(body["shots"], ratios):
+        start = round(target * elapsed / total, 3)
+        elapsed += ratio
+        end = round(target * elapsed / total, 3)
+        if weights is not None and start >= end:
+            raise ValueError("有分段时长太短，请调整时间占比")
+        shots.append({**row, "start": start, "end": end})
+    return {**body, "target_sec": target, "shots": shots}
+
+
+def _public(body: dict) -> dict:
+    return {k: v for k, v in body.items() if not k.startswith("_")}
 
 
 def _from_work(job: PremiumVideoJob) -> dict:
@@ -90,7 +114,7 @@ def _from_work(job: PremiumVideoJob) -> dict:
 
 def _view(row: VideoRecipeVersion) -> dict:
     return {"id": row.id, "series_id": row.series_id, "name": row.name, "revision": row.revision,
-            **json.loads(row.body_json)}
+            **_public(json.loads(row.body_json))}
 
 
 def list_recipes(db: Session) -> list[dict]:
@@ -110,7 +134,7 @@ def resolve_reference(db: Session, choice: ReferenceChoice | RecipeChoice | None
         row = _current(db, choice.recipe_id)
         body = json.loads(row.body_json)
         return {
-            **_adjust(body, choice.target_sec or body["target_sec"]), "source_kind": "recipe",
+            **_public(_adjust(body, choice.target_sec or body["target_sec"])), "source_kind": "recipe",
             "recipe_id": row.id, "series_id": row.series_id, "title": row.name, "revision": row.revision,
         }
     return snapshot(choice) if choice else None
@@ -124,27 +148,31 @@ def retire(db: Session, key: str) -> None:
         raise ValueError("打法已更新或移除，请重新选择")
 
 
+def preview_source(db: Session, form: RecipeSource) -> dict:
+    if form.reference:
+        ref = snapshot(form.reference)
+        return {k: ref[k] for k in ("target_sec", "shots", "strategy", "pacing", "visuals", "estimated", "speech")
+                if k in ref}
+    job = db.get(PremiumVideoJob, form.work_id)
+    if not job:
+        raise LookupError("作品不存在")
+    return _from_work(job)
+
+
 def save_recipe(db: Session, form: RecipeSettings, *, previous: str | None = None) -> dict:
     if previous:
         old = _current(db, previous)
         source = json.loads(old.body_json)
         series_id, revision = old.series_id, old.revision + 1
-        retire(db, previous)
     else:
         assert isinstance(form, NewRecipe)
-        if form.reference:
-            ref = snapshot(form.reference)
-            source = {k: ref[k] for k in ("target_sec", "shots", "strategy", "pacing", "visuals", "estimated", "speech")
-                      if k in ref}
-        else:
-            job = db.get(PremiumVideoJob, form.work_id)
-            if not job:
-                raise LookupError("作品不存在")
-            source = _from_work(job)
+        source = preview_source(db, form)
         series_id, revision = uuid.uuid4().hex, 1
 
-    body = _adjust(source, form.target_sec)
+    body = _adjust(source, form.target_sec, form.weights)
     body.update(video_style=form.video_style.model_dump(), direction=form.direction.model_dump())
+    if previous:
+        retire(db, previous)
     row = VideoRecipeVersion(series_id=series_id, revision=revision, name=form.name,
                              active_name=form.name.casefold(), body_json=json.dumps(body, ensure_ascii=False))
     db.add(row)

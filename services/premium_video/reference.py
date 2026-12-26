@@ -25,12 +25,14 @@ class Direction(BaseModel):
 
     opening: Literal["auto", "question", "result", "scenario"] = "auto"
     tone: Literal["auto", "calm", "brisk", "friendly"] = "auto"
+    speed: Literal["auto", "slow", "fast"] = "auto"
     ending: Literal["auto", "summary", "action", "discussion"] = "auto"
 
 
 _CUES = {
     "question": "用提问开场", "result": "先给有依据的结果", "scenario": "从用户场景切入",
     "calm": "沉稳讲解，重点处停顿", "brisk": "短句明快推进", "friendly": "自然亲切交流",
+    "slow": "放慢讲述，减少每段字数并给重点留白", "fast": "加快讲述，压缩停顿并避免堆叠长句",
     "summary": "一句话总结", "action": "给出具体行动建议", "discussion": "用开放问题收尾",
 }
 
@@ -124,7 +126,8 @@ def outline(reference: dict | None, style: dict | None = None) -> str:
     pacing = "参考各段时间占比" if reference["pacing"] else "按新文案自由调整节奏，时间仅为均分示意"
     guidance = "".join(_CUES[v] + "。" for v in (reference.get("direction") or {}).values() if v in _CUES)
     speech = reference.get("speech") or {}
-    if reference["pacing"] and speech.get("units_per_sec"):
+    speed = (reference.get("direction") or {}).get("speed", "auto")
+    if speed == "auto" and reference["pacing"] and speech.get("units_per_sec"):
         guidance += f"参考语速约每秒 {speech['units_per_sec']:g} 字（英文按词），按新稿调整。"
         if speech.get("median_pause_sec"):
             guidance += f"句间停顿参考 {speech['median_pause_sec']:g} 秒。"

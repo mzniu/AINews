@@ -126,3 +126,31 @@ def test_binding_does_not_touch_locked_lines_or_audio_and_keeps_narration_playbo
         assert before == (row.plan_json, row.timeline_json)
         assert not row.qa_json
         assert json.loads(row.materials_json)["locked_line_ids"] == ["a"]
+
+
+def test_preview_weights_and_pace_are_editable_without_importing_source_text(script, source):
+    client, factory, key, url = script
+    preview = client.post(LIB + "/preview", json={"work_id": key})
+    assert preview.status_code == 200, preview.text
+    assert "先来看看" not in preview.text and len(preview.json()["shots"]) >= 2
+    assert client.get(LIB).json()["items"] == []
+    preview = client.post(LIB + "/preview", json={"reference": CHOICE})
+    assert preview.status_code == 200 and preview.json()["shots"][-1]["end"] == 60
+    spec = {**SPEC, "weights": [1, 2], "direction": {"speed": "slow"}}
+    recipe = create(client, **spec)
+    assert recipe["shots"][0]["end"] == recipe["shots"][1]["start"] == 15
+    assert recipe["pacing"] and "放慢" in reference.outline(recipe)
+    for weights in [[0, 1], [1], [-1, 1], [1, "x"]]:
+        assert client.put(f"{LIB}/{recipe['id']}", json={**spec, "weights": weights}).status_code in (409, 422)
+    for length in (10, 175, 19, 179, 45):
+        recipe = client.put(f"{LIB}/{recipe['id']}", json={**SPEC, "target_sec": length}).json()
+        assert recipe["shots"][0]["end"] == round(length / 3, 3)
+        assert recipe["shots"][-1]["end"] == length
+    assert client.get(LIB).json()["items"] == [recipe]
+
+
+def test_conflicting_rename_keeps_original_live(source):
+    client, factory = _client()
+    a, b = create(client, name="A"), create(client, name="B")
+    assert client.put(f"{LIB}/{b['id']}", json={**SPEC, "name": "a"}).status_code == 409
+    assert {item["id"] for item in client.get(LIB).json()["items"]} == {a["id"], b["id"]}

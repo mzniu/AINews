@@ -22,7 +22,8 @@ from services.premium_video.jobs import (
 from services.premium_video.reference import ReferenceChoice, VideoStyle, effective_style
 from services.premium_video.video_review import Window, review
 from services.premium_video.video_recipes import (
-    NewRecipe, RecipeChoice, RecipeSettings, list_recipes, resolve_reference, retire, save_recipe,
+    NewRecipe, RecipeChoice, RecipeSettings, RecipeSource, list_recipes, preview_source, resolve_reference,
+    retire, save_recipe,
 )
 from services.premium_video.plan import DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE
 from services.premium_video.plan import validate_plan
@@ -238,6 +239,16 @@ def review_video(job_id: str, window: Window = "latest", db=Depends(get_db)):
     if db.get(PremiumVideoJob, job_id) is None:
         raise HTTPException(status_code=404, detail="作品不存在")
     return review(db, window, work_id=job_id)
+
+
+@router.post("/video-recipes/preview")
+def preview_recipe(payload: RecipeSource, db=Depends(get_db)):
+    try:
+        return preview_source(db, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/video-recipes")
