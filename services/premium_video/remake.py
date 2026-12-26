@@ -329,7 +329,9 @@ def issues(job, plan, pack):
 
 
 def state(job):
+    from services.premium_video.remake_production import status
+
     plan, pack = _load_json(job.plan_json), _load_json(job.materials_json)
     return {"version": pack["remake_version"], "source_url": f"/api/premium-videos/{job.id}/remake/source",
             "edit": draft(plan, pack).model_dump(), "can_undo": bool(pack.get("remake_history")),
-            "issues": issues(job, plan, pack)}
+            "issues": issues(job, plan, pack), **status(job, plan, pack)}

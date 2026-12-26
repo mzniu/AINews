@@ -44,7 +44,7 @@ def _remove_job_files(job: PremiumVideoJob, reserved: set[Path] | None = None) -
         for path in versions.glob("*.mp4"):
             if path.stem.isdecimal() and path.resolve() not in reserved:
                 path.unlink(missing_ok=True)
-    for folder in ("avatar", "cutaways"):
+    for folder in ("avatar", "cutaways", "remake"):
         media = video_root / job_id / folder
         if media.resolve() == media:
             _remove_tree(media)

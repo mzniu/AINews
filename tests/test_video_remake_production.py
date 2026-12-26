@@ -1,0 +1,131 @@
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from services.premium_video import avatar, narration, qa, render_props
+from src.db.models.premium_video import PremiumVideoJob, PresenterProfile
+from tests.test_video_remake import create, read, source, studio
+from tests.test_video_remake_edit import edit, save
+
+
+@pytest.fixture
+def production(studio, monkeypatch, tmp_path):
+    client, factory, _ = studio
+    picture = tmp_path / "host.png"
+    Image.new("RGB", (100, 200), "white").save(picture)
+    with factory() as db:
+        profile = db.get(PresenterProfile, "host")
+        profile.avatar_kind, profile.avatar_path = "image", str(picture)
+        db.commit()
+    calls = []
+
+    def speak(text, voice):
+        calls.append("speak:" + text)
+        path = tmp_path / f"{len(calls)}.mp3"
+        path.write_bytes(text.encode())
+        return {"audio_path": str(path), "duration": 6.1}
+
+    def render(props, output, **kwargs):
+        assert props["composition"] == "VideoRemake"
+        assert props["duration"] == pytest.approx(25)
+        assert Path(props["avatar_path"]).is_file() and Path(props["narration_path"]).is_file()
+        assert not props.get("bgm_path")
+        calls.append("preview" if props["preview"] else "render")
+        Path(output).write_bytes(calls[-1].encode())
+
+    def lips(**kwargs):
+        calls.append("lips")
+        Path(kwargs["output_path"]).write_bytes(b"lips")
+
+    monkeypatch.setattr(narration, "production_backends",
+                        lambda rate: {"preset_tts": speak, "clone_tts": None, "transcribe": None})
+    monkeypatch.setattr(avatar, "get_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(avatar, "production_join_audio", lambda clips, output: output.write_bytes(b"joined"))
+    monkeypatch.setattr(avatar, "production_run_ai", lips)
+    monkeypatch.setattr(avatar, "production_probe_video", lambda _: 25.8)
+    monkeypatch.setattr(qa, "render_narrated_cut", render)
+    monkeypatch.setattr(render_props, "render_narrated_cut", render)
+    monkeypatch.setattr(qa, "normalize_render_loudness", lambda *args, **kwargs: None)
+    monkeypatch.setattr(qa, "_production_probe", lambda _: {
+        "duration": 25, "width": 1080, "height": 1920, "fps": 24, "audio_streams": 1})
+    monkeypatch.setattr(qa, "_production_silence", lambda _: False)
+    monkeypatch.setattr(qa, "_production_loudness", lambda _: -16)
+    url = create(studio, profile_id="host")
+    draft = edit(client, url)
+    for line in draft["lines"]:
+        line["text"] = line["role"] + "讲解。"
+    save(client, url, draft)
+    return client, factory, url, calls
+
+
+def run(client, url, action, expected=200, **kwargs):
+    version = edit(client, url)["version"]
+    response = client.post(url + "/remake/produce", json={"version": version, "action": action, **kwargs})
+    assert response.status_code == expected, response.text
+    return response.json()
+
+
+def test_require_current_sample_before_export_reuse_voice_after_picture_change(production):
+    client, factory, url, calls = production
+    run(client, url, "export", 409)
+    assert not calls
+    run(client, url, "preview")
+    assert calls[-1] == "preview" and calls.count("lips") == 0 and len(calls) == 5
+    state = read(client, url)[0]["remake"]
+    assert state["duration_sec"] == pytest.approx(25) and state["audio_ready"]
+    assert client.get(state["preview_url"]).content == b"preview"
+    draft = edit(client, url)
+    draft["lines"][1]["shots"][0]["presenter"] = "hidden"
+    save(client, url, draft)
+    assert not read(client, url)[0]["remake"]["preview_url"]
+    assert client.get(state["preview_url"]).status_code == 409
+    run(client, url, "export", 409, preview_id=state["preview_id"])
+    run(client, url, "preview")
+    assert calls[4:] == ["preview", "preview"]
+    state = read(client, url)[0]["remake"]
+    run(client, url, "export", preview_id=state["preview_id"])
+    work, plan, pack = read(client, url)
+    assert calls[6:] == ["lips", "render"] and work["status"] == "ready"
+    assert client.get(work["video_url"]).content == b"render"
+    manifest = json.loads(work["qa_json"])["remake"]
+    assert manifest["source_sha256"] == pack["remake"]["sha256"] and manifest["source_revision"] == 2
+    assert manifest["rights"]["basis"] == "structure" and manifest["used_assets"] == []
+    assert manifest["duration_sec"] == pytest.approx(25)
+    assert manifest["lines"][1]["shots"][0]["presenter"] == "hidden"
+    assert "原片字幕" not in str(manifest) and "audio_path" not in str(manifest)
+
+
+def test_narrate_only_and_incremental_line_cache(production):
+    client, factory, url, calls = production
+    run(client, url, "narrate")
+    assert len(calls) == 4 and not read(client, url)[0]["remake"]["preview_url"]
+    draft = edit(client, url)
+    draft["lines"][1]["text"] = "请看新版。"
+    save(client, url, draft)
+    run(client, url, "preview")
+    assert calls[4:] == ["speak:请看新版。", "preview"]
+    state = read(client, url)[0]["remake"]
+    with factory() as db:
+        db.get(PresenterProfile, "host").likeness_authorized = False
+        db.commit()
+    run(client, url, "export", 409, preview_id=state["preview_id"])
+    assert "lips" not in calls
+
+
+def test_duration_and_fact_conflicts_do_not_waste_avatar_work(production):
+    client, _, url, calls = production
+    draft = edit(client, url)
+    draft.update(target_sec=20, strict_duration=True)
+    draft["lines"][2]["text"] = "我的测试提高了50%。"
+    save(client, url, draft)
+    assert "50" in run(client, url, "preview", 409)["detail"]
+    assert not calls
+    draft = edit(client, url)
+    draft["lines"][2]["source_note"] = "测量记录显示提高50%"
+    save(client, url, draft)
+    run(client, url, "preview")
+    state = read(client, url)[0]["remake"]
+    assert "20" in run(client, url, "export", 409, preview_id=state["preview_id"])["detail"]
+    assert "lips" not in calls

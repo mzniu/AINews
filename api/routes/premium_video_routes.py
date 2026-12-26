@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
-from services.premium_video import remake, remake_media
+from services.premium_video import remake, remake_media, remake_production
 from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
 from services.premium_video.image_analysis import production_analyze
@@ -298,6 +298,33 @@ def search_remake_images(job_id: str, payload: remake_media.ImageQuery, db=Depen
     return {"items": hits, "note": note}
 
 
+@router.get("/{job_id}/remake/preview/{key}")
+def remake_preview(job_id: str, key: str, db=Depends(get_db)):
+    job = _remake_job(db, job_id)
+    try:
+        path = remake_production.preview_file(job, key)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{job_id}/remake/produce", dependencies=[Depends(_reserve_edit)])
+def produce_remake(job_id: str, payload: remake_production.Production, db=Depends(get_db)):
+    import subprocess
+
+    job = _remake_job(db, job_id, edit=True)
+    try:
+        remake_production.produce(db, job, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        # A successful narration or continuous avatar is durable even when a later stage fails.
+        job.error = str(exc)[:500]
+        db.commit()
+        raise HTTPException(status_code=400, detail=job.error) from exc
+    return {"stage": job.stage, "status": job.status, "remake": remake.state(job)}
+
+
 @router.get("/{job_id}/remake/source")
 def remake_source(job_id: str, db=Depends(get_db)):
     job = _remake_job(db, job_id)
@@ -392,7 +419,8 @@ def _editable_work(db, job_id: str):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
-    if job_is_busy(job_id) or job.status != "active":
+    retry = job.status == "qa_failed" and production_mode_for_job(job) == REMAKE_MODE
+    if job_is_busy(job_id) or (job.status != "active" and not retry):
         raise HTTPException(status_code=409, detail="仅可修改空闲的创作中作品")
     return job
 
