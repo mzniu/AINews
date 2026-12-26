@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from services.premium_video.materials import build_story_pack
 from services.premium_video.reference import effective_style, locked_line_error
 from services.premium_video.plan import (
-    DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE, PRODUCTION_MODES,
+    ARTICLE_MODES, DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE, PRODUCTION_MODES, REMAKE_MODE,
     validate_plan, with_full_digital_presenter,
 )
 from src.db.models.ingestion import IngestedArticle
@@ -40,11 +40,13 @@ def list_agent_works(session: Session) -> list[dict]:
     rows.sort(key=lambda job: job.updated_at or job.created_at or datetime.min, reverse=True)
     works = []
     for job in rows:
-        article = session.get(IngestedArticle, job.entry_article_id)
-        ref = _load_json(job.materials_json).get("reference") or {}
+        article = session.get(IngestedArticle, job.entry_article_id) if job.entry_article_id else None
+        pack = _load_json(job.materials_json)
+        ref = pack.get("reference") or pack.get("remake") or {}
+        title = _load_json(job.plan_json).get("title") if pack.get("remake") else None
         works.append({
             "id": job.id,
-            "title": article.title if article is not None and article.title else "未选素材",
+            "title": title or (article.title if article is not None else "") or "未选素材",
             "status": job.status,
             "status_label": STATUS_LABEL.get(job.status, job.status),
             "stage": job.stage,
@@ -407,13 +409,13 @@ def open_or_create(
 
 def is_standard_work(job: PremiumVideoJob) -> bool:
     pack = _load_json(job.materials_json)
-    return not (pack.get("reference") or pack.get("reference_version"))
+    return not (pack.get("reference") or pack.get("reference_version") or pack.get("remake"))
 
 
 def open_or_create_with_status(
     session: Session, entry_article_id: str, production_mode: str, *, reference: dict | None = None,
 ) -> tuple[PremiumVideoJob, bool]:
-    if production_mode not in PRODUCTION_MODES:
+    if production_mode not in ARTICLE_MODES:
         raise ValueError("生产模式标识无效")
     article = session.get(IngestedArticle, entry_article_id)
     if article is None:
@@ -462,6 +464,8 @@ def save_plan(
 
     materials = _load_json(job.materials_json)
     existing = _load_json(job.plan_json)
+    if existing.get("production_mode") == REMAKE_MODE:
+        return ["请在复刻工作台编辑分段"]
     plan = dict(existing) if isinstance(existing, dict) else {}
     plan["profile_id"] = profile_id or None
     from services.premium_video.text_encoding import repair_plan_text

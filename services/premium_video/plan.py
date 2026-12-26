@@ -10,7 +10,9 @@ _PATH = re.compile(
 )
 DEFAULT_PRODUCTION_MODE = "narrated_cut"
 DIGITAL_HUMAN_NEWS_MODE = "digital_human_news"
-PRODUCTION_MODES = frozenset({DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE})
+REMAKE_MODE = "video_remake"
+ARTICLE_MODES = frozenset({DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE})
+PRODUCTION_MODES = ARTICLE_MODES | {REMAKE_MODE}
 DIGITAL_NEWS_CHAPTERS = (
     "opening",
     "fact",
@@ -109,7 +111,7 @@ def validate_plan(
     errors: list[str] = []
     errors.extend(_plan_structural_path_errors(plan))
     production_mode = str(plan.get("production_mode") or DEFAULT_PRODUCTION_MODE)
-    if production_mode not in PRODUCTION_MODES:
+    if production_mode not in ARTICLE_MODES:
         errors.append("生产模式标识无效")
     lines = plan.get("lines")
     if not isinstance(lines, list) or not lines:

@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
+from services.premium_video import remake
 from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
 from services.premium_video.image_analysis import production_analyze
@@ -25,7 +26,7 @@ from services.premium_video.video_recipes import (
     NewRecipe, RecipeChoice, RecipeSettings, RecipeSource, list_recipes, preview_source, resolve_reference,
     retire, save_recipe, WorkPreviewChanged,
 )
-from services.premium_video.plan import DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE
+from services.premium_video.plan import DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE, REMAKE_MODE
 from services.premium_video.plan import validate_plan
 from services.premium_video.skills import run_production
 from services.premium_video.turns import handle_text, select_profile
@@ -168,6 +169,8 @@ def _load(raw: str | None) -> dict:
 
 
 def agree_enabled(db, job: PremiumVideoJob) -> bool:
+    if production_mode_for_job(job) == REMAKE_MODE:
+        return False
     plan = _load(job.plan_json)
     materials = _load(job.materials_json)
     from services.premium_video.profiles import split_passed_profiles
@@ -217,6 +220,37 @@ def create_job(payload: CreateJob, db=Depends(get_db)):
         "created": created,
         "production_mode": payload.production_mode,
     }
+
+
+def _article_only(job):
+    if production_mode_for_job(job) == REMAKE_MODE:
+        raise HTTPException(status_code=409, detail="请在复刻工作台编辑或制作此作品")
+
+
+def _remake_job(db, job_id: str, *, edit=False):
+    job = _editable_work(db, job_id) if edit else db.get(PremiumVideoJob, job_id)
+    if not job or production_mode_for_job(job) != REMAKE_MODE:
+        raise HTTPException(status_code=404, detail="复刻作品不存在")
+    return job
+
+
+@router.post("/remakes")
+def new_remake(payload: remake.CreateRemake, db=Depends(get_db)):
+    try:
+        job = remake.create(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"job_id": job.id, "production_mode": REMAKE_MODE}
+
+
+@router.get("/{job_id}/remake/source")
+def remake_source(job_id: str, db=Depends(get_db)):
+    job = _remake_job(db, job_id)
+    try:
+        path = remake.source_path(_load(job.materials_json)["remake"])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return FileResponse(path, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/video-recipes")
@@ -329,6 +363,7 @@ def put_video_style(job_id: str, payload: VideoStyle, db=Depends(get_db)):
 @router.put("/{job_id}/cutaways", dependencies=[Depends(_reserve_edit)])
 def put_cutaways(job_id: str, payload: CutawayEdit, db=Depends(get_db)):
     job = _editable_work(db, job_id)
+    _article_only(job)
     try:
         save_edit(job, payload)
     except LookupError as exc:
@@ -397,6 +432,7 @@ def delete_cutaway_asset(job_id: str, asset_id: str, db=Depends(get_db)):
 @router.put("/{job_id}/line-lock", dependencies=[Depends(_reserve_edit)])
 def set_line_lock(job_id: str, payload: LineLock, db=Depends(get_db)):
     job = _editable_work(db, job_id)
+    _article_only(job)
     lines = _load(job.plan_json).get("lines") or []
     if not payload.line_id or sum(str(row.get("id")) == payload.line_id for row in lines) != 1:
         raise HTTPException(status_code=409, detail="当前句子已变更，请刷新后再试")
@@ -415,6 +451,7 @@ def set_line_lock(job_id: str, payload: LineLock, db=Depends(get_db)):
 
 def _change_reference(db, job_id: str, reference: dict | None):
     job = _editable_work(db, job_id)
+    _article_only(job)
     pack = _load(job.materials_json)
     if reference:
         pack["reference"] = reference
@@ -485,6 +522,7 @@ def put_plan(job_id: str, payload: PlanBody, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
+    _article_only(job)
     if payload.production_mode and payload.production_mode != production_mode_for_job(job):
         raise HTTPException(status_code=400, detail="不能在已有任务里切换生产模式，请从候选库新建对应模式的任务。")
     errors = save_plan(
@@ -552,7 +590,8 @@ def get_job(job_id: str, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
-    _persist_plan_encoding(job, db)
+    if production_mode_for_job(job) != REMAKE_MODE:
+        _persist_plan_encoding(job, db)
     messages = (
         db.query(PremiumVideoMessage)
         .filter_by(job_id=job.id)
@@ -569,6 +608,8 @@ def get_job(job_id: str, db=Depends(get_db)):
 
     ready = publish_cut(job)
     payload = _job_payload(job)
+    if payload["production_mode"] == REMAKE_MODE:
+        payload["remake"] = remake.state(job)
     payload["cutaway_editor"] = editor_rows(job)
     payload["video_url"] = f"/api/premium-videos/{job.id}/video" if ready else ""
     plan = _load(job.plan_json)
@@ -763,6 +804,7 @@ def post_message(job_id: str, payload: UserText, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
+    _article_only(job)
     message = handle_text(
         db,
         job,
@@ -780,6 +822,7 @@ def post_profile(job_id: str, payload: ProfileChoice, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
+    _article_only(job)
     if job_is_busy(job.id):
         raise HTTPException(status_code=409, detail="这一步还在进行")
     try:
@@ -798,6 +841,7 @@ def post_agree(job_id: str, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
+    _article_only(job)
     previous = job.stage
     agree(db, job)
     from services.premium_video.advance import advance_after_agree

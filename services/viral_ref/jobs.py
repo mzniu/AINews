@@ -172,6 +172,17 @@ def get_job(job_id: str) -> dict[str, Any] | None:
     return public_job_view(meta, include_blueprint=True)
 
 
+@_serialized
+def video_snapshot(job_id: str, revision: int) -> tuple[dict, str]:
+    """Read the revision, analysis and original fingerprint under the same lock."""
+    job = get_job(job_id)
+    if not job or job["source_kind"] != "video" or job["status"] != "analyzed" or not job["blueprint"]:
+        raise ValueError("请先完成视频拆解")
+    if job["blueprint_revision"] != revision:
+        raise ValueError("拆解版本已更新，请刷新后再选")
+    return job, _read_json(job_meta_path(job_id)).get("sha256", "")
+
+
 def _videos():
     for path in viral_ref_root().glob("*/job.json"):
         meta = _read_json(path)
