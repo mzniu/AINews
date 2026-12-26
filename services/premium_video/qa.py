@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -170,13 +171,15 @@ def _production_probe(path: str) -> dict:
 
 
 def _production_silence(path: str) -> bool:
+    # A sentence break is expected. Check the peak of the entire first audio
+    # stream instead of rejecting a film on the first half-second of silence.
     result = subprocess.run(
-        [_tool(resolve_ffmpeg_exe(), "视频处理工具"), "-i", path, "-af", "silencedetect=n=-50dB:d=0.5", "-f", "null", "-"],
-        capture_output=True,
-        text=True,
+        [_tool(resolve_ffmpeg_exe(), "视频处理工具"), "-hide_banner", "-nostdin", "-i", path,
+         "-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
-    log = (result.stderr or "") + (result.stdout or "")
-    return "silence_start" in log
+    peak = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", result.stderr or "")
+    return peak is None or float(peak[1]) <= -50
 
 
 def normalize_render_loudness(path: str | Path, target_lufs: float) -> Path:
