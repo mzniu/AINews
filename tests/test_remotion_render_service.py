@@ -1,6 +1,9 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from services.ingestion.remotion_render_service import (
     _composition_for_layout,
@@ -174,6 +177,20 @@ def test_render_with_remotion_not_installed(mock_avail):
     assert result["error"] == "remotion_not_installed"
 
 
+@pytest.fixture()
+def render_root(tmp_path, monkeypatch):
+    # Only relocate the renderer's assets. Lazy font/template imports need the real config.
+    from services.ingestion import media_fonts, remotion_render_service, render_templates
+
+    monkeypatch.setattr("src.utils.paths.get_data_dir", lambda: tmp_path / "writable-media")
+    monkeypatch.setattr(remotion_render_service, "Config", SimpleNamespace(ROOT_DIR=tmp_path))
+    monkeypatch.setattr(render_templates, "RENDER_TEMPLATES_LOCAL_PATH", tmp_path / "local.yaml")
+    media_fonts.load_media_font_catalog.cache_clear()
+    yield
+    media_fonts.load_media_font_catalog.cache_clear()
+
+
+@pytest.mark.usefixtures("render_root")
 @patch("services.ingestion.remotion_render_service.remotion_available", return_value=True)
 @patch("services.ingestion.remotion_render_service.subprocess.run")
 def test_render_with_remotion_success(mock_run, mock_avail, tmp_path, monkeypatch):
@@ -182,9 +199,6 @@ def test_render_with_remotion_success(mock_run, mock_avail, tmp_path, monkeypatc
     (remotion_dir / "package.json").write_text("{}", encoding="utf-8")
     out_dir = tmp_path / "data" / "videos"
     out_dir.mkdir(parents=True)
-    monkeypatch.setattr(
-        "services.ingestion.remotion_render_service.Config.ROOT_DIR", tmp_path
-    )
     monkeypatch.setenv("REMOTION_PROJECT_DIR", str(remotion_dir))
 
     def _fake_run(cmd, **kwargs):
@@ -210,6 +224,7 @@ def test_render_with_remotion_success(mock_run, mock_avail, tmp_path, monkeypatc
     assert result["composition"] == "ChronicleVideo"
 
 
+@pytest.mark.usefixtures("render_root")
 @patch("services.ingestion.remotion_render_service.remotion_available", return_value=True)
 @patch("services.ingestion.remotion_render_service.subprocess.run")
 def test_render_with_remotion_poster_writes_poster_props(mock_run, mock_avail, tmp_path, monkeypatch):
@@ -218,7 +233,6 @@ def test_render_with_remotion_poster_writes_poster_props(mock_run, mock_avail, t
     remotion_dir = tmp_path / "remotion"
     (remotion_dir / "node_modules").mkdir(parents=True)
     (remotion_dir / "package.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr("services.ingestion.remotion_render_service.Config.ROOT_DIR", tmp_path)
     monkeypatch.setenv("REMOTION_PROJECT_DIR", str(remotion_dir))
 
     def _fake_run(cmd, **kwargs):
@@ -231,7 +245,6 @@ def test_render_with_remotion_poster_writes_poster_props(mock_run, mock_avail, t
     from PIL import Image
 
     Image.new("RGB", (800, 450), (10, 10, 10)).save(image)
-    monkeypatch.setattr("src.utils.paths.get_data_dir", lambda: tmp_path / "writable-media")
     template = get_render_template("tech_news_poster")
     result = render_with_remotion(
         article_id="p1",
