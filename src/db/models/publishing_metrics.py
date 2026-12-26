@@ -24,6 +24,8 @@ class PublishPostMetricSnapshot(Base):
     job_id: Mapped[str] = mapped_column(String(32), ForeignKey("publish_jobs.id"), nullable=False)
     account_id: Mapped[str] = mapped_column(String(32), ForeignKey("publisher_accounts.id"), nullable=False)
     platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    # A job can be rebound to another platform post after a sync.
+    platform_post_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
     snapshot_date: Mapped[date] = mapped_column(Date, nullable=False)
     view_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     like_count: Mapped[int | None] = mapped_column(Integer, nullable=True)

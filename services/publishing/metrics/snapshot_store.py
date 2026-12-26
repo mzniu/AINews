@@ -43,6 +43,7 @@ def upsert_metric_snapshot(
         )
         session.add(row)
 
+    row.platform_post_id = (metrics.platform_post_id or "").strip() or None
     row.view_count = metrics.view_count
     row.like_count = metrics.like_count
     row.comment_count = metrics.comment_count

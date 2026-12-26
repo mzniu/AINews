@@ -64,8 +64,10 @@ def test_upsert_metric_snapshot_creates_and_updates():
     )
     session.commit()
     assert row1.view_count == 100
+    assert row1.platform_post_id == "note1"
 
     metrics.view_count = 150
+    metrics.platform_post_id = "note2"
     row2 = upsert_metric_snapshot(
         session,
         job_id="job1",
@@ -77,6 +79,7 @@ def test_upsert_metric_snapshot_creates_and_updates():
     session.commit()
     assert row2.id == row1.id
     assert row2.view_count == 150
+    assert row2.platform_post_id == "note2"
     assert session.query(PublishPostMetricSnapshot).count() == 1
 
 

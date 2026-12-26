@@ -28,6 +28,7 @@ def release(db, recipe, key, account="acc", post_id=None):
 def metric(db, post, hours, views, rate=None, platform="douyin", account=None):
     fetched = START + timedelta(hours=hours)
     db.add(Metric(job_id=post.id, account_id=account or post.account_id, platform=platform,
+                  platform_post_id=post.platform_post_id,
                   fetched_at=fetched, snapshot_date=fetched.date(), view_count=views, like_count=0,
                   completion_rate=rate, play_3s_rate=31.2, raw_json='{"private":"sensitive"}'))
     db.commit()
@@ -125,3 +126,44 @@ def test_old_tasks_changed_exports_and_unmatched_data_not_misattributed(studio_d
     assert not client.get(f"{LIB}/{first['id']}/review").json()["items"]
     assert client.get(f"{LIB}/unknown/review").status_code == 404
     assert client.get(f"{BASE}/unknown/review").status_code == 404
+
+
+def test_review_ignores_snapshots_of_a_previously_bound_post_and_empty_syncs(studio_db, source):
+    from services.publishing.metrics.adapters.base import PostMetricsItem
+    from services.publishing.metrics.query import bind_published_post
+    from services.publishing.metrics.snapshot_store import upsert_metric_snapshot
+
+    client, db = studio_db
+    recipe = create(client)
+    work, post = release(db, recipe, "a")
+    url = f"{BASE}/{work.id}/review"
+
+    def sync(hours, views):
+        fetched = START + timedelta(hours=hours)
+        entry = upsert_metric_snapshot(db, job_id=post.id, account_id=post.account_id,
+                                       platform="douyin", snapshot_date=fetched.date(),
+                                       metrics=PostMetricsItem(platform_post_id=post.platform_post_id,
+                                                               view_count=views))
+        entry.fetched_at = fetched
+        post.metrics_match_status = "matched"
+        db.commit()
+
+    sync(26, 23456)
+    # An upgrade cannot recover what a historical record was bound to.
+    db.query(Metric).one().platform_post_id = None
+    db.commit()
+    assert client.get(url).json()["items"][0]["metrics"] is None
+    sync(26, 23456)
+    assert client.get(url).json()["items"][0]["metrics"]["view_count"] == 23456
+    bind_published_post(db, job_id=post.id, platform_post_id="correct-post")
+    db.commit()
+    assert client.get(url).json()["items"][0]["metrics"] is None
+    sync(52, None)
+    assert client.get(url).json()["groups"][0]["sample_size"] == 0
+    sync(98, 0)
+    sync(122, None)
+    for window in ("latest", "24h", "72h"):
+        data = client.get(url + "?window=" + window).json()
+        assert data["groups"][0]["sample_size"] == 1
+        assert data["items"][0]["metrics"]["view_count"] == 0
+        assert "correct-post" not in str(data)

@@ -188,6 +188,7 @@ def _ensure_sqlite_columns(engine) -> None:
         snap_rows = conn.execute(text("PRAGMA table_info(publish_post_metric_snapshots)")).fetchall()
         snap_columns = {row[1] for row in snap_rows}
         snap_migrations = {
+            "platform_post_id": "VARCHAR(256)",
             "play_3s_rate": "REAL",
             "completion_rate": "REAL",
             "avg_watch_sec": "REAL",
@@ -325,6 +326,10 @@ def init_db(database_url: str | None = None) -> None:
             conn.execute(text(
                 "ALTER TABLE ingested_articles "
                 "ADD COLUMN IF NOT EXISTS editorial_score_total DOUBLE PRECISION"
+            ))
+            conn.execute(text(
+                "ALTER TABLE publish_post_metric_snapshots "
+                "ADD COLUMN IF NOT EXISTS platform_post_id VARCHAR(256)"
             ))
     from src.db.article_image_schema import ensure_article_image_hash_columns
     from src.db.crawl_heartbeat_schema import ensure_crawl_heartbeat_columns

@@ -72,6 +72,30 @@ def test_existing_sqlite_gains_nullable_editorial_score_without_changing_old_row
         engine.dispose()
 
 
+def test_snapshot_upgrade_preserves_unidentified_historical_records(tmp_path):
+    url = f"sqlite:///{(tmp_path / 'post-id.db').as_posix()}"
+    init_db(url)
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            if "platform_post_id" in {c["name"] for c in inspect(conn).get_columns("publish_post_metric_snapshots")}:
+                conn.execute(text("ALTER TABLE publish_post_metric_snapshots DROP COLUMN platform_post_id"))
+            conn.execute(text(
+                "INSERT INTO publish_post_metric_snapshots"
+                " (id, job_id, account_id, platform, snapshot_date, fetched_at, view_count)"
+                " VALUES ('old', 'job', 'acc', 'douyin', '2025-01-01', CURRENT_TIMESTAMP, 42)"
+            ))
+        _ensure_sqlite_columns(engine)
+        _ensure_sqlite_columns(engine)
+        with engine.connect() as conn:
+            assert conn.execute(text(
+                "SELECT view_count, platform_post_id FROM publish_post_metric_snapshots WHERE id='old'"
+            )).one() == (42, None)
+        assert compare_schema_to_orm(engine) == []
+    finally:
+        engine.dispose()
+
+
 def test_sqlite_performance_indexes_are_created_idempotently(tmp_path):
     from src.db.performance_indexes import ensure_sqlite_performance_indexes
 

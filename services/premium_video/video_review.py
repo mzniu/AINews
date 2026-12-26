@@ -35,7 +35,7 @@ def record_release(db: Session, work: PremiumVideoJob, post: PublishJob) -> None
 
 
 def _utc(value: datetime | None) -> str | None:
-    return value.isoformat() + "Z" if value else None
+    return value.isoformat(timespec="microseconds") + "Z" if value else None
 
 
 def _snapshot_map(db: Session, posts: dict, window: Window) -> dict:
@@ -46,7 +46,7 @@ def _snapshot_map(db: Session, posts: dict, window: Window) -> dict:
     delay = {"latest": 0, "24h": 24, "72h": 72}[window]
     for index in range(0, len(ids), 500):
         query = db.query(Snapshot).options(load_only(
-            Snapshot.job_id, Snapshot.fetched_at, Snapshot.platform, Snapshot.account_id,
+            Snapshot.job_id, Snapshot.fetched_at, Snapshot.platform, Snapshot.account_id, Snapshot.platform_post_id,
             *(getattr(Snapshot, key) for key in FIELDS),
         )).filter(Snapshot.job_id.in_(ids[index:index+500]))
         sort = Snapshot.fetched_at.desc() if not delay else Snapshot.fetched_at.asc()
@@ -56,12 +56,17 @@ def _snapshot_map(db: Session, posts: dict, window: Window) -> dict:
             post, platform = posts[snap.job_id]
             if post.account_id != snap.account_id or platform != snap.platform:
                 continue
+            # A prior sync may refer to a different work, even after an exact re-match.
+            # Historical records without an ID remain in the publishing dashboard.
+            if not snap.platform_post_id or snap.platform_post_id != (post.platform_post_id or "").strip():
+                continue
             if not post.published_at and delay:
                 continue
             if post.published_at and snap.fetched_at < post.published_at + timedelta(hours=delay):
                 continue
-            selected[snap.job_id] = {**{field: getattr(snap, field) for field in FIELDS},
-                                     "fetched_at": _utc(snap.fetched_at)}
+            values = {field: getattr(snap, field) for field in FIELDS}
+            if any(value is not None for value in values.values()):
+                selected[snap.job_id] = {**values, "fetched_at": _utc(snap.fetched_at)}
     return selected
 
 
