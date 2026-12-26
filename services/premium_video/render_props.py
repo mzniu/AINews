@@ -31,6 +31,27 @@ def build_narrated_cut_props(job) -> dict:
     return _with_cutaways(job, _speech_props(job))
 
 
+def build_remake_props(job, *, preview=None) -> dict:
+    """Both outputs use the same absolute frame clock and continuous speech track."""
+    from services.premium_video.avatar import continuous_avatar_ready
+    from services.premium_video.jobs import narration_matches_plan
+
+    if not narration_matches_plan(job):
+        raise RuntimeError("口播已变更，请重新配音")
+    timeline = _load(job.timeline_json)
+    if preview is None and not continuous_avatar_ready(job):
+        raise RuntimeError("请先生成全片口型")
+    track = preview or timeline["avatar"]
+    props = _speech_props(job)
+    props.update(composition="VideoRemake", width=1080, height=1920, fps=24,
+                 preview=preview is not None, avatar_path=track["path"], narration_path=track["audio_path"],
+                 narration_seconds=props["duration"], avatar_seconds=track.get("video_seconds", 0))
+    for clip in props["clips"]:
+        clip.pop("audio_path", None)
+        clip.pop("avatar_path", None)
+    return _with_cutaways(job, props)
+
+
 def preferred_image_path(image: dict) -> str:
     clean = image.get("clean")
     if isinstance(clean, dict) and clean.get("status") == "cleaned" and clean.get("cleaned_path"):
@@ -282,8 +303,14 @@ def _with_cutaways(job, props: dict) -> dict:
         shots = (tracks.get(str(clip["id"])) or {}).get("shots")
         if not shots:
             continue
-        start = math.ceil(clip["start"] * fps)
-        end = min(output_frames, math.ceil((clip["start"] + clip["duration"]) * fps))
+        remake = props["composition"] == "VideoRemake"
+        if remake:
+            # Let the final shot fill the pause. Round absolute cut points, never individual lengths.
+            start = math.floor(clip["start"] * fps + .5)
+            end = math.floor(props["clips"][i]["start"] * fps + .5) if i < len(props["clips"]) else output_frames
+        else:
+            start = math.ceil(clip["start"] * fps)
+            end = min(output_frames, math.ceil((clip["start"] + clip["duration"]) * fps))
         if end - start < len(shots):
             raise RuntimeError(f"第 {i} 句时长太短，镜头过多，请减少镜头或延长配音")
         total = sum(shot["weight"] for shot in shots)
@@ -311,6 +338,8 @@ def _with_cutaways(job, props: dict) -> dict:
                     props["clean_notes"].append({"image_id": image["id"], "status": clean["status"],
                                                  "reason": clean.get("reason") or ""})
             clip["cutaways"].append({"from_frame": cursor, "frames": boundary - cursor, "visual": visual})
+            if remake:
+                clip["cutaways"][-1].update(presenter=shot["presenter"], position=shot["position"])
             cursor = boundary
     return props
 
@@ -662,6 +691,9 @@ def render_narrated_cut(
 
     if comp_name == "DigitalHumanNews":
         sync_digital_human_news_sources(project)
+    if comp_name == "VideoRemake":
+        from services.premium_video.remotion_workspace import sync_remake_sources
+        sync_remake_sources(project)
     sync_narrated_sources(project)
     if props.get("videoStyle") and comp_name in {"NarratedCut", "DigitalHumanNews"}:
         components = project / "src" / "compositions"
@@ -697,6 +729,7 @@ def render_narrated_cut(
                 str(output_path),
                 f"--props={props_path}",
                 "--codec=h264",
+                *([f"--scale={1 / 3}", "--crf=27"] if comp_name == "VideoRemake" and props.get("preview") else []),
             ],
             cwd=str(project),
             env=env,

@@ -1,4 +1,5 @@
 import React from 'react';
+import {VideoRemakeComposition} from './compositions/VideoRemake';
 import {CalculateMetadataFunction, Composition} from 'remotion';
 import {ChronicleVideo} from './compositions/ChronicleVideo';
 import {ClassicOverlayVideo} from './compositions/ClassicOverlayVideo';
@@ -145,6 +146,7 @@ const defaultDigitalHumanProps: DigitalHumanNewsProps = {
 export const RemotionRoot: React.FC = () => {
   return (
     <>
+      <VideoRemakeComposition />
       <Composition
         id="ChronicleVideo"
         component={ChronicleVideo}

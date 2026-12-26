@@ -227,10 +227,15 @@ def apply_avatar(session: Session, job: PremiumVideoJob) -> None:
         "batch_size": row.batch_size,
         "use_super_resolution": row.use_super_resolution,
     } if row is not None else {}
-    if plan.get("production_mode") == DIGITAL_HUMAN_NEWS_MODE:
+    from services.premium_video.plan import REMAKE_MODE
+
+    if plan.get("production_mode") in {DIGITAL_HUMAN_NEWS_MODE, REMAKE_MODE}:
         from services.premium_video.profiles import is_voice_only
 
         job.stage = "avatar"
+        if plan.get("production_mode") == REMAKE_MODE and (row is None or not row.likeness_authorized):
+            job.error = "请先确认数字人形象授权。"
+            return
         if row is None or row.test_status != "passed" or is_voice_only(row) or plan.get("profile_id") != row.id:
             job.error = "数字人口播需要已试听通过的头像方案。"
             return

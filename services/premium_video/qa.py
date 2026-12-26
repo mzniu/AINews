@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -13,9 +14,10 @@ from services.premium_video.render_props import (
     attach_image_paths,
     build_digital_human_news_props,
     build_narrated_cut_props,
+    build_remake_props,
     render_narrated_cut,
 )
-from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE
+from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE, REMAKE_MODE
 from src.utils.audio_loudness import measure_loudness as _production_loudness
 from src.utils.ffmpeg_bin import resolve_ffmpeg_exe, resolve_ffprobe_exe
 from src.db.models.premium_video import PremiumVideoJob
@@ -50,6 +52,8 @@ def assess(
     target_lufs: float | None = None,
     profile: str = "standard",
     production_mode: str = "narrated_cut",
+    target_sec: int | None = None,
+    strict_duration: bool = False,
 ) -> dict:
     errors: list[str] = []
     warnings: list[str] = []
@@ -72,7 +76,13 @@ def assess(
     if float(info.get("fps") or 0) != 24:
         errors.append("帧率不是 24")
     duration = float(info.get("duration") or 0)
-    if production_mode == DIGITAL_HUMAN_NEWS_MODE and (duration < 35 or duration > 55):
+    continuous = production_mode in {DIGITAL_HUMAN_NEWS_MODE, REMAKE_MODE}
+    if production_mode == REMAKE_MODE:
+        if not math.isfinite(duration) or duration <= 0:
+            errors.append("未检测到有效成片时长")
+        elif target_sec and strict_duration and abs(duration - target_sec) > 1 / 24:
+            errors.append(f"成片 {duration:.2f} 秒，未达到严格目标 {target_sec} 秒")
+    elif production_mode == DIGITAL_HUMAN_NEWS_MODE and (duration < 35 or duration > 55):
         errors.append("数字人口播时长不在 35 到 55 秒")
     elif duration < 30 or duration > 60:
         warnings.append("时长不在 30 到 60 秒")
@@ -80,18 +90,20 @@ def assess(
         errors.append("成片是静音")
     try:
         measured = float(loudness(path))
+        if continuous and not math.isfinite(measured):
+            raise ValueError("无效响度")
         if abs(measured - target) > 3:
             warnings.append(f"响度 {measured} LUFS 偏离目标 {target:g}")
     except Exception:
         message = "Loudness measurement is unavailable"
-        if production_mode == DIGITAL_HUMAN_NEWS_MODE:
+        if continuous:
             errors.append(message)
         else:
             warnings.append(message)
-    if production_mode == DIGITAL_HUMAN_NEWS_MODE and "audio_streams" in info:
+    if continuous and "audio_streams" in info:
         if int(info.get("audio_streams") or 0) < 1:
             errors.append("The rendered video has no audio stream")
-    if production_mode == DIGITAL_HUMAN_NEWS_MODE and measured is not None and abs(measured - target) > 3:
+    if continuous and measured is not None and abs(measured - target) > 3:
         errors.append(f"Digital human loudness {measured} LUFS is outside the {target:g} LUFS release range")
         warnings = [item for item in warnings if "LUFS" not in item]
     ok = not errors
@@ -182,23 +194,29 @@ def _production_silence(path: str) -> bool:
     return peak is None or float(peak[1]) <= -50
 
 
-def normalize_render_loudness(path: str | Path, target_lufs: float) -> Path:
+def normalize_render_loudness(path: str | Path, target_lufs: float, *, voice_track: str = "",
+                              seconds: float | None = None) -> Path:
     """Normalize the finished voice and music mix, then replace the uncalibrated render."""
     source = Path(path)
     temporary = source.with_name(f"{source.stem}.normalized{source.suffix}")
+    # A remake has no mixed-in sources. Use its single PCM master so AAC padding
+    # and the extra lip-sync tail cannot extend the actual video clock.
+    trim = f"atrim=end={seconds}," if seconds else ""
     command = [
         _tool(resolve_ffmpeg_exe(), "视频处理工具"),
         "-y",
         "-i",
         str(source),
+        *(["-i", voice_track] if voice_track else []),
         "-map",
         "0:v:0",
         "-map",
-        "0:a:0",
+        "1:a:0" if voice_track else "0:a:0",
         "-c:v",
         "copy",
         "-af",
-        f"loudnorm=I={float(target_lufs):g}:TP=-1.5:LRA=11",
+        f"{trim}loudnorm=I={float(target_lufs):g}:TP=-1.5:LRA=11",
+        *(["-ar", "48000", "-t", str(seconds)] if seconds else []),
         "-c:a",
         "aac",
         "-b:a",
@@ -303,21 +321,25 @@ def apply_render(session, job: PremiumVideoJob) -> None:
         raise RuntimeError(issue)
     plan = _load_plan(job)
     digital_human_news = str(plan.get("production_mode") or "narrated_cut") == "digital_human_news"
+    remake = plan.get("production_mode") == REMAKE_MODE
     render_spec = plan.get("render") if isinstance(plan.get("render"), dict) else {}
     custom_comp = str(render_spec.get("composition") or "").strip()
     props_rel = str(render_spec.get("props_path") or "").strip()
     output = _render_path(session, str(job.id))
     normalization_error = ""
-    if digital_human_news:
-        props = attach_image_paths(session, build_digital_human_news_props(job))
+    if digital_human_news or remake:
+        props = attach_image_paths(session, build_remake_props(job) if remake else build_digital_human_news_props(job))
         asset_errors = digital_render_asset_errors(props)
         if asset_errors:
             raise RuntimeError("数字人口播素材缺失：" + "；".join(asset_errors))
         with tempfile.TemporaryDirectory(prefix="render-", dir=output.parent) as work:
             rendered = Path(work) / output.name
-            render_narrated_cut(props, rendered, job_id=str(job.id), composition="DigitalHumanNews")
+            render_narrated_cut(props, rendered, job_id=str(job.id),
+                                composition="VideoRemake" if remake else "DigitalHumanNews")
             try:
-                normalize_render_loudness(rendered, target_lufs_from_plan(plan))
+                mix = {"voice_track": props["narration_path"],
+                       "seconds": math.floor(props["duration"] * 24 + .5) / 24} if remake else {}
+                normalize_render_loudness(rendered, target_lufs_from_plan(plan), **mix)
             except Exception as exc:
                 normalization_error = f"Loudness normalization failed: {exc}"
             os.replace(rendered, output)
@@ -350,7 +372,8 @@ def apply_render(session, job: PremiumVideoJob) -> None:
         loudness=_production_loudness,
         target_lufs=target_lufs_from_plan(plan),
         profile="standard",
-        production_mode=DIGITAL_HUMAN_NEWS_MODE if digital_human_news else "narrated_cut",
+        production_mode=REMAKE_MODE if remake else DIGITAL_HUMAN_NEWS_MODE if digital_human_news else "narrated_cut",
+        **({"target_sec": plan["target_sec"], "strict_duration": plan.get("strict_duration", False)} if remake else {}),
     )
     result["clean_notes"] = props.get("clean_notes") or []
     if normalization_error:

@@ -172,12 +172,26 @@ def remotion_cli_argv(project: Path) -> list[str]:
 
 
 def _sync_shared_layers(project: Path) -> None:
-    for name in ("CutawayLayer.tsx", "VideoStyle.tsx"):
+    for name in ("CutawayLayer.tsx", "VideoStyle.tsx", "VideoRemake.tsx"):
         source = _remotion_source_root() / "compositions" / name
         dest = project / "src" / "compositions" / name
         if source.is_file() and source.resolve() != dest.resolve():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
+
+
+def sync_remake_sources(project: Path) -> None:
+    """Register remakes without replacing a customized job's existing compositions."""
+    _sync_shared_layers(project)
+    root = project / "src" / "Root.tsx"
+    text = root.read_text("utf-8")
+    if "<VideoRemakeComposition" in text:
+        return
+    if "</>" not in text:
+        raise RuntimeError("当前出片工程无法注册复刻画面，请检查 Remotion 入口")
+    before, end = text.rsplit("</>", 1)
+    registration = "import {VideoRemakeComposition} from './compositions/VideoRemake';\n"
+    root.write_text(registration + before + "<VideoRemakeComposition />\n</>" + end, encoding="utf-8")
 
 
 def sync_narrated_sources(project: Path) -> None:
