@@ -193,6 +193,7 @@ def _manifest(job, plan, pack, duration, props):
         "source_revision": source["revision"], "rights": source["rights"], "duration_sec": duration,
         "target_sec": plan["target_sec"], "style": effective_style(pack), "profile_id": plan["profile_id"],
         "writing": plan.get("writing", {}), "parent": pack.get("remake_parent"),
+        "personal_style": plan.get("personal_style"),
         "used_assets": assets, "images": preview["images"], "presenter": preview["presenter"],
         "cut_digest": remake.file_digest(Path(job.video_path)), "direct_use": originals,
         "on_camera_ratio": round(shown / total, 4), "skipped_shot_ids": pack.get("skipped_shot_ids", []),

@@ -67,6 +67,20 @@ class RemakeLibraryItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class RemakeStyleVersion(Base):
+    """Fixed personal delivery rules. An empty account_id means local, unassigned."""
+    __tablename__ = "remake_style_versions"
+    __table_args__ = (UniqueConstraint("series_id", "revision"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    account_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    series_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    body_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class VideoRecipeVersion(Base):
     """Immutable video direction. Only the current edition reserves a searchable name."""
     __tablename__ = "video_recipe_versions"

@@ -12,7 +12,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
-from services.premium_video import remake, remake_library, remake_media, remake_production, remake_release, remake_writing
+from services.premium_video import (
+    remake, remake_library, remake_media, remake_production, remake_release, remake_styles, remake_writing,
+)
 from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
 from services.premium_video.image_analysis import production_analyze
@@ -362,6 +364,33 @@ def remove_library_item(job_id: str, key: str, db=Depends(get_db)):
         path.unlink(missing_ok=True)
         db.commit()
     return {"ok": True}
+
+
+@router.get("/{job_id}/remake/styles")
+def list_remake_styles(job_id: str, account_id: str = "", db=Depends(get_db)):
+    _remake_job(db, job_id)
+    try:
+        return remake_styles.catalog(db, account_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/{job_id}/remake/styles")
+def save_remake_style(job_id: str, payload: remake_styles.Style, db=Depends(get_db)):
+    _remake_job(db, job_id, edit=True)
+    try:
+        return {"style": remake_styles.save(db, payload)}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/{job_id}/remake/styles/analyze")
+def suggest_personal_style(job_id: str, payload: remake_styles.Examples, db=Depends(get_db)):
+    _remake_job(db, job_id, edit=True)
+    try:
+        return remake_styles.analyze(db, payload)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/{job_id}/remake/writing")

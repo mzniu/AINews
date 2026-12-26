@@ -239,6 +239,7 @@ class Part(Input):
 
 
 class Writing(Input):
+    style_id: str = Field(default="", max_length=32)
     playbook_id: str = Field(default="", max_length=32)
     preference: str = Field(default="", max_length=40)
     instruction: str = Field(default="", max_length=1500)
@@ -301,6 +302,13 @@ def save(db, job, data: Edit, *, undo=False):
         raise ValueError("段落编号重复")
     if any(contains_path(value) for value in [data.title, *data.writing.model_dump().values()]):
         raise ValueError("标题和口播偏好不可使用本机路径")
+    if data.writing.style_id:
+        from services.premium_video.remake_styles import get_style
+
+        style = get_style(db, data.writing.style_id)
+        plan["personal_style"] = {k: style[k] for k in ("id", "account_id", "name", "revision", "series_id")}
+    else:
+        plan.pop("personal_style", None)
     profile = presenter(db, data.profile_id) if data.profile_id else None
     snap = pack["remake"]
     valid = {s["id"] for s in snap["shots"]}
