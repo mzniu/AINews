@@ -1,5 +1,5 @@
 /* The writer only produces a local diff. The versioned editor owns persistence. */
-window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, part, esc, options, apply}) {
+window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, part, esc, options, personal, apply}) {
     const catalog = await api(endpoint + '/remake/writing');
     const dialog = document.createElement('dialog');
     dialog.id = 'rm-writer';
@@ -15,6 +15,7 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
         <button type="button" id="rw-close">返回分镜</button></div>
         <p role="status" class="rm-warning" id="rw-status" hidden></p>
         <div id="rw-form" class="rm-stack">
+            ${personal ? `<b>个人风格 · ${esc(personal.name)} · 第 ${personal.revision} 版</b>` : ''}
             <div class="rm-row">
                 <label>范围<select id="rw-part"><option value="">整片</option>
                     <option value="${esc(edit.lines[part].id)}">只改第 ${part+1} 段</option></select></label>
@@ -94,13 +95,14 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
     async function check() {
         request = {version:edit.version, part_id:$('#rw-part').value, instruction:$('#rw-instruction').value.trim(),
             facts:$('#rw-facts').value, article_id:$('#rw-article').value, playbook_id:$('#rw-book').value,
-            preference:$('#rw-preference').value};
+            preference:$('#rw-preference').value, style_id:style.style_id || ''};
         const result = await send(endpoint + '/remake/brief', request);
         request.consent = result.consent;
         const p = result.payload;
         $('#rw-checklist').innerHTML = `<b>请核对将发给当前语言模型的文字</b>
             <small>仅发送下列要求、所选文字、分段编号、锁定项、画面类型和时长。不会上传原片、原声、形象或本地文件。</small>
             <article>${esc(p.instruction)} · 目标 ${p.target_sec} 秒</article>
+            ${p.personal_style ? `<article><b>个人风格</b><p>${esc(p.personal_style.voice)}</p><small>避免表达　${esc(p.personal_style.avoid || '未设置')}</small></article>` : ''}
             ${Object.entries({...p.sources, '口播打法':p.playbook, '长期偏好':p.preference}).filter(([,v]) => v).map(([k,v]) =>
                 `<article><b>${esc(k)}</b><p>${esc(v)}</p></article>`).join('')}
             ${p.lines.map(l => `<article><b>${esc(l.role)} · ${l.original_sec} 秒</b><p>${esc(l.text)}</p><small>${esc(l.source_note)}</small></article>`).join('')}
@@ -132,7 +134,8 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
             case 'rw-apply': {
                 const selected = [...dialog.querySelectorAll('[data-change]:checked')].map(el => changes[Number(el.dataset.change)]);
                 if (!selected.length) return note('请勾选要应用的修改');
-                const writing = request && {instruction:request.instruction, playbook_id:request.playbook_id, preference:request.preference};
+                const writing = request && {instruction:request.instruction, playbook_id:request.playbook_id,
+                    preference:request.preference, style_id:request.style_id};
                 dialog.close();
                 apply(selected, writing);
             }

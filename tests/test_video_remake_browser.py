@@ -13,6 +13,7 @@ from tests.test_video_remake import BASE, source, studio, read
 from tests.test_video_remake_assets import colored
 from tests.test_video_remake_production import production
 from tests.test_video_remake_release import finished
+from tests.test_video_remake_styles import personal, samples
 from tests.test_video_remake_writing import writer
 
 pytestmark = pytest.mark.skipif(not EDGE.is_file(), reason="set AINEWS_TEST_BROWSER to a local Chromium browser")
@@ -300,3 +301,45 @@ def test_personal_library_is_opt_in_and_previewable_across_works(browser, studio
     click(page, "保存草稿")
     page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
     assert read(studio[0], second)[2]["cutaway_assets"][0]["library"]["name"] == "保存按钮"
+
+
+def test_style_versions_preview_selected_history_and_never_auto_apply(browser, personal, studio, writer):
+    client, url, root = personal
+    samples(studio[1])
+    page, address = browser
+    page.goto(address + "?work=" + url.split("/")[-1])
+    page.locator("#rm-text").fill("已经写好的提问？")
+    click(page, "锁定文案")
+    click(page, "个人风格")
+    page.locator("#rs-account").select_option("demo")
+    page.locator("#rs-samples summary").click()
+    assert page.locator("#rs-list input").count() == 3, page.locator("#rm-styles").inner_text()
+    page.locator("#rs-list input").first.wait_for()
+    for box in page.locator("#rs-list input").all():
+        box.check()
+    click(page, "提炼所选作品")
+    page.wait_for_function("document.querySelector('#rs-voice').value.includes('提问')")
+    page.locator("#rs-name").fill("提问式短教程")
+    page.locator("#rs-avoid").fill("拒绝夸张表达")
+    assert not client.get(root, params={"account_id": "demo"}).json()["styles"]
+    click(page, "保存新风格")
+    page.get_by_text("已保存第 1 版，尚未应用到本片。", exact=True).wait_for()
+    assert not read(client, url)[1].get("personal_style")
+    capture(page, "style")
+    click(page, "应用到本片")
+    assert page.locator("#rm-text").input_value() == "已经写好的提问？"
+    assert not page.locator("#rm-text").is_editable()
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
+    work, plan, _ = read(client, url)
+    assert plan["personal_style"]["name"] == "提问式短教程"
+    assert work["remake"]["edit"]["video_style"]["caption"] == "large"
+    click(page, "按我的风格改稿")
+    click(page, "核对发送内容")
+    page.locator("#rw-checklist").get_by_text("拒绝夸张表达", exact=False).wait_for()
+    assert not writer[1]
+    click(page, "返回分镜")
+    click(page, "撤销保存")
+    page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
+    assert not read(client, url)[1].get("personal_style")
+    assert len(client.get(root, params={"account_id": "demo"}).json()["styles"]) == 1

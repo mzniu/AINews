@@ -33,7 +33,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
     const locks = {text: '锁定文案', picture: '锁定画面', order: '保留顺序'};
     const modes = {structure: '只参考结构', owned: '我的原片', licensed: '已获授权'};
     const hostKey = 'ainews-remake-presenter';
-    let hosts = [], job, pack, snap, state, edit, source, endpoint;
+    let hosts = [], job, pack, snap, state, edit, source, endpoint, personal;
     let part = 0, shotIndex = 0, pendingOnly = false, busy = false, dirty = false, poll, session = 0;
     let readOnly = false, panel = '', hits = [], query = '', afterConfirm = null;
     const active = () => edit.lines[part];
@@ -263,6 +263,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         endpoint = works + '/' + enc(job.id);
         pack = JSON.parse(job.materials_json);
         snap = pack.remake;
+        personal = JSON.parse(job.plan_json).personal_style;
         state = job.remake;
         edit = clone(state.edit);
         dirty = false;
@@ -332,6 +333,8 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         stopMedia();
         const style = edit.video_style;
         $('#rm-toolbar').innerHTML = readOnly ? btn('duplicate', '另存一版') :
+            btn('styles', personal ? esc(personal.name.slice(0, 12)) + ' · 第 ' + personal.revision + ' 版' : '个人风格',
+                'aria-label="个人风格"') +
             btn('write', '按我的风格改稿') +
             btn('undo', '撤销保存', 'id="rm-undo"') + btn('save', '保存草稿', 'id="rm-save"') +
             btn('narrate', '配音试听') + btn('preview', '生成样片', 'class="rm-primary"') +
@@ -668,7 +671,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         const begin = () => run(async () => {
             stopMedia();
             await save();
-            await window.openRemakeWriter({modal, api, send, endpoint, edit, part, esc, options, apply:applyProposals});
+            await window.openRemakeWriter({modal, api, send, endpoint, edit, part, esc, options, personal, apply:applyProposals});
         }, '读取口播打法与偏好…');
         if (dirty) return confirmAction('先保存当前分镜', '将以保存后的内容为准，改稿建议可逐项选择。', '保存并继续', begin);
         begin();
@@ -780,6 +783,18 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         if (readOnly) return;
         if (action === 'save') return run(save, '保存中…');
         if (action === 'write') return write();
+        if (action === 'styles') return run(async () => {
+            stopMedia();
+            await window.openRemakeStyles({modal, api, send, endpoint, edit, current:personal, esc, options,
+                apply(row) {
+                    personal = row;
+                    edit.writing.style_id = row?.id || '';
+                    if (row) edit.video_style = clone(row.video_style);
+                    changed();
+                    paint();
+                    message(row ? '已应用画面样式 · 可按我的风格改稿，尚未保存' : '已移除口播风格 · 画面设置保留，尚未保存');
+                }});
+        }, '读取个人风格…');
         if (action === 'share-media' || action === 'find-media') {
             stopMedia();
             const weight = shot().weight / active().shots.reduce((n, s) => n + s.weight, 0);
