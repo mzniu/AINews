@@ -27,7 +27,8 @@ def _ensure_source(session: Session) -> IngestionSource:
     return source
 
 
-def paste_url(session: Session, url: str, *, fetch, production_mode: str = DEFAULT_PRODUCTION_MODE) -> dict:
+def paste_url(session: Session, url: str, *, fetch, production_mode: str = DEFAULT_PRODUCTION_MODE,
+              reference: dict | None = None) -> dict:
     canonical = canonicalize_url(url)
     existing = (
         session.query(IngestedArticle)
@@ -65,7 +66,7 @@ def paste_url(session: Session, url: str, *, fetch, production_mode: str = DEFAU
             )
         session.flush()
         created_article = True
-    job = open_or_create(session, existing.id, production_mode=production_mode)
+    job = open_or_create(session, existing.id, production_mode=production_mode, reference=reference)
     return {
         "article_id": existing.id,
         "job_id": job.id,

@@ -74,6 +74,11 @@ _HOLDS = {"still", "push_in", "drift_up"}
 _CAPTIONS = {"sentence", "words", "off"}
 _PLATES = {"none", "bar"}
 
+PLAN_SKILLS = _EFFECTS | {
+    "open_article", "open_related", "find_related", "exclude_related", "search_images",
+    "select_playbook", "select_effects",
+}
+
 SKILL_LABEL = {
     "open_article": "打开文章",
     "open_related": "打开相关主题",

@@ -9,9 +9,10 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from services.premium_video.image_analysis import analyze_pack_images
-from services.premium_video.skills import apply_material_actions, run_production
+from services.premium_video.skills import PLAN_SKILLS, apply_material_actions, run_production
 BRIDGE_TOKEN_FILE = ".premium-dsh-token"
 _ACTIVE_WORKSPACE: dict[str, Path] = {}
+_PLAN_ONLY: set[str] = set()
 
 
 def _load(raw: str | None) -> dict:
@@ -22,12 +23,15 @@ def _load(raw: str | None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def register_active_workspace(job_id: str, workspace: Path) -> None:
+def register_active_workspace(job_id: str, workspace: Path, *, plan_only: bool = False) -> None:
+    if plan_only:
+        _PLAN_ONLY.add(str(job_id))
     _ACTIVE_WORKSPACE[str(job_id)] = workspace
 
 
 def clear_active_workspace(job_id: str) -> None:
     _ACTIVE_WORKSPACE.pop(str(job_id), None)
+    _PLAN_ONLY.discard(str(job_id))
 
 
 def active_workspace(job_id: str) -> Path | None:
@@ -110,6 +114,8 @@ def invoke_skill_action(
     """Run one skill action; same semantics as handle_text production loop."""
     from services.premium_video.tool_gate import block_reason
 
+    if str(job.id) in _PLAN_ONLY and skill not in PLAN_SKILLS:
+        return {"ok": False, "error": "本轮只生成分镜计划"}
     reason = block_reason(job, skill)
     if reason:
         return {"ok": False, "error": reason}

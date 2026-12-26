@@ -12,7 +12,11 @@ from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
 from services.premium_video.image_analysis import production_analyze
-from services.premium_video.jobs import agree, list_finished, open_or_create, production_mode_for_job
+from services.premium_video.jobs import (
+    agree, is_standard_work, list_finished, open_or_create_with_status, production_mode_for_job,
+    touch, update_materials,
+)
+from services.premium_video.reference import ReferenceChoice, snapshot
 from services.premium_video.plan import DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE
 from services.premium_video.plan import validate_plan
 from services.premium_video.skills import run_production
@@ -40,11 +44,18 @@ def busy(job_id: str):
 
 class CreateJob(BaseModel):
     article_id: str
+    reference: ReferenceChoice | None = None
     production_mode: Literal["narrated_cut", "digital_human_news"] = DEFAULT_PRODUCTION_MODE
 
 
 class UserText(BaseModel):
     text: str
+    plan_only: bool = False
+
+
+class LineLock(BaseModel):
+    line_id: str
+    locked: bool
 
 
 class DshInvoke(BaseModel):
@@ -156,7 +167,7 @@ def _active_job(db, story_id: str | None, article_id: str | None) -> PremiumVide
         query = query.filter(PremiumVideoJob.entry_article_id == article_id, PremiumVideoJob.story_id.is_(None))
     else:
         return None
-    return query.order_by(PremiumVideoJob.created_at.desc()).first()
+    return next((row for row in query.order_by(PremiumVideoJob.created_at.desc()) if is_standard_work(row)), None)
 
 
 @router.post("")
@@ -164,24 +175,74 @@ def create_job(payload: CreateJob, db=Depends(get_db)):
     article = db.get(IngestedArticle, payload.article_id)
     if article is None:
         raise HTTPException(status_code=404, detail="稿件不存在")
-    existing_query = db.query(PremiumVideoJob).filter(PremiumVideoJob.status == "active")
-    if article.story_id:
-        existing_query = existing_query.filter(PremiumVideoJob.story_id == article.story_id)
-    else:
-        existing_query = existing_query.filter(
-            PremiumVideoJob.entry_article_id == article.id,
-            PremiumVideoJob.story_id.is_(None),
-        )
-    existing = next((
-        row for row in existing_query.order_by(PremiumVideoJob.created_at.desc()).all()
-        if production_mode_for_job(row) == payload.production_mode
-    ), None)
-    job = open_or_create(db, article.id, production_mode=payload.production_mode)
+    try:
+        reference = snapshot(payload.reference) if payload.reference else None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    job, created = open_or_create_with_status(db, article.id, payload.production_mode, reference=reference)
+    job_id = job.id
+    if created:
+        db.commit()
     return {
-        "job_id": job.id,
-        "created": existing is None,
+        "job_id": job_id,
+        "created": created,
         "production_mode": payload.production_mode,
     }
+
+
+@router.put("/{job_id}/reference")
+def set_reference(job_id: str, payload: ReferenceChoice, db=Depends(get_db)):
+    try:
+        reference = snapshot(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _change_reference(db, job_id, reference)
+
+
+@router.delete("/{job_id}/reference")
+def detach_reference(job_id: str, db=Depends(get_db)):
+    return _change_reference(db, job_id, None)
+
+
+def _editable_work(db, job_id: str):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if job_is_busy(job_id) or job.status != "active":
+        raise HTTPException(status_code=409, detail="仅可修改空闲的创作中作品")
+    return job
+
+
+@router.put("/{job_id}/line-lock")
+def set_line_lock(job_id: str, payload: LineLock, db=Depends(get_db)):
+    job = _editable_work(db, job_id)
+    lines = _load(job.plan_json).get("lines") or []
+    if not payload.line_id or sum(str(row.get("id")) == payload.line_id for row in lines) != 1:
+        raise HTTPException(status_code=409, detail="当前句子已变更，请刷新后再试")
+    pack = _load(job.materials_json)
+    locked = set(pack.get("locked_line_ids") or [])
+    if payload.locked:
+        locked.add(payload.line_id)
+    else:
+        locked.discard(payload.line_id)
+    pack["locked_line_ids"] = sorted(locked)
+    update_materials(job, pack)
+    touch(job)
+    db.commit()
+    return {"locked_line_ids": pack["locked_line_ids"]}
+
+
+def _change_reference(db, job_id: str, reference: dict | None):
+    job = _editable_work(db, job_id)
+    pack = _load(job.materials_json)
+    if reference:
+        pack["reference"] = reference
+    else:
+        pack.pop("reference", None)
+    update_materials(job, pack)
+    touch(job)
+    db.commit()
+    return {"job_id": job_id}
 
 
 @router.get("")
@@ -521,6 +582,7 @@ def post_message(job_id: str, payload: UserText, db=Depends(get_db)):
             db,
             job,
             payload.text,
+            plan_only=payload.plan_only,
             runner=run_director,
             analyze=production_analyze,
             produce=run_production,

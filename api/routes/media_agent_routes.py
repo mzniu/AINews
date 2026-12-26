@@ -21,6 +21,7 @@ from services.media_agent.drafts import (
 )
 from services.media_agent.images import set_cover, set_selected_images
 from services.media_agent.paste import fetch_page, paste_url
+from services.premium_video.reference import ReferenceChoice, snapshot
 from services.media_agent.render import enqueue_work_render, render_action
 from services.media_agent.runner import default_complete, run_turn
 from services.media_agent.tool_impl import build_tools
@@ -105,6 +106,7 @@ class CoverBody(BaseModel):
 
 
 class PasteBody(BaseModel):
+    reference: ReferenceChoice | None = None
     url: str
     work_id: str = ""
     production_mode: Literal["narrated_cut", "digital_human_news"] = DEFAULT_PRODUCTION_MODE
@@ -349,7 +351,11 @@ def post_render(work_id: str, db: Session = Depends(get_db)):
 @router.post("/paste")
 @_commit_before_response
 def post_paste(body: PasteBody, db: Session = Depends(get_db)):
-    result = paste_url(db, body.url, fetch=fetch_page, production_mode=body.production_mode)
+    try:
+        reference = snapshot(body.reference) if body.reference else None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result = paste_url(db, body.url, fetch=fetch_page, production_mode=body.production_mode, reference=reference)
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return {

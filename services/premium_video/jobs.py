@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from services.premium_video.materials import build_story_pack
+from services.premium_video.reference import locked_line_error
 from services.premium_video.plan import (
     DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE, PRODUCTION_MODES,
     validate_plan, with_full_digital_presenter,
@@ -49,6 +50,7 @@ def list_agent_works(session: Session) -> list[dict]:
             "stage_label": STAGE_LABEL.get(job.stage, job.stage),
             "mode": job.mode or "execute",
             "production_mode": production_mode_for_job(job),
+            "reference_title": (_load_json(job.materials_json).get("reference") or {}).get("title", ""),
             "entry_article_id": job.entry_article_id,
         })
     return works
@@ -380,7 +382,20 @@ def open_or_create(
     session: Session,
     entry_article_id: str,
     production_mode: str = DEFAULT_PRODUCTION_MODE,
+    *,
+    reference: dict | None = None,
 ) -> PremiumVideoJob:
+    return open_or_create_with_status(session, entry_article_id, production_mode, reference=reference)[0]
+
+
+def is_standard_work(job: PremiumVideoJob) -> bool:
+    pack = _load_json(job.materials_json)
+    return not (pack.get("reference") or pack.get("reference_version"))
+
+
+def open_or_create_with_status(
+    session: Session, entry_article_id: str, production_mode: str, *, reference: dict | None = None,
+) -> tuple[PremiumVideoJob, bool]:
     if production_mode not in PRODUCTION_MODES:
         raise ValueError("生产模式标识无效")
     article = session.get(IngestedArticle, entry_article_id)
@@ -394,10 +409,15 @@ def open_or_create(
             PremiumVideoJob.entry_article_id == article.id,
             PremiumVideoJob.story_id.is_(None),
         )
-    for existing in query.order_by(PremiumVideoJob.created_at.desc()).all():
-        if production_mode_for_job(existing) == production_mode:
-            return existing
+    if not reference:
+        for existing in query.order_by(PremiumVideoJob.created_at.desc()).all():
+            if production_mode_for_job(existing) == production_mode and is_standard_work(existing):
+                return existing, False
     pack = build_story_pack(session, article.id)
+    if reference:
+        pack["reference"] = reference
+        # Keep this independent draft separate even after detaching its reference.
+        pack["reference_version"] = True
     job = PremiumVideoJob(
         story_id=article.story_id,
         entry_article_id=article.id,
@@ -410,7 +430,7 @@ def open_or_create(
     touch(job)
     session.add(job)
     session.flush()
-    return job
+    return job, True
 
 
 def save_plan(
@@ -430,6 +450,9 @@ def save_plan(
     from services.premium_video.text_encoding import repair_plan_text
 
     plan["lines"] = repair_plan_text(lines)
+    lock_error = locked_line_error(materials, existing, plan)
+    if lock_error:
+        return [lock_error]
     if title_lines is not None:
         plan["title_lines"] = [str(value).strip() for value in title_lines if str(value).strip()]
     if template_id is not None:

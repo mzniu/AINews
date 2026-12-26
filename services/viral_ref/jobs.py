@@ -58,7 +58,7 @@ def _read_json(path: Path) -> dict[str, Any]:
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+    except (FileNotFoundError, json.JSONDecodeError):
         return {}
     if not isinstance(data, dict):
         return {}
@@ -146,6 +146,7 @@ def list_jobs(limit: int = 50) -> list[dict[str, Any]]:
     return jobs
 
 
+@_serialized
 def get_job(job_id: str) -> dict[str, Any] | None:
     if not valid_job_id(job_id):
         return None
