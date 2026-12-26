@@ -26,7 +26,10 @@ pytestmark = pytest.mark.skipif(not EDGE.is_file(), reason="set AINEWS_TEST_BROW
 @contextmanager
 def application(app):
     import uvicorn
+    from api.routes import media_agent_routes, premium_video_routes
 
+    app.include_router(media_agent_routes.router)
+    app.dependency_overrides[media_agent_routes.get_db] = app.dependency_overrides[premium_video_routes.get_db]
     app.mount("/static", StaticFiles(directory=ROOT / "static"))
     app.add_api_route("/media-agent", lambda: FileResponse(ROOT / "static/media_agent.html"))
     app.add_api_route("/api/ingestion/render-templates", lambda: {"templates": []})
@@ -316,6 +319,8 @@ def test_late_script_save_does_not_reopen_a_work_after_switching(studio, script,
     loads[0].continue_()
     page.locator(f'.work-link.is-active[data-id="{other}"]').wait_for()
     assert page.evaluate("sessionStorage.getItem('ainews-media-agent-work')") == other
+    page.reload()
+    page.locator(f'.work-link.is-active[data-id="{other}"]').wait_for()
     saved = json.loads(client.get(url).json()["job"]["plan_json"])
     assert saved["lines"][0]["text"] == "切换作品前的最后一次输入"
 

@@ -36,6 +36,7 @@ def test_from_analysis_adjust_and_reuse_then_keep_pinned_after_archive(studio, s
     assert "逐字稿" not in dialog.inner_text()
     dialog.get_by_role("button", name="选其他资讯").click()
     page.locator("#ref-options[data-recipe]").wait_for()
+    page.locator("#ma-search").wait_for()
     page.locator("#ref-close").click()
     page.goto(address)
     page.locator("#line-0").wait_for()
@@ -98,6 +99,91 @@ def test_style_change_and_save_work_wait_for_valid_edits(studio, script, editabl
     page.locator("#panel-reference").get_by_text("创作测试", exact=True).wait_for()
     assert page.locator(".work-link.is-active").get_attribute("data-id") != key
     assert "改过的开场句" in json.loads(client.get(url).json()["job"]["plan_json"])["lines"][0]["text"]
+    page.reload()
+    page.locator("#panel-reference").get_by_text("创作测试", exact=True).wait_for()
+
+
+def test_save_from_analysis_is_a_one_time_action_without_implicitly_binding(studio, source):
+    page, address = studio
+    page.route("**/api/viral-ref/jobs/*", lambda route: route.fulfill(json=source))
+    page.goto(address.split("?")[0] + "?from=radar&reference=" + source["id"] + "&save_recipe=1#section")
+    page.get_by_label("打法名称").wait_for()
+    page.keyboard.press("Escape")
+    assert not page.locator("#ref-options").count()
+    assert page.url.endswith("?from=radar#section")
+    page.reload()
+    assert not page.locator("dialog[open], #ref-options").count()
+
+
+def test_recipe_follows_topic_search_and_pasted_source_in_both_modes(studio, script, source, monkeypatch):
+    from api.routes import media_agent_routes
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("an existing local article must not trigger a network request")
+
+    monkeypatch.setattr(media_agent_routes, "fetch_page", no_network)
+    page, address = studio
+    client, _, key, _ = script
+    item = create(client)
+    page.goto(address + "&from=library#section")
+    page.locator("#line-0").wait_for()
+    keys = {key}
+    for mode in ("digital_human_news", "narrated_cut"):
+        page.locator("#production-mode").select_option(mode)
+        page.locator("#draft").fill("＠打法 测评")
+        page.locator("#draft").press("Enter")
+        dialog = page.get_by_role("dialog")
+        assert dialog.get_by_label("搜索视频打法").input_value() == "测评"
+        dialog.get_by_label("本次目标秒数").fill("53")
+        dialog.get_by_role("button", name="选其他资讯").click()
+        page.locator("#ma-search").wait_for()
+        if mode == "digital_human_news":
+            page.get_by_label("按标题搜索资讯").fill("精品")
+            with page.expect_response("**/media-agent/articles?*"):
+                page.get_by_role("button", name="搜索资讯", exact=True).click()
+            page.locator("#starter-results .pick", has_text="精品稿").click()
+        else:
+            page.locator("#start-paste").click()
+            page.locator("#draft").fill("https://premium.example/a")
+            page.locator("#draft").press("Enter")
+        page.locator("#panel-reference").get_by_text("视频打法 · 目标 53 秒").wait_for()
+        page.wait_for_function("ids => !ids.includes(document.querySelector('.work-link.is-active')?.dataset.id)"
+                               " && !!document.querySelector('.work-link.is-active')", arg=list(keys))
+        new_id = page.locator(".work-link.is-active").get_attribute("data-id")
+        assert page.url.endswith(f"?work={new_id}&from=library#section")
+        job = client.get(f"/api/premium-videos/{new_id}").json()["job"]
+        assert job["production_mode"] == mode
+        assert json.loads(job["materials_json"])["reference"]["recipe_id"] == item["id"]
+        assert not page.locator("#ref-options, #ma-search").count()
+        keys.add(new_id)
+        page.reload()
+        page.locator(f'.work-link.is-active[data-id="{new_id}"]').wait_for()
+        page.locator("#panel-reference").get_by_text(item["name"], exact=True).wait_for()
+
+
+def test_recipe_editor_locks_values_during_write_and_recovers_after_error(studio, script):
+    page, address = studio
+    page.goto(address)
+    page.locator("#recipe-save").click()
+    dialog = page.get_by_role("dialog")
+    name = dialog.get_by_label("打法名称")
+    save = dialog.get_by_role("button", name="保存打法", exact=True)
+    save.click()
+    assert name.is_enabled() and not name.evaluate("n=>n.checkValidity()")
+    name.fill("保留修改")
+    posts = []
+    page.route("**/premium-videos/video-recipes", lambda route: posts.append(route), times=1)
+    with page.expect_request("**/premium-videos/video-recipes"):
+        save.click()
+    assert name.is_disabled() and dialog.get_by_label("开场方式").is_disabled()
+    page.keyboard.press("Escape")
+    assert dialog.is_visible()
+    posts[0].fulfill(status=409, json={"detail": "名称重复"})
+    dialog.get_by_role("alert").filter(has_text="名称重复").wait_for()
+    assert name.is_enabled() and name.input_value() == "保留修改" and save.is_enabled()
+    name.fill("换个名称")
+    save.click()
+    dialog.get_by_text("换个名称", exact=True).first.wait_for()
 
 
 def test_attaching_recipe_does_not_open_stale_edition_or_submit_chat(studio, script, source):

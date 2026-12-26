@@ -41,6 +41,7 @@
 .vr-empty { text-align: center; padding: 54px 24px; }
 .vr-empty p { margin: 12px 0 24px; }
 .vr-stack { display: grid; gap: 18px; }
+#vr-form { gap: 12px; padding-block: 14px; }
 .vr-two, .vr-cues, .vr-name, .vr-palettes { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
 .vr-cues, .vr-palettes { grid-template-columns: repeat(4, minmax(0,1fr)); }
 .vr-name { grid-template-columns: 1fr 122px; }
@@ -74,6 +75,10 @@
 .vr-bar i:nth-child(3n+2) { background: #169384; }
 .vr-bar i:nth-child(3n) { background: #cf8050; }
 .vr-timing ol { max-height: 200px; overflow: auto; margin: 6px 0 0; padding: 0; font-variant-numeric: tabular-nums; }
+#vr-form .vr-timing ol { max-height: 180px; }
+@media (min-height: 1020px) {
+    #vr-form .vr-timing ol { max-height: 270px; }
+}
 .vr-timing li { display: flex; align-items: center; gap: 10px; padding: 6px 3px; border-top: 1px solid var(--vr-border); }
 .vr-timing li > span { flex: 1; }
 .vr-timing li > span small { margin-left: 12px; }

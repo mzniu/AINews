@@ -77,11 +77,11 @@ window.createVideoRecipes = function ({
         if (dialog?.open) find('.vr-error').textContent = error.message || '操作没有完成，请重试';
         else showError(error);
     }
-    function on(key, handler, lock = false) {
+    function on(key, handler, lock = false, form = null) {
         const target = find(`[data-do="${key}"]`);
         if (!target) return;
         target.onclick = async () => {
-            if (writing) return;
+            if (writing || (form && !form.reportValidity())) return;
             const token = revision;
             const enabled = lock ? [...dialog.querySelectorAll('button:enabled,select:enabled,input:enabled')] : [];
             if (lock) {
@@ -137,7 +137,7 @@ window.createVideoRecipes = function ({
 
     function segments(item, editable) {
         return `<div class="vr-timing">
-            <div class="vr-row"><strong>镜头节奏</strong><span>${item.shots.length} 段${item.estimated ? ' · 时长估算' : ''}</span></div>
+            <div class="vr-row"><strong>镜头节奏</strong><span>${item.shots.length} 段${item.estimated ? ' · 时长估算' : ''}${editable && item.shots.length > 4 ? ' · 可滚动查看' : ''}</span></div>
             <div class="vr-bar" aria-hidden="true">${item.shots.map(() => '<i></i>').join('')}</div>
             ${editable ? '<p>调整各段权重，总时长按比例分配。实际时长以配音为准。</p>' : ''}
             <ol>${item.shots.map((shot, i) => `<li><small>${String(i+1).padStart(2, '0')}</small>
@@ -186,7 +186,6 @@ window.createVideoRecipes = function ({
         on('back', () => previous ? library('', item.id) : close());
         form.onsubmit = e => { e.preventDefault(); find('[data-do=save]').click(); };
         on('save', async () => {
-            if (!form.reportValidity()) return;
             const name = val('name').trim();
             if (!name) throw new Error('请填写打法名称');
             const fields = [...form.querySelectorAll('[name=weight]')];
@@ -195,17 +194,9 @@ window.createVideoRecipes = function ({
                 direction: Object.fromEntries(Object.keys(cues).map(key => [key, val(key)])),
             };
             if (fields.some(el => el.value !== el.defaultValue)) body.weights = fields.map(el => Number(el.value));
-            const save = find('[data-do=save]');
-            save.disabled = writing = true;
-            find('[data-do=close]').disabled = find('[data-do=back]').disabled = true;
-            try {
-                const saved = await write(previous ? libraryUrl + '/' + item.id : libraryUrl, body, previous ? 'PUT' : 'POST');
-                await library('', saved.id);
-            } finally {
-                save.disabled = writing = false;
-                if (form.isConnected) find('[data-do=close]').disabled = find('[data-do=back]').disabled = false;
-            }
-        });
+            const saved = await write(previous ? libraryUrl + '/' + item.id : libraryUrl, body, previous ? 'PUT' : 'POST');
+            await library('', saved.id);
+        }, true, form);
     }
     async function fromSource(source, ref) {
         const token = view('存为视频打法', '<p>正在读取镜头安排…</p>');

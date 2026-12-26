@@ -137,12 +137,14 @@
     }
 
     function bootWorkId() {
-        const fromUrl = new URLSearchParams(location.search).get('work');
-        if (fromUrl) {
-            remember(fromUrl);
-            return fromUrl;
-        }
-        return sessionStorage.getItem(WORK_KEY) || '';
+        return new URLSearchParams(location.search).get('work') || sessionStorage.getItem(WORK_KEY) || '';
+    }
+
+    function updateWorkUrl(id) {
+        const url = new URL(location.href);
+        if (id) url.searchParams.set('work', id);
+        else url.searchParams.delete('work');
+        if (url.href !== location.href) history.replaceState(history.state, '', url);
     }
 
     function clearReference() {
@@ -248,7 +250,11 @@
         if (id) {
             select.value = id;
             select.onchange();
-            if (saveRecipe) document.getElementById('ref-save')?.click();
+            if (saveRecipe && select.value) {
+                const reference = referenceOptions().reference;
+                clearReference();
+                await recipes.fromReference(reference, data);
+            }
         }
     }
 
@@ -735,6 +741,7 @@
         if (current && current.id === id) {
             current = null;
             sessionStorage.removeItem(WORK_KEY);
+            updateWorkUrl('');
             starters();
         }
         await loadList();
@@ -782,6 +789,7 @@
         }
         if (token !== workToken || !canApply()) return false;
         current = work;
+        updateWorkUrl(work.id);
         paint();
         loadList();
         if (shouldWatchActivity) startActivityWatch(id);
