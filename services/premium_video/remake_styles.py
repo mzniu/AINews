@@ -16,6 +16,7 @@ from services.premium_video.publish_task import account_options
 from services.premium_video.reference import VideoStyle
 from src.db.models.premium_video import PremiumVideoJob, RemakeStyleVersion
 from src.db.models.publishing import PublishJob
+from src.utils.paths import normalize_stored_path
 
 
 class Style(remake.Input):
@@ -112,7 +113,8 @@ def analyze(db, data: Examples):
             camera.append(recorded["on_camera_ratio"])
         else:
             work = db.get(PremiumVideoJob, item["work_id"])
-            if not work or work.status != "ready" or work.video_path != path:
+            if (not work or work.status != "ready" or not path or
+                    normalize_stored_path(work.video_path) != normalize_stored_path(path)):
                 raise ValueError("样本成片已变化或被移除，请改选其他作品")
             lines = _load_json(work.plan_json).get("lines") or []
             durations = [r.get("duration") for r in _load_json(work.timeline_json).get("lines", [])]

@@ -99,3 +99,25 @@ def test_extract_statistics_only_from_selected_account_with_no_implicit_save(per
     assert "93742" not in str(data) and "素材" not in str(data) and "试过" not in str(data)
     assert not client.get(root, params={"account_id": "demo"}).json()["styles"]
     assert edit(client, url)["version"] == 1
+
+
+def test_absolute_render_and_relative_published_path_refer_to_the_same_cut(personal, studio, tmp_path):
+    client, _, root = personal
+    samples(studio[1])
+    with studio[1]() as db:
+        key = "work-0"
+        cut = tmp_path / "premium-videos" / "first-cut.mp4"
+        cut.parent.mkdir(parents=True, exist_ok=True)
+        cut.write_bytes(b"first")
+        db.get(PremiumVideoJob, key).video_path = str(cut)
+        stored = "data/premium-videos/first-cut.mp4"
+        db.get(PublishJob, key).video_path = stored
+        db.get(VideoRelease, key).video_path = stored
+        db.commit()
+    data = {"account_id": "demo", "ids": ["work-0", "work-1", "work-2"]}
+    response = client.post(root + "/analyze", json=data)
+    assert response.status_code == 200, response.text
+    with studio[1]() as db:
+        db.get(PremiumVideoJob, key).video_path = str(cut.with_name("second-cut.mp4"))
+        db.commit()
+    assert client.post(root + "/analyze", json=data).status_code == 409
