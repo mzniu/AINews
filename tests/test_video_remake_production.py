@@ -115,6 +115,51 @@ def test_narrate_only_and_incremental_line_cache(production):
     assert "lips" not in calls
 
 
+def test_radar_structure_only_can_finish_after_reference_removal(studio, production, tmp_path, monkeypatch):
+    import subprocess
+    from services.viral_ref import jobs as viral, understand
+    from src.utils.ffmpeg_bin import find_ffmpeg_exe, find_ffprobe_exe, resolve_ffmpeg_exe
+    from tests.test_video_remake_library import upload
+
+    if not (find_ffmpeg_exe() and find_ffprobe_exe()):
+        pytest.skip("requires FFmpeg")
+    client, factory, _, _ = production
+    original = tmp_path / "download.mp4"
+    command = [resolve_ffmpeg_exe(), "-v", "error"]
+    for color, seconds in (("black", 4), ("white", 9), ("blue", 7), ("yellow", 5)):
+        command.extend(["-f", "lavfi", "-i", f"color={color}:s=128x72:d={seconds}:r=24"])
+    subprocess.run([*command, "-filter_complex", "concat=n=4:v=1:a=0", "-c:v", "libx264",
+                    str(original)], check=True)
+    ref = viral.import_reference(original, title="课程参考", radar_key="demo-work")
+    monkeypatch.setattr(understand, "transcribe_video", lambda path: [
+        {"start": 5, "end": 10, "text": "原作讲解点击按钮，不能直接使用。"}])
+    viral.reserve_job(ref["id"])
+    result = viral.run_reserved(ref["id"], local_only=True)
+    assert not result["error"] and "原作讲解" in str(result["blueprint"])
+    url = create((client, factory, {"id": ref["id"], "revision": result["blueprint_revision"]}), profile_id="host")
+    work, plan, pack = read(client, url)
+    assert "原作讲解" not in str(work) and "keyframe_rel" not in str(pack)
+    assert [s["start_sec"] for s in pack["remake"]["shots"]] == [0, 4, 13, 20]
+    assert len(plan["lines"]) == 4 and plan["lines"][1]["role"] == "演示"
+    viral.delete_job(ref["id"])
+    original.unlink()
+    assert client.get(url + "/remake/source").status_code == 409
+    personal = tmp_path / "personal.png"
+    Image.new("RGB", (96, 84), "purple").save(personal)
+    item = upload(client, url, personal.name, personal.read_bytes())
+    data = edit(client, url)
+    for line in data["lines"]:
+        line["text"] = "我的" + line["role"] + "。"
+    data["lines"][1]["shots"] = [{"kind": "asset", "asset_id": item["id"], "presenter": "hidden"}]
+    save(client, url, data)
+    run(client, url, "preview")
+    run(client, url, "export", preview_id=read(client, url)[0]["remake"]["preview_id"])
+    result = json.loads(read(client, url)[0]["qa_json"])
+    assert result["releaseReady"] and "原作讲解" not in str(result)
+    assert result["remake"]["direct_use"] == {"audio": 0, "image": 0, "video": 0, "script": 0}
+    assert [asset["id"] for asset in result["remake"]["used_assets"]] == [item["id"]]
+
+
 def test_short_hidden_recording_returns_to_host_and_is_counted_by_frame(colored, production):
     from tests.test_video_remake_library import upload
 
