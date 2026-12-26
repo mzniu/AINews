@@ -140,6 +140,24 @@ def _poster(profile, target):
         raise ValueError("未能读取形象首帧，请重新选择数字人")
 
 
+def shot_clock(props):
+    """The same 24 fps boundaries and exhausted-recording behavior as VideoRemake.tsx."""
+    starts = [math.floor(c["start"] * 24 + .5) for c in props["clips"]]
+    starts.append(math.floor(props["duration"] * 24 + .5))
+    clock = []
+    for i, clip in enumerate(props["clips"]):
+        spans = clip.get("cutaways") or [{"from_frame": starts[i], "frames": starts[i+1]-starts[i]}]
+        shots = []
+        for span in spans:
+            visual = span.get("visual", {})
+            returned = 0
+            if visual.get("type") == "video":
+                returned = max(0, span["frames"] - (visual["source_frames"] - visual["trim_frames"]))
+            shots.append({"from_frame": span["from_frame"], "frames": span["frames"], "return_frames": returned})
+        clock.append(shots)
+    return clock
+
+
 def _preview(db, job, plan, pack, profile):
     timeline = jobs._timeline(job)
     images = image_digests(db, pack)
@@ -159,7 +177,7 @@ def _preview(db, job, plan, pack, profile):
                                      seconds=math.floor(props["duration"] * 24 + .5) / 24)
         os.replace(output, folder / "preview.mp4")
     timeline["preview"] = {"id": uuid.uuid4().hex, "signature": _signature(plan, pack, timeline, presenter),
-                           "presenter": presenter, "images": images,
+                           "presenter": presenter, "images": images, "clock": shot_clock(props),
                            "digest": remake.file_digest(folder / "preview.mp4")}
     jobs._save_timeline(job, timeline)
 
@@ -173,18 +191,15 @@ def _manifest(job, plan, pack, duration, props):
     by_id = {a["id"]: a for a in assets}
     lines, shown, total = [], 0, math.floor(props["duration"] * 24 + .5)
     originals = {"audio": 0, "image": 0, "video": 0, "script": 0}
+    clock = shot_clock(props)
     for index, (line, clip) in enumerate(zip(plan["lines"], props["clips"], strict=True)):
         shots = tracks.get(line["id"], {}).get("shots", [{"kind": "base", "presenter": "full"}])
-        start = math.floor(clip["start"] * 24 + .5)
-        end = math.floor(props["clips"][index+1]["start"] * 24 + .5) if index+1 < len(props["clips"]) else total
-        spans = clip.get("cutaways") or [{"from_frame": start, "frames": end - start}]
         timed = []
-        for shot, span in zip(shots, spans, strict=True):
-            if shot["presenter"] != "hidden":
-                shown += span["frames"]
+        for shot, span in zip(shots, clock[index], strict=True):
+            shown += span["return_frames"] if shot["presenter"] == "hidden" else span["frames"]
             if shot.get("asset_id") and (asset := by_id[shot["asset_id"]]).get("origin"):
                 originals[asset["kind"]] += 1
-            timed.append({**shot, "from_frame": span["from_frame"], "frames": span["frames"]})
+            timed.append({**shot, **span})
         lines.append({**line, "duration_sec": clip["duration"], "shots": timed})
     script = "".join(line["text"] for line in lines)
     originals["script"] = sum(u["text"] in script for u in source["utterances"] if u["text"])

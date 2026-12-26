@@ -7,6 +7,7 @@ from PIL import Image
 from services.premium_video import avatar, narration, qa, render_props
 from src.db.models.premium_video import PremiumVideoJob, PresenterProfile
 from tests.test_video_remake import create, read, source, studio
+from tests.test_video_remake_assets import colored
 from tests.test_video_remake_edit import edit, save
 
 
@@ -112,6 +113,27 @@ def test_narrate_only_and_incremental_line_cache(production):
         db.commit()
     run(client, url, "export", 409, preview_id=state["preview_id"])
     assert "lips" not in calls
+
+
+def test_short_hidden_recording_returns_to_host_and_is_counted_by_frame(colored, production):
+    from tests.test_video_remake_library import upload
+
+    client, _, url, _ = production
+    asset = upload(client, url, "short.mp4", colored[2].read_bytes())
+    draft = edit(client, url)
+    row = draft["lines"][1]["shots"][0]
+    row.update(kind="asset", asset_id=asset["id"], presenter="hidden", trim_sec=.5)
+    save(client, url, draft)
+    run(client, url, "preview")
+    work = read(client, url)[0]
+    clock = json.loads(work["timeline_json"])["preview"]["clock"]
+    shot = clock[1][0]
+    assert shot["return_frames"] == shot["frames"] - 36
+    assert sum(s["frames"] for line in clock for s in line) == 600
+    run(client, url, "export", preview_id=work["remake"]["preview_id"])
+    manifest = json.loads(read(client, url)[0]["qa_json"])["remake"]
+    assert manifest["on_camera_ratio"] == .94
+    assert manifest["lines"][1]["shots"][0]["return_frames"] == shot["return_frames"]
 
 
 def test_modified_voice_or_preview_cannot_be_approved(production):

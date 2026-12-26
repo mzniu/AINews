@@ -122,10 +122,13 @@ def test_real_source_seek_extract_and_undo(browser, colored):
     click(page, "截取静音片段")
     page.wait_for_function("document.querySelector('#rm-draft video')?.videoWidth > 0")
     click(page, "仅旁白")
+    assert "切回全屏主播" in page.locator("#rm-short").inner_text()
     click(page, "保存草稿")
     page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
     shot = read(client, url)[0]["remake"]["edit"]["lines"][0]["shots"][0]
     assert shot["kind"] == "asset" and shot["presenter"] == "hidden"
+    page.wait_for_function("document.querySelector('#rm-draft video')?.readyState >= 2")
+    page.mouse.move(20, 60)
     capture(page, "clip")
     click(page, "撤销保存")
     page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
@@ -392,3 +395,33 @@ def test_compare_editions_filters_account_window_and_marks_missing_values(browse
     assert page.locator("#rm-compare").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     click(page, "返回分镜")
     assert not page.locator("#rm-compare").is_visible()
+
+
+def test_preview_scrubbing_selects_the_actual_shot_without_remounting(browser, production, monkeypatch):
+    import subprocess
+    from services.premium_video import render_props
+    from src.utils.ffmpeg_bin import resolve_ffmpeg_exe
+    from tests.test_video_remake_edit import edit, save
+    from tests.test_video_remake_production import run
+
+    def video(props, output, **kwargs):
+        subprocess.run([resolve_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i",
+                        "color=c=blue:r=24:d=25:s=64x96", "-c:v", "libx264", str(output)], check=True)
+
+    page, address = browser
+    client, factory, url, _ = production
+    data = edit(client, url)
+    data["lines"][1]["shots"].append({"kind": "base", "presenter": "hidden"})
+    save(client, url, data)
+    monkeypatch.setattr(render_props, "render_narrated_cut", video)
+    run(client, url, "preview")
+    page.goto(address + "?work=" + url.split("/")[-1])
+    page.wait_for_function("document.querySelector('#rm-result')?.readyState >= 1")
+    page.evaluate("window.sample = document.querySelector('#rm-result'); window.sample.currentTime = 10.5")
+    page.locator('[data-part="1"][aria-pressed=true]').wait_for()
+    assert page.locator('[data-do=shot][data-index="1"]').get_attribute("aria-pressed") == "true"
+    click(page, "镜头 1")
+    assert page.evaluate("window.sample.currentTime") == pytest.approx(6.3, abs=1/24)
+    click(page, "镜头 2")
+    assert page.evaluate("window.sample === document.querySelector('#rm-result')")
+    assert page.evaluate("window.sample.currentTime") == pytest.approx(9.45, abs=1/24)

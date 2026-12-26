@@ -34,12 +34,13 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
     const modes = {structure: '只参考结构', owned: '我的原片', licensed: '已获授权'};
     const hostKey = 'ainews-remake-presenter';
     let hosts = [], job, pack, snap, state, edit, source, endpoint, personal;
+    let clock = [], sourceShots = new Map(), recorded = new Map();
     let part = 0, shotIndex = 0, pendingOnly = false, busy = false, dirty = false, poll, session = 0;
     let readOnly = false, panel = '', hits = [], query = '', afterConfirm = null;
     const active = () => edit.lines[part];
     const shot = () => active().shots[shotIndex];
     const selectedHost = () => hosts.find(p => p.id === $('#rm-host')?.value);
-    const fragments = line => snap.shots.filter(s => line.shot_ids.includes(s.id));
+    const fragments = line => line.shot_ids.map(id => sourceShots.get(id)).filter(Boolean).sort((a,b) => a.start_sec - b.start_sec);
     const assetOf = row => pack.cutaway_assets?.find(a => a.id === row.asset_id);
     const issues = line => state.issues.filter(item => item.id === line.id);
     const locked = key => readOnly || active().locks.includes(key);
@@ -263,8 +264,14 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         endpoint = works + '/' + enc(job.id);
         pack = JSON.parse(job.materials_json);
         snap = pack.remake;
+        sourceShots = new Map(snap.shots.map(s => [s.id, s]));
         personal = JSON.parse(job.plan_json).personal_style;
         state = job.remake;
+        const timeline = JSON.parse(job.timeline_json || '{}');
+        recorded = new Map((timeline.lines || []).map(r => [r.id, r.duration]));
+        const cut = JSON.parse(job.qa_json || '{}').remake;
+        clock = job.status === 'ready' && cut ? cut.lines.map(l => l.shots) :
+            (state.preview_id ? timeline.preview?.clock : null) || [];
         edit = clone(state.edit);
         dirty = false;
         readOnly = !['active', 'qa_failed'].includes(job.status);
@@ -290,12 +297,11 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
 
     function times() {
         let at = 0;
-        const timing = new Map((JSON.parse(job.timeline_json || '{}').lines || []).map(r => [r.id, r.duration]));
         const measured = state.audio_ready && edit.profile_id === state.edit.profile_id;
         const old = new Map(state.edit.lines.map(l => [l.id, l.text]));
         return edit.lines.map(line => {
             const from = at;
-            const actual = measured && old.get(line.id) === line.text && timing.get(line.id);
+            const actual = measured && old.get(line.id) === line.text && recorded.get(line.id);
             const duration = actual || (line.text.trim() ? Math.max(1, line.text.trim().length / 4.5)
                 : fragments(line).reduce((sum, f) => sum + f.end_sec - f.start_sec, 0) || 1);
             at += duration + .2;
@@ -454,17 +460,54 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         showDraft(seek);
     }
 
+    function spanAt(i, j) {
+        if (!dirty && clock[i]?.[j]) return clock[i][j];
+        const timing = times();
+        const time = timing[i], shots = edit.lines[i].shots;
+        const start = Math.round(time.from * 24), end = Math.round((timing[i+1]?.from ?? time.end) * 24);
+        const total = shots.reduce((n, shot) => n + shot.weight, 0) || 1;
+        const before = shots.slice(0, j).reduce((n, shot) => n + shot.weight, 0);
+        const from = Math.round((end - start) * before / total);
+        return {from_frame:start + from, frames:Math.round((end - start) * (before + shots[j].weight) / total) - from};
+    }
+
+    function showShortage() {
+        const el = $('#rm-short');
+        if (!el) return;
+        const span = spanAt(part, shotIndex);
+        const available = Math.max(1, Math.round(assetOf(shot()).duration_sec * 24) - Math.round(shot().trim_sec * 24));
+        const gap = span.return_frames ?? Math.max(0, span.frames - available);
+        el.hidden = !gap;
+        el.textContent = gap ? `画面短${span.return_frames == null ? '约' : ''} ${sec(gap / 24)} 秒，播完会切回全屏主播。可补镜头或调整裁点。` : '';
+    }
+
+    function followResult(event) {
+        if (dirty || busy || !edit || !clock.length || event.target.id !== 'rm-result' ||
+            !modal.contains(event.target) || panel || modal.querySelector('dialog[open]')) return;
+        const frame = Math.floor(event.target.currentTime * 24 + .0001);
+        const i = clock.findLastIndex(row => row[0].from_frame <= frame);
+        if (i < 0) return;
+        const j = clock[i].findLastIndex(s => s.from_frame <= frame);
+        if (i === part && j === shotIndex) return;
+        selectPart(i, j, false);
+        const first = fragments(active())[0];
+        if (first && $('#rm-source').paused) $('#rm-source').currentTime = first.start_sec;
+    }
+    modal.addEventListener('timeupdate', followResult, true);
+    modal.addEventListener('seeked', followResult, true);
+
     function showDraft(seek = true) {
         const host = $('#rm-draft');
         const row = shot();
         const asset = assetOf(row);
-        const url = !dirty && (job.video_url || state.preview_url);
+        const final = job.status === 'ready' && job.video_url;
+        const url = !dirty && (final || state.preview_url || job.video_url);
         const p = hosts.find(h => h.id === edit.profile_id);
         const visual = localUrl(p?.avatar_path);
-        $('#rm-draft-label').textContent = url ? job.video_url ? '正式成片' : '样片 · 数字人为定帧' : '新版 · 当前镜头';
+        $('#rm-draft-label').textContent = url ? final ? '正式成片' : state.preview_url ? '样片 · 数字人为定帧' : '质检未通过的成片' : '新版 · 当前镜头';
         if (url) {
             if (!$('#rm-result')) host.innerHTML = `<video id="rm-result" aria-label="新版" controls playsinline preload="metadata" src="${esc(url)}"></video>`;
-            if (seek) $('#rm-result').currentTime = times()[part].from;
+            if (seek) $('#rm-result').currentTime = spanAt(part, shotIndex).from_frame / 24;
             return;
         }
         const path = asset ? endpoint + '/cutaway-assets/' + enc(asset.id)
@@ -523,6 +566,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             ${row.kind === 'missing' ? `<input id="rm-need" aria-label="待补画面" maxlength="100" value="${esc(row.need)}">` : ''}
             ${row.kind === 'image' ? `<label><input id="rm-licensed" type="checkbox" ${checked(row.licensed)}>我有权使用这张图片</label>` : ''}
             ${asset?.kind === 'video' ? `<label>从第<input type="number" id="rm-trim" min="0" step="0.01" max="${asset.duration_sec}" value="${row.trim_sec}"> 秒开始 · 共 ${sec(asset.duration_sec)} 秒</label>` : ''}
+            ${asset?.kind === 'video' ? '<p class="rm-warning" id="rm-short" hidden></p>' : ''}
             ${active().shots.length > 1 ? `<div class="rm-row"><label>时长权重<input id="rm-weight" type="number" min=".01" step=".01" max="10000" value="${row.weight}"></label>
                 ${btn('earlier', '前移', disabled(!shotIndex)) + btn('later', '后移', disabled(shotIndex === active().shots.length - 1))}
                 ${btn('remove-shot', '删除镜头')}</div>` : ''}
@@ -543,6 +587,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
                 <div class="rm-stack">${snap.shots.map(s => `<label><input type="checkbox" data-origin="${esc(s.id)}"
                     ${disabled(frozen)} ${checked(active().shot_ids.includes(s.id))}>${esc(s.role)} · ${sec(s.start_sec)}–${sec(s.end_sec)} 秒</label>`).join('')}
                 </div></details>`;
+        showShortage();
     }
 
     function replaceShot(data) {
@@ -932,6 +977,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         }
         changed();
         if (['rm-text', 'rm-role'].includes(field.id)) showList();
+        if (['rm-text', 'rm-trim', 'rm-weight'].includes(field.id)) showShortage();
         if ($('#rm-card-text')) $('#rm-card-text').textContent = shot().need || active().text || '口播字卡';
     });
     return {open, start};
