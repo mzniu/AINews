@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile
@@ -29,6 +30,8 @@ from src.db.models.premium_video import PresenterProfile, PremiumVideoJob, Premi
 router = APIRouter(prefix="/api/premium-videos", tags=["精品视频"])
 
 _BUSY: set[str] = set()
+_WRITING: set[str] = set()
+_WRITE_LOCK = Lock()
 
 
 def job_is_busy(job_id: str) -> bool:
@@ -36,12 +39,31 @@ def job_is_busy(job_id: str) -> bool:
 
 
 @contextmanager
-def busy(job_id: str):
-    _BUSY.add(job_id)
+def busy(job_id: str, *, director: bool = True):
+    # Reserve before loading the job. Only a director turn may use the director bridge.
+    with _WRITE_LOCK:
+        if job_id in _WRITING or job_is_busy(job_id):
+            raise HTTPException(status_code=409, detail="这一步还在进行，请稍后再试")
+        _WRITING.add(job_id)
+        if director:
+            _BUSY.add(job_id)
     try:
         yield
     finally:
-        _BUSY.discard(job_id)
+        with _WRITE_LOCK:
+            _BUSY.discard(job_id)
+            _WRITING.discard(job_id)
+
+
+def _reserve_edit(job_id: str):
+    # Resolve before get_db so the transaction commits before releasing the reservation.
+    with busy(job_id, director=False):
+        yield
+
+
+def _reserve_turn(job_id: str):
+    with busy(job_id):
+        yield
 
 
 class CreateJob(BaseModel):
@@ -192,7 +214,7 @@ def create_job(payload: CreateJob, db=Depends(get_db)):
     }
 
 
-@router.put("/{job_id}/reference")
+@router.put("/{job_id}/reference", dependencies=[Depends(_reserve_edit)])
 def set_reference(job_id: str, payload: ReferenceChoice, db=Depends(get_db)):
     try:
         reference = snapshot(payload)
@@ -201,7 +223,7 @@ def set_reference(job_id: str, payload: ReferenceChoice, db=Depends(get_db)):
     return _change_reference(db, job_id, reference)
 
 
-@router.delete("/{job_id}/reference")
+@router.delete("/{job_id}/reference", dependencies=[Depends(_reserve_edit)])
 def detach_reference(job_id: str, db=Depends(get_db)):
     return _change_reference(db, job_id, None)
 
@@ -215,38 +237,36 @@ def _editable_work(db, job_id: str):
     return job
 
 
-@router.put("/{job_id}/cutaways")
+@router.put("/{job_id}/cutaways", dependencies=[Depends(_reserve_edit)])
 def put_cutaways(job_id: str, payload: CutawayEdit, db=Depends(get_db)):
     job = _editable_work(db, job_id)
-    with busy(job_id):
-        try:
-            save_edit(job, payload)
-        except LookupError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        touch(job)
-        db.commit()
+    try:
+        save_edit(job, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    touch(job)
+    db.commit()
     return {"ok": True}
 
 
-@router.post("/{job_id}/cutaway-assets")
+@router.post("/{job_id}/cutaway-assets", dependencies=[Depends(_reserve_edit)])
 def upload_cutaway_asset(job_id: str, file: UploadFile, db=Depends(get_db)):
     job = _editable_work(db, job_id)
-    with busy(job_id):
-        try:
-            asset = import_asset(job_id, file.filename or "", file.file)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        try:
-            pack = _load(job.materials_json)
-            pack.setdefault("cutaway_assets", []).append(asset)
-            update_materials(job, pack)
-            touch(job)
-            db.commit()
-        except Exception:
-            asset_path(job_id, asset).unlink(missing_ok=True)
-            raise
+    try:
+        asset = import_asset(job_id, file.filename or "", file.file)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        pack = _load(job.materials_json)
+        pack.setdefault("cutaway_assets", []).append(asset)
+        update_materials(job, pack)
+        touch(job)
+        db.commit()
+    except Exception:
+        asset_path(job_id, asset).unlink(missing_ok=True)
+        raise
     return {"asset": asset}
 
 
@@ -269,7 +289,7 @@ def preview_cutaway_asset(job_id: str, asset_id: str, db=Depends(get_db)):
     return FileResponse(path, media_type="video/mp4" if asset["kind"] == "video" else "image/png")
 
 
-@router.delete("/{job_id}/cutaway-assets/{asset_id}")
+@router.delete("/{job_id}/cutaway-assets/{asset_id}", dependencies=[Depends(_reserve_edit)])
 def delete_cutaway_asset(job_id: str, asset_id: str, db=Depends(get_db)):
     job = _editable_work(db, job_id)
     pack = _load(job.materials_json)
@@ -285,7 +305,7 @@ def delete_cutaway_asset(job_id: str, asset_id: str, db=Depends(get_db)):
     return {"ok": True}
 
 
-@router.put("/{job_id}/line-lock")
+@router.put("/{job_id}/line-lock", dependencies=[Depends(_reserve_edit)])
 def set_line_lock(job_id: str, payload: LineLock, db=Depends(get_db)):
     job = _editable_work(db, job_id)
     lines = _load(job.plan_json).get("lines") or []
@@ -367,7 +387,7 @@ def remove_agent_skill(slug: str):
     return {"ok": True}
 
 
-@router.put("/{job_id}/plan")
+@router.put("/{job_id}/plan", dependencies=[Depends(_reserve_edit)])
 def put_plan(job_id: str, payload: PlanBody, db=Depends(get_db)):
     from services.premium_video.jobs import save_plan
 
@@ -389,7 +409,7 @@ def put_plan(job_id: str, payload: PlanBody, db=Depends(get_db)):
     return {"plan_json": _plan_json_for_client(job.plan_json), "agree_enabled": agree_enabled(db, job)}
 
 
-@router.post("/{job_id}/mode")
+@router.post("/{job_id}/mode", dependencies=[Depends(_reserve_edit)])
 def post_mode(job_id: str, payload: ModeBody, db=Depends(get_db)):
     from services.premium_video.jobs import touch
 
@@ -643,27 +663,24 @@ def get_activity(job_id: str):
     return {"busy": True, "label": label, "steps": activity_steps(log_text)}
 
 
-@router.post("/{job_id}/messages")
+@router.post("/{job_id}/messages", dependencies=[Depends(_reserve_turn)])
 def post_message(job_id: str, payload: UserText, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
-    if job_is_busy(job.id):
-        raise HTTPException(status_code=409, detail="这一步还在进行")
-    with busy(job.id):
-        message = handle_text(
-            db,
-            job,
-            payload.text,
-            plan_only=payload.plan_only,
-            runner=run_director,
-            analyze=production_analyze,
-            produce=run_production,
-        )
+    message = handle_text(
+        db,
+        job,
+        payload.text,
+        plan_only=payload.plan_only,
+        runner=run_director,
+        analyze=production_analyze,
+        produce=run_production,
+    )
     return {"message": {"role": message.role, "body": message.body, "stage": message.stage}}
 
 
-@router.post("/{job_id}/profile")
+@router.post("/{job_id}/profile", dependencies=[Depends(_reserve_edit)])
 def post_profile(job_id: str, payload: ProfileChoice, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
@@ -681,19 +698,16 @@ def post_profile(job_id: str, payload: ProfileChoice, db=Depends(get_db)):
     }
 
 
-@router.post("/{job_id}/agree")
+@router.post("/{job_id}/agree", dependencies=[Depends(_reserve_turn)])
 def post_agree(job_id: str, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
-    if job_is_busy(job.id):
-        raise HTTPException(status_code=409, detail="这一步还在进行")
     previous = job.stage
-    with busy(job.id):
-        agree(db, job)
-        from services.premium_video.advance import advance_after_agree
+    agree(db, job)
+    from services.premium_video.advance import advance_after_agree
 
-        notice = advance_after_agree(db, job, previous)
+    notice = advance_after_agree(db, job, previous)
     return {
         "stage": job.stage,
         "status": job.status,
@@ -742,7 +756,7 @@ def get_publish_copy(job_id: str, db=Depends(get_db)):
     return {"publish_copy": payload}
 
 
-@router.post("/{job_id}/publish-copy/generate")
+@router.post("/{job_id}/publish-copy/generate", dependencies=[Depends(_reserve_edit)])
 def post_publish_copy_generate(job_id: str, payload: PublishCopyGenerateBody, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
@@ -755,7 +769,7 @@ def post_publish_copy_generate(job_id: str, payload: PublishCopyGenerateBody, db
     return {"publish_copy": result, "plan_json": _plan_json_for_client(job.plan_json)}
 
 
-@router.delete("/{job_id}")
+@router.delete("/{job_id}", dependencies=[Depends(_reserve_edit)])
 def delete_job_route(job_id: str, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
@@ -766,7 +780,7 @@ def delete_job_route(job_id: str, db=Depends(get_db)):
     return {"ok": True}
 
 
-@router.post("/{job_id}/abandon")
+@router.post("/{job_id}/abandon", dependencies=[Depends(_reserve_edit)])
 def post_abandon(job_id: str, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:

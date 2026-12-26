@@ -1,7 +1,10 @@
 """Montage edits are versioned per sentence and never rewrite narration."""
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fastapi import HTTPException
 
 from api.routes.premium_video_routes import busy
 from services.premium_video import jobs, plan_readiness, qa
@@ -48,6 +51,52 @@ def get_lines(client, url):
 
 def put(client, url, line, shots):
     return client.put(url + "/cutaways", json={"line_id": line["id"], "version": line["version"], "shots": shots})
+
+
+def test_busy_reservation_is_exclusive_and_not_cleared_by_contender():
+    from api.routes.premium_video_routes import job_is_busy
+
+    with busy("same"):
+        with busy("other"):
+            assert job_is_busy("same") and job_is_busy("other")
+        with pytest.raises(HTTPException) as error:
+            with busy("same"):
+                pass
+        assert error.value.status_code == 409 and job_is_busy("same")
+    assert not job_is_busy("same")
+
+
+def test_transcoding_blocks_writes_until_commit_without_starting_director(script, monkeypatch):
+    from api.routes import premium_video_routes as routes
+
+    client, factory, job_id, url = script
+    entered, finish = threading.Event(), threading.Event()
+    original = routes.import_asset
+
+    def suspended(*args):
+        entered.set()
+        assert finish.wait(15)
+        return original(*args)
+
+    monkeypatch.setattr(routes, "import_asset", suspended)
+    monkeypatch.setattr(routes, "handle_text", lambda *a, **k: pytest.fail("should not start director"))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        uploading = pool.submit(client.post, url + "/cutaway-assets", files={"file": ("own.png", picture())})
+        try:
+            assert entered.wait(10)
+            assert not client.get(url + "/activity").json()["busy"]
+            assert client.put(url + "/plan", json={"lines": []}).status_code == 409
+            assert client.put(url + "/line-lock", json={"line_id": "a", "locked": True}).status_code == 409
+            assert client.post(url + "/messages", json={"text": "改稿"}).status_code == 409
+            assert client.post(url + "/abandon").status_code == 409
+            assert client.delete(url).status_code == 409
+        finally:
+            finish.set()
+        assert uploading.result().status_code == 200
+    assert client.put(url + "/line-lock", json={"line_id": "a", "locked": True}).status_code == 200
+    with factory() as db:
+        pack = json.loads(db.get(PremiumVideoJob, job_id).materials_json)
+        assert pack["locked_line_ids"] == ["a"] and pack["cutaway_assets"][0]["name"] == "own.png"
 
 
 def test_library_preview_render_and_gap_checks_share_the_same_image(script, tmp_path):
