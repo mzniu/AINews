@@ -332,6 +332,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         stopMedia();
         const style = edit.video_style;
         $('#rm-toolbar').innerHTML = readOnly ? '' :
+            btn('write', '按我的风格改稿') +
             btn('undo', '撤销保存', 'id="rm-undo"') + btn('save', '保存草稿', 'id="rm-save"') +
             btn('narrate', '配音试听') + btn('preview', '生成样片', 'class="rm-primary"') +
             btn('export', '正式导出', 'id="rm-export"');
@@ -621,6 +622,51 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         selectPart(part, shotIndex);
     }
 
+    function applyProposals(rows, style) {
+        if (style) edit.writing = style;
+        for (const row of rows) {
+            const index = edit.lines.findIndex(line => line.id === row.id);
+            if (index < 0) continue;
+            let line = edit.lines[index];
+            if (row.add_after) {
+                line = {id:'extra-' + crypto.randomUUID(), role:'扩充', shot_ids:[], locks:[], shots:[blank()]};
+                edit.lines.splice(index + 1, 0, line);
+            }
+            if (!line.locks.includes('text')) {
+                line.text = row.text;
+                line.source_note = row.source_note;
+            }
+            if (line.locks.includes('picture')) continue;
+            const first = line.shots[0];
+            if (row.presenter === 'full') line.shots[0] = {...blank(), weight:first.weight};
+            else if (row.presenter) {
+                first.presenter = row.presenter === 'hidden' ? 'hidden' : 'pip';
+                if (first.presenter === 'pip') first.position = row.presenter;
+            }
+            if (row.need && first.kind === 'base' && row.presenter !== 'full') {
+                first.kind = 'missing';
+                first.need = row.need;
+                if (first.presenter === 'full') first.presenter = 'pip';
+            }
+        }
+        const start = edit.lines.findIndex(line => line.id === rows[0].id);
+        pendingOnly = false;
+        $('[data-do=pending]').setAttribute('aria-pressed', 'false');
+        changed();
+        selectPart(Math.max(0, start + (rows[0].add_after ? 1 : 0)));
+        message(`已应用 ${rows.length} 项 · 待保存`);
+    }
+
+    function write() {
+        const begin = () => run(async () => {
+            stopMedia();
+            await save();
+            await window.openRemakeWriter({modal, api, send, endpoint, edit, part, esc, options, apply:applyProposals});
+        }, '读取口播打法与偏好…');
+        if (dirty) return confirmAction('先保存当前分镜', '将以保存后的内容为准，改稿建议可逐项选择。', '保存并继续', begin);
+        begin();
+    }
+
     function produce(action) {
         const formal = action === 'export';
         const name = {preview:'生成样片', export:'正式导出', narrate:'配音试听'}[action];
@@ -683,6 +729,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         if (action === 'shot') return selectPart(part, Number(data.index));
         if (readOnly) return;
         if (action === 'save') return run(save, '保存中…');
+        if (action === 'write') return write();
         if (action === 'undo') return run(async () => {
             await send(endpoint + '/remake/undo', {version: state.version});
             await refresh();

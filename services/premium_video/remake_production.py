@@ -128,6 +128,7 @@ def _manifest(job, plan, pack, duration):
         "version": pack["remake_version"], "source_id": source["id"], "source_sha256": source["sha256"],
         "source_revision": source["revision"], "rights": source["rights"], "duration_sec": duration,
         "target_sec": plan["target_sec"], "style": effective_style(pack), "profile_id": plan["profile_id"],
+        "writing": plan.get("writing", {}),
         "used_assets": [asset for asset in pack.get("cutaway_assets", []) if asset["id"] in used],
         "lines": [{**line, "duration_sec": timing[line["id"]],
                    "shots": tracks.get(line["id"], {}).get("shots", [{"kind": "base", "presenter": "full"}])}

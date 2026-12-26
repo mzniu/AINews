@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
-from services.premium_video import remake, remake_media, remake_production
+from services.premium_video import remake, remake_media, remake_production, remake_writing
 from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
 from services.premium_video.image_analysis import production_analyze
@@ -296,6 +296,30 @@ def search_remake_images(job_id: str, payload: remake_media.ImageQuery, db=Depen
     update_materials(job, pack)
     touch(job)
     return {"items": hits, "note": note}
+
+
+@router.get("/{job_id}/remake/writing")
+def remake_writing_choices(job_id: str, db=Depends(get_db)):
+    _remake_job(db, job_id)
+    return remake_writing.choices(db)
+
+
+@router.post("/{job_id}/remake/brief")
+def remake_brief(job_id: str, payload: remake_writing.Request, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    try:
+        return remake_writing.brief(db, job, payload)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/{job_id}/remake/suggest", dependencies=[Depends(_reserve_edit)])
+def propose_remake(job_id: str, payload: remake_writing.Request, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    try:
+        return remake_writing.suggest(db, job, payload)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/{job_id}/remake/preview/{key}")

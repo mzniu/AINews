@@ -12,6 +12,7 @@ from tests.test_premium_cutaway_assets import picture
 from tests.test_video_remake import BASE, source, studio, read
 from tests.test_video_remake_assets import colored
 from tests.test_video_remake_production import production
+from tests.test_video_remake_writing import writer
 
 pytestmark = pytest.mark.skipif(not EDGE.is_file(), reason="set AINEWS_TEST_BROWSER to a local Chromium browser")
 
@@ -122,6 +123,7 @@ def test_real_source_seek_extract_and_undo(browser, colored):
     page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
     shot = read(client, url)[0]["remake"]["edit"]["lines"][0]["shots"][0]
     assert shot["kind"] == "asset" and shot["presenter"] == "hidden"
+    capture(page, "clip")
     click(page, "撤销保存")
     page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
     assert read(client, url)[0]["remake"]["edit"]["lines"][0]["shots"][0]["kind"] == "base"
@@ -169,3 +171,68 @@ def test_preview_and_explicit_export(browser, production):
     page.get_by_text("成片已通过质检", exact=True).wait_for()
     assert calls[-2:] == ["lips", "render"]
     assert read(client, url)[0]["status"] == "ready"
+
+
+def test_personal_rewrite_is_reviewable_and_optional(browser, writer, studio):
+    from tests.test_video_remake import create
+    client, calls, result = writer
+    page, address = browser
+    url = create(studio, profile_id="host")
+    result["changes"] = [
+        {"id": "part-1", "text": "怎么完成操作？"},
+        {"id": "part-2", "text": "这句不采用。"},
+        {"id": "part-2", "add_after": True, "text": "这里对比一下。", "quote": "我拿了两次录屏对比。"},
+    ]
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "按我的风格改稿")
+    page.locator("#rw-instruction").fill("以提问开场，补一个对比。")
+    page.locator("#rw-facts").fill("我拿了两次录屏对比。")
+    page.locator("#rw-preference").select_option("voice")
+    page.locator("#rw-book").select_option("book")
+    click(page, "核对发送内容")
+    page.get_by_text("确认发送并生成建议", exact=True).wait_for()
+    assert not calls
+    click(page, "确认发送并生成建议")
+    page.get_by_text("这句不采用。", exact=True).wait_for()
+    page.locator("[data-change]").nth(1).uncheck()
+    assert len(calls) == 1
+    capture(page, "writing")
+    click(page, "应用所选修改")
+    assert page.locator("#rm-text").input_value() == "怎么完成操作？"
+    assert read(client, url)[0]["remake"]["version"] == 1
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
+    draft = read(client, url)[0]["remake"]["edit"]
+    assert draft["writing"]["playbook_id"] == "book" and draft["writing"]["preference"] == "voice"
+    assert len(draft["lines"]) == 5 and not draft["lines"][1]["text"]
+    assert draft["lines"][2]["text"] == "这里对比一下。"
+    click(page, "撤销保存")
+    page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
+    assert not read(client, url)[0]["remake"]["edit"]["writing"]["playbook_id"]
+
+
+def test_local_script_skips_locks_and_supports_cancel(browser, writer, studio):
+    from tests.test_video_remake import create
+    from tests.test_video_remake_edit import edit, save
+
+    page, address = browser
+    client, calls, _ = writer
+    url = create(studio, profile_id="host")
+    data = edit(client, url)
+    data["lines"][1].update(text="固定演示", locks=["text"])
+    save(client, url, data)
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "按我的风格改稿")
+    page.locator("#rw-facts").fill("这次取消")
+    click(page, "按行填入 · 仅本机")
+    click(page, "返回分镜")
+    assert not page.locator("#rm-text").input_value()
+    click(page, "按我的风格改稿")
+    page.locator("#rw-facts").fill("我的开头\n\n对比一下\n原样结尾")
+    click(page, "按行填入 · 仅本机")
+    page.locator("[data-change]").last.uncheck()
+    click(page, "应用所选修改")
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
+    assert [p["text"] for p in edit(client, url)["lines"]] == ["我的开头", "固定演示", "对比一下", ""]
+    assert not calls

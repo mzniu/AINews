@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -23,6 +24,12 @@ from src.utils import paths
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+
+
+def contains_path(value: str) -> bool:
+    # Ignore the scheme only. A link may still contain a private path in its query.
+    value = re.sub(r"(?i)https?://", "", value)
+    return "\\\\" in value or "file:/" in value.lower() or string_has_forbidden_path(value)
 
 
 class Rights(Input):
@@ -222,7 +229,14 @@ class Part(Input):
     shots: list[Shot] = Field(default_factory=lambda: [Shot(kind="base")], min_length=1, max_length=MAX_SHOTS)
 
 
+class Writing(Input):
+    playbook_id: str = Field(default="", max_length=32)
+    preference: str = Field(default="", max_length=40)
+    instruction: str = Field(default="", max_length=1500)
+
+
 class Edit(Version):
+    writing: Writing = Field(default_factory=Writing)
     video_style: VideoStyle = Field(default_factory=VideoStyle)
     title: str = Field(min_length=1, max_length=160)
     profile_id: str = Field(default="", max_length=32)
@@ -239,6 +253,7 @@ def draft(plan, pack) -> Edit:
                           source_note=line.get("source_note", ""), shot_ids=line["shot_ids"],
                           locks=line["locks"], shots=track["shots"] if track else [Shot(kind="base")]))
     return Edit(version=pack["remake_version"], title=plan["title"], target_sec=plan["target_sec"],
+                writing=plan.get("writing", {}),
                 video_style=effective_style(pack),
                 strict_duration=plan.get("strict_duration", False),
                 profile_id=plan.get("profile_id") or "", lines=parts)
@@ -275,15 +290,15 @@ def save(db, job, data: Edit, *, undo=False):
         _check_locks(previous, data)
     if len({part.id for part in data.lines}) != len(data.lines):
         raise ValueError("段落编号重复")
-    if string_has_forbidden_path(data.title):
-        raise ValueError("标题不可使用本机路径")
+    if any(contains_path(value) for value in [data.title, *data.writing.model_dump().values()]):
+        raise ValueError("标题和口播偏好不可使用本机路径")
     profile = presenter(db, data.profile_id) if data.profile_id else None
     snap = pack["remake"]
     valid = {s["id"] for s in snap["shots"]}
     used = set()
     lines, tracks = [], {}
     for number, part in enumerate(data.lines, 1):
-        if any(string_has_forbidden_path(value) for value in (part.text, part.role, part.source_note)):
+        if any(contains_path(value) for value in (part.text, part.role, part.source_note)):
             raise ValueError(f"第 {number} 段不可使用本机路径")
         if not valid.issuperset(part.shot_ids) or len(set(part.shot_ids)) != len(part.shot_ids):
             raise ValueError(f"第 {number} 段引用了无效的原片镜头")
@@ -308,6 +323,7 @@ def save(db, job, data: Edit, *, undo=False):
     pack.update(cutaways=tracks, remake_version=data.version + 1, video_style=data.video_style.model_dump(),
                 skipped_shot_ids=[s["id"] for s in snap["shots"] if s["id"] not in used])
     plan.update(lines=lines, title=data.title, target_sec=data.target_sec, strict_duration=data.strict_duration,
+                writing=data.writing.model_dump(),
                 profile_id=data.profile_id or None, voice_key=voice_key(profile))
     update_plan(job, plan)
     update_materials(job, pack)
