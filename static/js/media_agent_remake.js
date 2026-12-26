@@ -86,7 +86,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
     }, true);
     modal.addEventListener('error', event => {
         const el = event.target;
-        if (!el.matches('video,audio,img')) return;
+        if (!el.matches('video,audio,img') || !el.parentElement) return;
         if (el.id === 'rm-source') {
             $('#rm-lost').hidden = false;
         } else if (!el.parentElement.querySelector('.rm-media-error')) {
@@ -516,6 +516,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
                 `data-mode="${key}" ${selected(mode === key)}`)).join('')}</div>
             <h3>画面来源</h3>
             <strong>${esc(labels[row.kind])}</strong>
+            ${asset && !asset.origin && !asset.library && !readOnly ? btn('share-media', '加入我的素材') : ''}
             ${row.kind === 'missing' ? `<input id="rm-need" aria-label="待补画面" maxlength="100" value="${esc(row.need)}">` : ''}
             ${row.kind === 'image' ? `<label><input id="rm-licensed" type="checkbox" ${checked(row.licensed)}>我有权使用这张图片</label>` : ''}
             ${asset?.kind === 'video' ? `<label>从第<input type="number" id="rm-trim" min="0" step="0.01" max="${asset.duration_sec}" value="${row.trim_sec}"> 秒开始 · 共 ${sec(asset.duration_sec)} 秒</label>` : ''}
@@ -525,7 +526,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             ${readOnly ? '' : `<label class="rm-file">上传图片或视频<input type="file" id="rm-upload" accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.webm"></label>
                 <small>仅限本稿使用。请上传自有或获授权的素材，视频将静音。</small>
                 <div class="rm-row">${btn('extract', '取用原片', disabled(!snap.rights.picture) + ' ' + selected(panel === 'extract'))}
-                ${btn('images', '选图库', selected(panel === 'images')) + btn('base', '用字卡') + btn('missing', '标为待补')}</div>
+                ${btn('find-media', '我的素材') + btn('images', '选图库', selected(panel === 'images')) + btn('base', '用字卡') + btn('missing', '标为待补')}</div>
                 ${!snap.rights.picture ? '<small>如需裁取原片，请先在上方调整使用范围。</small>' : ''}
                 ${mediaPanel()}`}
             </fieldset>
@@ -779,6 +780,14 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         if (readOnly) return;
         if (action === 'save') return run(save, '保存中…');
         if (action === 'write') return write();
+        if (action === 'share-media' || action === 'find-media') {
+            stopMedia();
+            const weight = shot().weight / active().shots.reduce((n, s) => n + s.weight, 0);
+            return window.openRemakeLibrary({modal, api, send, endpoint, version:state.version, esc,
+                asset:action === 'share-media' ? assetOf(shot()) : null, trim:shot().trim_sec,
+                query:shot().need || active().text || active().role,
+                duration:sec(times()[part].duration * weight) || 0, apply:useAsset});
+        }
         if (action === 'undo') return run(async () => {
             await send(endpoint + '/remake/undo', {version: state.version});
             await refresh();

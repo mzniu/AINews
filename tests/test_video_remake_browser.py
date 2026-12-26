@@ -266,3 +266,37 @@ def test_release_is_deliberate_and_cancellable(browser, finished):
     page.get_by_text("已加入发布队列", exact=True).wait_for()
     with factory() as db:
         assert db.query(PublishJob).one().title == "演示成片"
+
+
+def test_personal_library_is_opt_in_and_previewable_across_works(browser, studio):
+    from tests.test_video_remake import create
+
+    page, address = browser
+    first, second = create(studio, profile_id="host"), create(studio, profile_id="host")
+    page.goto(address + "?work=" + first.split("/")[-1])
+    page.locator("#rm-upload").set_input_files({"name": "个人截屏.png", "mimeType": "image/png", "buffer": picture()})
+    click(page, "加入我的素材")
+    page.locator("#rl-name").fill("保存按钮")
+    page.locator("#rl-product").fill("2.3")
+    page.locator("#rl-tags").fill("操作，保存")
+    assert page.locator("#rl-confirm").is_disabled()
+    page.locator("#rl-rights").check()
+    click(page, "确认入库")
+    page.get_by_text("已加入我的素材", exact=True).wait_for()
+    click(page, "返回分镜")
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
+    page.goto(address + "?work=" + second.split("/")[-1])
+    page.locator("#rm-text").fill("点击保存按钮。")
+    click(page, "我的素材")
+    page.wait_for_function("document.querySelector('#rl-results img')?.naturalWidth > 0")
+    page.locator("#rl-version").fill("2.3")
+    click(page, "查找素材")
+    page.get_by_text("版本相同", exact=False).first.wait_for()
+    capture(page, "library")
+    click(page, "使用此素材")
+    page.wait_for_function("document.querySelector('#rm-draft img[src*=cutaway-assets]')?.naturalWidth > 0")
+    assert page.locator("#rm-text").input_value() == "点击保存按钮。"
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
+    assert read(studio[0], second)[2]["cutaway_assets"][0]["library"]["name"] == "保存按钮"

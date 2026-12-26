@@ -58,6 +58,15 @@ class PremiumVideoJob(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class RemakeLibraryItem(Base):
+    """Independent excerpts deliberately shared by the editor on this device."""
+    __tablename__ = "remake_library_items"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    body_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class VideoRecipeVersion(Base):
     """Immutable video direction. Only the current edition reserves a searchable name."""
     __tablename__ = "video_recipe_versions"

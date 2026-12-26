@@ -3,6 +3,7 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
     const catalog = await api(endpoint + '/remake/writing');
     const dialog = document.createElement('dialog');
     dialog.id = 'rm-writer';
+    dialog.className = 'rm-dialog';
     dialog.setAttribute('aria-label', '按我的风格改稿');
     modal.append(dialog);
     const $ = selector => dialog.querySelector(selector);

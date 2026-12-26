@@ -103,14 +103,18 @@ body:has(#remake-studio[open]) { overflow: hidden; }
 #rm-listen { width: 100%; }
 #rm-confirm { position: fixed; inset: 0; background: #050c1fbf; z-index: 10; display: grid; place-items: center; }
 #rm-confirm > div { display: grid; gap: 16px; padding: 24px; width: min(420px, 94vw); border-radius: 14px; background: var(--rm-solid); }
-#rm-writer, #rm-writer article { border: 1px solid var(--rm-border); padding: 16px; border-radius: 12px; color: var(--rm-ink); background: var(--rm-solid); }
-#rm-writer { width: min(94vw, 740px); max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; }
-#rm-writer::backdrop { background: #050c1fbf; }
-#rm-writer > .rm-row { justify-content: space-between; }
-#rm-writer > * + * { margin-top: 14px; }
-#rm-writer p { white-space: pre-wrap; }
-#rm-writer article { background: var(--rm-bg); }
-#rm-writer select { max-width: 250px; }
+.rm-dialog, .rm-dialog article { border: 1px solid var(--rm-border); padding: 16px; border-radius: 12px; color: var(--rm-ink); background: var(--rm-solid); }
+.rm-dialog { width: min(94vw, 740px); max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; }
+.rm-dialog::backdrop { background: #050c1fbf; }
+.rm-dialog > .rm-row { justify-content: space-between; }
+.rm-dialog > * + * { margin-top: 14px; }
+.rm-dialog p { white-space: pre-wrap; }
+.rm-dialog article { background: var(--rm-bg); }
+.rm-dialog select { max-width: 250px; }
+#rl-results { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(205px,100%),1fr)); gap: 12px; }
+#rm-library :is(img,video) { width: 100%; height: min(24vh, 210px); object-fit: contain; background: #111827; border-radius: 8px; }
+#rl-results article { min-width: 0; overflow-wrap: anywhere; }
+#rl-results article > .rm-row { margin-top: auto; }
 @media (max-width: 1080px) {
     #remake-studio .rm-layout { grid-template-columns: minmax(0, 1fr) minmax(270px, 33%); }
     #remake-studio .rm-rail { position: static; grid-column: 1 / -1; }

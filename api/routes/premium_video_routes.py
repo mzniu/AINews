@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
-from services.premium_video import remake, remake_media, remake_production, remake_release, remake_writing
+from services.premium_video import remake, remake_library, remake_media, remake_production, remake_release, remake_writing
 from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
 from services.premium_video.image_analysis import production_analyze
@@ -309,6 +309,59 @@ def search_remake_images(job_id: str, payload: remake_media.ImageQuery, db=Depen
     update_materials(job, pack)
     touch(job)
     return {"items": hits, "note": note}
+
+
+@contextmanager
+def _library_errors():
+    try:
+        yield
+    except LookupError as exc:
+        raise HTTPException(404, "素材已移出，请重新选择") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(409, "素材读写失败，请检查文件和磁盘空间") from exc
+
+
+@router.post("/{job_id}/remake/library", dependencies=[Depends(_reserve_edit)])
+def share_remake_media(job_id: str, payload: remake_library.Share, db=Depends(get_db)):
+    job = _remake_job(db, job_id)
+    with _library_errors():
+        return {"item": remake_library.share(db, job, payload)}
+
+
+@router.post("/{job_id}/remake/library/search")
+def search_remake_library(job_id: str, payload: remake_library.Query, db=Depends(get_db)):
+    _remake_job(db, job_id)
+    return remake_library.search(db, payload)
+
+
+@router.get("/{job_id}/remake/library/{key}")
+def preview_library_item(job_id: str, key: str, db=Depends(get_db)):
+    _remake_job(db, job_id)
+    with _library_errors():
+        _, item, path = remake_library.get_item(db, key)
+        return FileResponse(path, media_type="video/mp4" if item["kind"] == "video" else "image/png",
+                            headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{job_id}/remake/library/{key}/use", dependencies=[Depends(_reserve_edit)])
+def use_library_item(job_id: str, key: str, payload: remake.Version, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    with _library_errors():
+        return _save_asset(db, job, remake_library.use(db, job, key, payload.version))
+
+
+@router.delete("/{job_id}/remake/library/{key}", dependencies=[Depends(_reserve_edit)])
+def remove_library_item(job_id: str, key: str, db=Depends(get_db)):
+    _remake_job(db, job_id)
+    with _library_errors():
+        record, _, path = remake_library.get_item(db, key, verify=False)
+        db.delete(record)
+        db.flush()
+        path.unlink(missing_ok=True)
+        db.commit()
+    return {"ok": True}
 
 
 @router.get("/{job_id}/remake/writing")
