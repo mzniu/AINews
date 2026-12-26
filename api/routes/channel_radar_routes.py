@@ -1,7 +1,8 @@
 """API for the WeChat Channels source-validation pilot."""
 from __future__ import annotations
 
-from typing import Any
+from datetime import date
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -237,6 +238,36 @@ def get_observations(
             limit=limit,
         )
     }
+
+
+@router.get("/observations/review")
+def review_observations(
+    kind: Literal["account", "keyword"] | None = None,
+    provider_id: str | None = None,
+    target_id: str | None = None,
+    review_status: Literal["reviewed", "unreviewed"] | None = None,
+    detail_status: Literal["fetched", "unfetched", "available", "unavailable"] | None = None,
+    q: str = Query(default="", max_length=200),
+    date_field: Literal["published", "observed"] = "observed",
+    start: date | None = None,
+    end: date | None = None,
+    metric: Literal["likes", "comments", "shares", "favorites", "views"] = "likes",
+    minimum: int | None = Query(default=None, ge=0, le=2**53-1),
+    label: str | None = Query(default=None, max_length=80),
+    sort: Literal["observed", "published", "fetched", "likes", "comments", "shares", "favorites", "views"] = "observed",
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    if start and end and start > end:
+        raise HTTPException(status_code=400, detail="开始日期不能晚于结束日期")
+    if start == date.min or end == date.max:
+        raise HTTPException(status_code=400, detail="日期超出可查询范围")
+    return service.review_observations(
+        db, kind=kind, provider_id=provider_id, target_id=target_id, status=review_status,
+        detail_status=detail_status, q=q.strip(), date_field=date_field, start=start, end=end,
+        metric=metric, minimum=minimum, label=label, sort=sort, page=page, limit=limit,
+    )
 
 
 @router.post("/observations/{observation_id}/fetch-detail")

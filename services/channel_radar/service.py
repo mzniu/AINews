@@ -4,11 +4,12 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import exists, func, text
+from sqlalchemy import BigInteger, case, cast, exists, func, or_, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from services.channel_radar.contracts import ProviderError
@@ -1146,15 +1147,14 @@ def retry_run(db: Session, run_id: str) -> dict[str, Any]:
     return {"run_id": retry.id, "group_id": retry.group_id, "status": retry.status}
 
 
-def list_observations(
+def _observation_query(
     db: Session,
     *,
     kind: str | None = None,
     provider_id: str | None = None,
     target_id: str | None = None,
     status: str | None = None,
-    limit: int = 200,
-) -> list[dict[str, Any]]:
+):
     query = db.query(ChannelRadarObservation, ChannelRadarTarget.kind, ChannelRadarTarget.label).outerjoin(
         ChannelRadarTarget, ChannelRadarTarget.id == ChannelRadarObservation.target_id
     )
@@ -1167,7 +1167,97 @@ def list_observations(
     if status in {"reviewed", "unreviewed"}:
         has_labels = exists().where(ChannelRadarLabel.observation_id == ChannelRadarObservation.id)
         query = query.filter(has_labels if status == "reviewed" else ~has_labels)
+    return query
+
+
+def list_observations(
+    db: Session, *, kind: str | None = None, provider_id: str | None = None,
+    target_id: str | None = None, status: str | None = None, limit: int = 200,
+) -> list[dict[str, Any]]:
+    query = _observation_query(db, kind=kind, provider_id=provider_id, target_id=target_id, status=status)
     rows = query.order_by(ChannelRadarObservation.observed_at.desc()).limit(max(1, min(500, limit))).all()
+    return _serialize_observations(db, rows)
+
+
+def review_observations(
+    db: Session, *, kind: str | None, provider_id: str | None, target_id: str | None,
+    status: str | None, detail_status: str | None, q: str, date_field: str,
+    start: date | None, end: date | None, metric: str, minimum: int | None,
+    label: str | None, sort: str, page: int, limit: int,
+) -> dict[str, Any]:
+    """Page by target and video so matching sources stay together for comparison."""
+    obs = ChannelRadarObservation
+    query = _observation_query(db, kind=kind, provider_id=provider_id, target_id=target_id, status=status)
+
+    def json_field(column, key):
+        if db.get_bind().dialect.name == "postgresql":
+            return cast(column, JSONB)[key].as_string()
+        return func.json_extract(column, "$." + key)
+
+    def metric_value(key):
+        return cast(json_field(obs.metrics_json, key), BigInteger)
+
+    fetched = func.nullif(json_field(obs.source_refs_json, "tikhub_detail_fetched_at"), "")
+    if detail_status == "fetched":
+        query = query.filter(fetched.isnot(None))
+    elif detail_status in {"unfetched", "available", "unavailable"}:
+        query = query.filter(fetched.is_(None))
+        if detail_status != "unfetched":
+            export_id = func.nullif(json_field(obs.source_refs_json, "tikhub_export_id"), "")
+            available = (obs.provider_id == "tikhub") & export_id.isnot(None)
+            query = query.filter(available if detail_status == "available" else ~available)
+    if q:
+        query = query.filter(or_(*(field.icontains(q, autoescape=True) for field in (
+            obs.title, obs.account_name, obs.platform_video_id, obs.platform_account_id, ChannelRadarTarget.label,
+        ))))
+    timestamp = obs.published_at if date_field == "published" else obs.observed_at
+    if start:
+        since = datetime.combine(start, time.min, BEIJING_TZ)
+        query = query.filter(timestamp >= since.astimezone(timezone.utc).replace(tzinfo=None))
+    if end:
+        after = datetime.combine(end + timedelta(days=1), time.min, BEIJING_TZ)
+        query = query.filter(timestamp < after.astimezone(timezone.utc).replace(tzinfo=None))
+    if minimum is not None:
+        query = query.filter(metric_value(metric) >= minimum)
+    if label:
+        label_type, _, value = label.partition(":")
+        query = query.filter(exists().where(
+            ChannelRadarLabel.observation_id == obs.id, ChannelRadarLabel.label_type == label_type,
+            ChannelRadarLabel.label_value == value,
+        ))
+
+    # Keep the latest matching sample per source. Never merge unrelated rows without a stable ID.
+    group_key = case(
+        (obs.target_id.isnot(None) & (obs.platform_video_id != ""), "video:" + obs.target_id + ":" + obs.platform_video_id),
+        else_="sample:" + obs.id,
+    )
+    order = {"observed": obs.observed_at, "published": obs.published_at, "fetched": fetched}.get(sort)
+    if order is None:
+        order = metric_value(sort)
+    newest = [obs.observed_at.desc(), obs.id.desc()]
+    if detail_status == "fetched":
+        newest.insert(0, fetched.desc())
+    ranked = query.with_entities(
+        obs.id.label("id"), group_key.label("group_key"), order.label("score"),
+        func.row_number().over(partition_by=[group_key, obs.provider_id], order_by=newest).label("pos"),
+    ).cte("ranked")
+    groups = db.query(
+        ranked.c.group_key, func.max(ranked.c.score).label("score"),
+    ).filter(ranked.c.pos == 1).group_by(ranked.c.group_key)
+    total = groups.count()
+    page = min(page, max(1, (total + limit - 1) // limit))
+    selected = groups.order_by(
+        func.max(ranked.c.score).desc().nulls_last(), ranked.c.group_key,
+    ).offset((page - 1) * limit).limit(limit).subquery()
+    rows = _observation_query(db).join(ranked, ranked.c.id == obs.id).join(
+        selected, selected.c.group_key == ranked.c.group_key,
+    ).filter(ranked.c.pos == 1).order_by(
+        selected.c.score.desc().nulls_last(), selected.c.group_key, ranked.c.score.desc().nulls_last(), obs.provider_id,
+    ).all()
+    return {"items": _serialize_observations(db, rows), "total": total, "page": page, "limit": limit}
+
+
+def _serialize_observations(db: Session, rows) -> list[dict[str, Any]]:
     observation_ids = [row.id for row, _kind, _label in rows]
     target_ids = sorted({row.target_id for row, _kind, _label in rows if row.target_id})
     baseline_by_key: dict[tuple[str, str, str], ChannelRadarBaseline] = {}
