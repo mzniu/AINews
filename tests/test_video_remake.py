@@ -113,6 +113,41 @@ def test_scoped_script_import_respects_whole_utterances_and_cross_cut_mapping(st
     assert "点击保存" not in str(read(client, picture_only))
 
 
+@pytest.mark.parametrize("chunks", [None, [], [{"start": 0, "end": 1e9, "text": "整片逐字稿"}]])
+def test_old_shot_transcripts_cannot_establish_an_utterance_is_in_scope(studio, chunks):
+    client, _, source = studio
+    bp_path = paths.job_blueprint_path(source["id"])
+    bp = viral._read_json(bp_path)
+    if chunks is None:
+        del bp["transcript_chunks"]
+    else:
+        bp["transcript_chunks"] = chunks
+    viral._write_json(bp_path, bp)
+    url = create(studio, rights=RIGHTS)
+    work, plan, pack = read(client, url)
+    assert not pack["remake"]["utterances"]
+    assert not any(row["text"] for row in plan["lines"])
+    assert "旧逐字稿" not in work["materials_json"]
+
+
+@pytest.mark.parametrize("overflow", ["shots", "text"])
+def test_reject_oversized_import_before_saving_an_unreadable_draft(studio, overflow):
+    client, factory, source = studio
+    bp_path = paths.job_blueprint_path(source["id"])
+    bp = viral._read_json(bp_path)
+    if overflow == "shots":
+        bp["segments"] = [{"start_sec": i * .02, "end_sec": (i + 1) * .02}
+                          for i in range(1001)]
+    else:
+        bp["transcript_chunks"] = [{"start": 5, "end": 10, "text": "说" * 2001}]
+    viral._write_json(bp_path, bp)
+    result = client.post(BASE + "/remakes", json={**source, "rights": RIGHTS})
+    assert result.status_code == 409
+    assert ("镜头" if overflow == "shots" else "口播") in result.json()["detail"]
+    with factory() as db:
+        assert not db.query(PremiumVideoJob).count()
+
+
 def test_source_and_profile_checks_are_server_side(studio):
     client, factory, source = studio
     for bad in ({"revision": 1}, {"id": "0"*32}, {"profile_id": "unauthorized"}, {"profile_id": "voice"},

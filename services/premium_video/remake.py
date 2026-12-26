@@ -21,6 +21,9 @@ from services.viral_ref.structure import ROLES, VISUALS
 from src.db.models.premium_video import PremiumVideoJob, PresenterProfile
 from src.utils import paths
 
+MAX_PARTS = 1000
+MAX_PART_TEXT = 2000
+
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
@@ -120,9 +123,12 @@ def voice_key(row):
 
 def _shots(bp, duration):
     result = []
-    for i, seg in enumerate(bp.get("segments") or [], 1):
+    segments = bp.get("segments") or []
+    if len(segments) > MAX_PARTS:
+        raise ValueError(f"原片镜头超过 {MAX_PARTS} 个，请先截取要复刻的部分")
+    for i, seg in enumerate(segments, 1):
         start, end = float(seg["start_sec"]), float(seg["end_sec"])
-        if not 0 <= start < end <= duration + .001:
+        if not 0 <= start < min(end, duration) or not end <= duration + .001:
             raise ValueError(f"原片第 {i} 个镜头的时间码不正确，请重新拆解")
         visual = seg.get("visual_type")
         result.append({
@@ -140,11 +146,9 @@ def _shots(bp, duration):
 def _utterances(bp, shots, rights):
     if not rights["script"]:
         return []
-    # Never use midpoint-aligned segment text as a fallback for a partially allowed ASR chunk.
-    chunks = bp.get("transcript_chunks") or [
-        {"start": s["start_sec"], "end": s["end_sec"], "text": s.get("transcript")}
-        for s in bp["segments"]
-    ]
+    # Segment transcripts are assigned by midpoint. Only complete ASR intervals
+    # can prove that a sentence falls entirely inside the permitted range.
+    chunks = bp.get("transcript_chunks") or []
     result = []
     for i, chunk in enumerate(chunks, 1):
         try:
@@ -185,6 +189,8 @@ def _initial_lines(snap):
     for index, shot in enumerate(snap["shots"], 1):
         speech = [u for u in snap["utterances"] if u["shot_ids"][0] == shot["id"]]
         text = "".join(u["text"] for u in speech)
+        if len(text) > MAX_PART_TEXT:
+            raise ValueError(f"第 {index} 段口播超过 {MAX_PART_TEXT} 字，请缩小使用范围，或取消勾选口播文案后手动填写")
         lines.append({
             "id": f"part-{index}", "role": shot["role"], "shot_ids": [shot["id"]],
             "utterance_ids": [u["id"] for u in speech], "text": text,
@@ -231,7 +237,7 @@ class Shot(Insert):
 class Part(Input):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")
     role: str = Field(default="扩充", min_length=1, max_length=20)
-    text: str = Field(default="", max_length=2000)
+    text: str = Field(default="", max_length=MAX_PART_TEXT)
     shot_ids: list[str] = Field(default_factory=list, max_length=500)
     source_note: str = Field(default="", max_length=3000)
     locks: list[Literal["text", "picture", "order"]] = Field(default_factory=list, max_length=3)
@@ -252,7 +258,7 @@ class Edit(Version):
     profile_id: str = Field(default="", max_length=32)
     target_sec: int = Field(ge=1, le=1800)
     strict_duration: StrictBool = False
-    lines: list[Part] = Field(min_length=1, max_length=1000)
+    lines: list[Part] = Field(min_length=1, max_length=MAX_PARTS)
 
 
 def draft(plan, pack) -> Edit:
