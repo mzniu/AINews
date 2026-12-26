@@ -45,7 +45,7 @@ def style_note(style: dict) -> str:
     if style == VideoStyle().model_dump():
         return ""
     caption = "大字幕" if style.get("caption") == "large" else "标准字幕"
-    transition = "柔和入场" if style.get("transition") == "soft" else "直接切换"
+    transition = "柔和入场" if style.get("transition") == "soft" else "转场跟随分镜"
     return f"已选成片样式为{PRESETS[style['preset']]}、{caption}、{transition}，由内置渲染器处理。"
 
 

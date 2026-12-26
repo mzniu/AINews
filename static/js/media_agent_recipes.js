@@ -111,7 +111,7 @@ window.createVideoRecipes = function ({
                 ${swatch(key)}<span>${label}</span></label>`).join('')}</fieldset>
             <div class="vr-two">
             ${option('caption', '字幕尺寸', {standard: '标准字幕', large: '大字幕'}, style.caption)}
-            ${option('transition', '画面入场', {cut: '直接切换', soft: '柔和入场'}, style.transition)}
+            ${option('transition', '画面入场', {cut: '跟随分镜', soft: '柔和入场'}, style.transition)}
             </div>`;
     }
     function chosenStyle() {
@@ -270,7 +270,7 @@ window.createVideoRecipes = function ({
                 <div class="vr-intro">${swatch(style.preset)}
                     <div><strong>${summary(item)}</strong>
                     <p>${item.strategy === 'commentary' ? '同题独立解读' : '借结构换选题'} · ${item.pacing ? '按分段节奏' : '自由节奏'}${speech}</p>
-                    <p>${presets[style.preset]} · ${style.caption === 'large' ? '大字幕' : '标准字幕'} · ${style.transition === 'soft' ? '柔和入场' : '直接切换'}</p>
+                    <p>${presets[style.preset]} · ${style.caption === 'large' ? '大字幕' : '标准字幕'} · ${style.transition === 'soft' ? '柔和入场' : '跟随分镜'}</p>
                     </div></div>
                 ${segments(item, false)}
                 <div class="vr-tools">${button('edit', '编辑打法')}${button('review', '发布复盘')}${button('archive', '归档')}</div>`;

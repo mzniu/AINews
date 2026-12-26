@@ -4,7 +4,7 @@ import {fonts} from '../lib/fonts';
 import {DigitalNewsMotion, type DigitalNewsMotionData} from './DigitalNewsMotion';
 import {MediaLayer, resolveMediaSrc} from './MediaLayer';
 import {CutawayLayer, cutawayAt, type Cutaway} from './CutawayLayer';
-import {captionPage, captionPlate, paletteFor, pictureEntrance, StyledBackdrop, type VideoStyle} from './VideoStyle';
+import {useCaptionPage, captionPlate, paletteFor, pictureEntrance, StyledBackdrop, type VideoStyle} from './VideoStyle';
 
 type DigitalVisual = {
   type?: string;
@@ -321,8 +321,8 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
   const local = time - (clip?.start || 0);
   const entrance = clip?.chapter === 'evidence' ? {} :
     pictureEntrance(videoStyle, shot ? (frame - shot.from_frame) / fps : local);
-  const page = captionPage(shownCaption, local / (clip?.duration || 1), width - safeRight - 114,
-    videoStyle?.caption === 'large' ? 62 : 52);
+  const page = useCaptionPage(videoStyle ? shownCaption : '', local / (clip?.duration || 1), width - safeRight - 114,
+    Math.max(1, Math.min((height * .105 - 36) / 2.48, videoStyle?.caption === 'large' ? 62 : 52)));
   const shown = shot && shot.visual.type !== 'base' ? shot.visual : clip?.visual;
   const sourceLabel = shown?.type === 'image' ? shown.source_label?.trim() || '' : '';
   const visibleTitleLines = useMemo(() => titleLines.length >= 3
@@ -497,31 +497,27 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
       ) : null}
 
       {shownCaption ? (
-        <div style={{
+        <div data-video-caption="" style={{
           position: 'absolute',
           left: 56,
           right: safeRight,
           bottom: height * 0.27,
           maxHeight: height * 0.105,
           overflow: 'hidden',
-          padding: '20px 26px',
+          padding: videoStyle ? '16px 26px' : '20px 26px',
           boxSizing: 'border-box',
           borderRadius: 22,
           border: '1px solid rgba(127, 206, 255, 0.38)',
           background: 'linear-gradient(120deg, rgba(15, 31, 66, 0.94), rgba(17, 18, 48, 0.94))',
           boxShadow: '0 12px 34px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
-          fontSize: 52,
+          fontSize: videoStyle ? page.size : 52,
           fontWeight: 700,
           lineHeight: 1.24,
           textAlign: 'center',
-          textWrap: 'balance',
-          display: '-webkit-box',
-          WebkitBoxOrient: 'vertical',
-          WebkitLineClamp: 2,
           textShadow: '0 2px 12px rgba(0, 0, 0, 0.25)',
           ...(videoStyle ? {
-            fontSize: page.size, padding: '16px 26px', overflowWrap: 'anywhere', ...captionPlate(palette),
-          } : {}),
+            whiteSpace: 'pre', ...captionPlate(palette),
+          } : {textWrap: 'balance', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2}),
         }}>{videoStyle ? page.text : shownCaption}</div>
       ) : null}
 

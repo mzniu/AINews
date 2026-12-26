@@ -1,11 +1,11 @@
-// effect-library:6
+// effect-library:7
 import React from 'react';
 import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig} from 'remotion';
 import {ANIM_TYPES, computeImageMotion, pickAnimType, type AnimType} from '../lib/classicMotion';
 import {fonts} from '../lib/fonts';
 import {MediaLayer, resolveMediaSrc} from './MediaLayer';
 import {CutawayLayer, cutawayAt, type Cutaway} from './CutawayLayer';
-import {captionPage, captionPlate, paletteFor, pictureEntrance, StyledBackdrop, type VideoStyle} from './VideoStyle';
+import {useCaptionPage, captionPlate, paletteFor, pictureEntrance, StyledBackdrop, type VideoStyle} from './VideoStyle';
 
 type Visual = {
   type?: string;
@@ -130,8 +130,11 @@ const transitionStyle = (name: string, progress: number, incoming: boolean): Rea
   return {};
 };
 
-const WordLine: React.FC<{words: Word[]; local: number; fallback: string}> = ({words, local, fallback}) => {
-  const spoken = words.filter((word) => (word.text || '').trim());
+const WordLine: React.FC<{words: Word[]; local: number; fallback: string; capacity?: number}> = ({
+  words, local, fallback, capacity,
+}) => {
+  const spoken = words.filter((word) => (word.text || '').trim() &&
+    (!capacity || (word.end || 0) > (word.start || 0)));
   if (spoken.length === 0) {
     return <>{fallback}</>;
   }
@@ -140,8 +143,20 @@ const WordLine: React.FC<{words: Word[]; local: number; fallback: string}> = ({w
     active = spoken.filter((word) => (word.start || 0) <= local).length - 1;
   }
   const center = Math.max(0, active);
-  const windowed = spoken.slice(Math.max(0, center - 3), center + 5);
-  const offset = Math.max(0, center - 3);
+  let offset = Math.max(0, center - 3), end = center + 5;
+  if (capacity) {
+    // Allow for the highlighted word's scaling and the gap after each token.
+    const cost = (i: number) => Array.from(spoken[i].text || '').length + .25;
+    let remaining = capacity - cost(center);
+    if (remaining < 0) return <>{fallback}</>;
+    offset = center;
+    end = center + 1;
+    while (offset > 0 && center - offset < 3 && cost(offset - 1) <= remaining / 2) {
+      remaining -= cost(--offset);
+    }
+    while (end < spoken.length && end - center < 5 && cost(end) <= remaining) remaining -= cost(end++);
+  }
+  const windowed = spoken.slice(offset, end);
   return (
     <>
       {windowed.map((word, index) => {
@@ -191,7 +206,7 @@ export const NarratedCut: React.FC<NarratedCutProps> = ({
   const slotW = Math.max(120, palette ? width * .9 : width - 40);
   const slotH = Math.max(120, slotBottom - slotTop);
   const summarySize = template?.summary_size || 44;
-  const transition = videoStyle ? '' : (clip?.transition_in || '').trim();
+  const transition = videoStyle?.transition === 'soft' ? '' : (clip?.transition_in || '').trim();
   const crossing = Boolean(previous && transition && transition !== 'none' && local < TRANSITION_SEC);
   const progress = crossing ? local / TRANSITION_SEC : 1;
 
@@ -588,8 +603,9 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
   };
 
   const shownCaption = captions === 'off' ? '' : clip ? captionFor(clip) : '';
-  const page = captionPage(shownCaption, local / (clip?.duration || 1), width * .84 - 44,
-    Math.max(summarySize, width * (videoStyle?.caption === 'large' ? .059 : .047)));
+  const captionWidth = width * .84 - 44;
+  const page = useCaptionPage(videoStyle ? shownCaption : '', local / (clip?.duration || 1), captionWidth,
+    Math.min(height * .035, Math.max(summarySize, width * (videoStyle?.caption === 'large' ? .059 : .047))));
 
   return (
     <AbsoluteFill style={{backgroundColor: '#070B10'}}>
@@ -674,7 +690,7 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
         </div>
       ) : null}
       {shownCaption && !motionFrame ? (
-        <div style={{
+        <div data-video-caption="" style={{
           position: 'absolute',
           left: '8%',
           right: '8%',
@@ -690,13 +706,14 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
           padding: caption_plate === 'bar' ? '12px 18px' : undefined,
           ...(videoStyle ? {
             bottom: height * .092, fontSize: page.size, padding: '14px 20px',
-            textWrap: 'balance', overflowWrap: 'anywhere', ...captionPlate(palette),
+            whiteSpace: 'pre', fontWeight: 700, ...captionPlate(palette),
             ...(captions === 'words' && palette ? {background: '#112333', color: '#FFFFFF'} : {}),
           } : {}),
         }}
         >
           {captions === 'words' && clip ? (
-            <WordLine words={clip.words || []} local={local} fallback={shownCaption} />
+            <WordLine words={clip.words || []} local={local} fallback={videoStyle ? page.text : shownCaption}
+              capacity={videoStyle ? captionWidth / (page.size * 1.1) : undefined} />
           ) : videoStyle ? page.text : shownCaption}
         </div>
       ) : null}

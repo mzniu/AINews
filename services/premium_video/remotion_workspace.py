@@ -189,7 +189,7 @@ def sync_narrated_sources(project: Path) -> None:
         return
     if dest.is_file():
         current = dest.read_text(encoding="utf-8")
-        if "effect-library:6" in current:
+        if "effect-library:7" in current:
             return
         if "effect-library:" not in current and "const WordLine" not in current:
             return
