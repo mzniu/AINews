@@ -186,6 +186,33 @@ def test_script_withdrawal_invalidates_old_undo_history(studio):
     assert "我自己的引入" in str(plan) and not job["remake"]["can_undo"]
 
 
+def test_changing_picture_rights_preserves_unchanged_script_locks(studio):
+    client, _, _ = studio
+    url = create(studio, rights=RIGHTS)
+    draft = edit(client, url)
+    draft["lines"][1]["locks"] = ["text", "picture"]
+    save(client, url, draft)
+    response = client.put(url + "/remake/rights", json={"version": 2, "rights": {**RIGHTS, "picture": False}})
+    assert response.status_code == 200
+    assert edit(client, url)["lines"][1] == draft["lines"][1]
+
+
+def test_withdraw_split_or_embedded_source_script_without_losing_personal_edits(studio):
+    client, _, _ = studio
+    url = create(studio, rights=RIGHTS)
+    draft = edit(client, url)
+    draft["lines"][0].update(text="这是我的开场。选择素材。继续。", locks=["text", "order"])
+    draft["lines"][1].update(text="注意这里。点击", locks=["text"])
+    draft["lines"][2].update(text="保存。看下一步。", locks=["picture", "text"])
+    draft["lines"][3].update(text="最后再看一遍。", locks=["text"])
+    save(client, url, draft)
+    response = client.put(url + "/remake/rights", json={"version": 2, "rights": {}})
+    assert response.status_code == 200
+    lines = edit(client, url)["lines"]
+    assert [line["text"] for line in lines] == ["这是我的开场。继续。", "注意这里。", "看下一步。", "最后再看一遍。"]
+    assert [line["locks"] for line in lines] == [["order"], [], ["picture"], ["text"]]
+
+
 def test_shared_images_must_be_attached_and_confirmed(studio, monkeypatch, tmp_path):
     from services.premium_video import image_library
     client, _, _ = studio

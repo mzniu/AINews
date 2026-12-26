@@ -168,6 +168,36 @@ def extract(job, data: Extraction):
     return asset
 
 
+def _withdraw_quotes(lines, revoked, retained):
+    """Remove only withdrawn verbatim passages, even after splitting a sentence across parts."""
+    def compact(text):
+        return "".join(text.split())
+
+    quotes = {compact(u["text"]) for u in revoked} - {compact(u["text"]) for u in retained}
+    if not quotes:
+        return
+    script = "".join(line["text"] for line in lines)
+    offsets = [i for i, c in enumerate(script) if not c.isspace()]
+    text = compact(script)
+    removed = bytearray(len(script))
+    for quote in quotes:
+        if not quote:
+            continue
+        start = text.find(quote)
+        while start >= 0:
+            left, right = offsets[start], offsets[start + len(quote) - 1] + 1
+            removed[left:right] = b"\x01" * (right - left)
+            start = text.find(quote, start + 1)
+    offset = 0
+    for line in lines:
+        original = line["text"]
+        mask = removed[offset:offset + len(original)]
+        offset += len(original)
+        if any(mask):
+            line["text"] = "".join(c for c, drop in zip(original, mask) if not drop).strip()
+            line["locks"] = [lock for lock in line["locks"] if lock != "text"]
+
+
 def change_scope(job, data: Scope):
     plan, pack = _load_json(job.plan_json), _load_json(job.materials_json)
     remake.check_version(pack, data.version)
@@ -188,15 +218,8 @@ def change_scope(job, data: Scope):
                   new["start_sec"] <= u["start_sec"] < u["end_sec"] <= new["end_sec"]]
     kept = {u["id"] for u in speech}
     revoked = [u for u in snap["utterances"] if u["id"] not in kept]
+    _withdraw_quotes(plan["lines"], revoked, speech)
     for line in plan["lines"]:
-        # Only erase a directly imported line. Preserve manual rewrites for review.
-        previous = [u for u in snap["utterances"] if u["shot_ids"][0] in line["shot_ids"]]
-        if previous and line["text"] == "".join(u["text"] for u in previous):
-            line["text"] = "".join(u["text"] for u in previous if u["id"] in kept)
-            line["locks"] = [lock for lock in line["locks"] if lock != "text"]
-        elif any(u["text"] in line["text"] for u in revoked):
-            line["text"] = ""
-            line["locks"] = [lock for lock in line["locks"] if lock != "text"]
         line["utterance_ids"] = [u["id"] for u in speech if set(line["shot_ids"]).intersection(u["shot_ids"])]
         if track := pack["cutaways"].get(line["id"]):
             track["line_key"] = _line_key(line)
