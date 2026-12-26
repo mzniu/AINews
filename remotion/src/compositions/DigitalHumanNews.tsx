@@ -3,6 +3,7 @@ import {AbsoluteFill, Audio, Easing, Freeze, Img, OffthreadVideo, Sequence, inte
 import {fonts} from '../lib/fonts';
 import {DigitalNewsMotion, type DigitalNewsMotionData} from './DigitalNewsMotion';
 import {MediaLayer, resolveMediaSrc} from './MediaLayer';
+import {CutawayLayer, cutawayAt, type Cutaway} from './CutawayLayer';
 
 type DigitalVisual = {
   type?: string;
@@ -31,6 +32,7 @@ type DigitalClip = {
   avatar_path?: string;
   avatar_start?: number;
   visual?: DigitalVisual;
+  cutaways?: Cutaway[];
 };
 
 export type DigitalHumanNewsProps = {
@@ -309,7 +311,9 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
     extrapolateRight: 'clamp',
   });
   const shownCaption = captionFor(clip);
-  const sourceLabel = clip?.visual?.type === 'image' ? clip.visual.source_label?.trim() || '' : '';
+  const shot = cutawayAt(clip?.cutaways, frame);
+  const shown = shot && shot.visual.type !== 'base' ? shot.visual : clip?.visual;
+  const sourceLabel = shown?.type === 'image' ? shown.source_label?.trim() || '' : '';
   const visibleTitleLines = useMemo(() => titleLines.length >= 3
     ? titleLines.slice(0, 3)
     : headlineFor(title).split('\n'), [titleLines, title]);
@@ -437,7 +441,9 @@ export const DigitalHumanNews: React.FC<DigitalHumanNewsProps> = ({
         background: '#111936',
         boxShadow: '0 0 0 1px rgba(159, 94, 255, 0.25), 0 18px 58px rgba(1, 5, 20, 0.56), 0 0 34px rgba(32, 141, 255, 0.18)',
       }}>
-        {clip ? <ShotVisual clip={clip} frame={frame} fps={fps} width={width - 48 - safeRight} height={evidenceHeight} /> : null}
+        <CutawayLayer shot={shot} frame={frame}>
+          {clip ? <ShotVisual clip={clip} frame={frame} fps={fps} width={width - 48 - safeRight} height={evidenceHeight} /> : null}
+        </CutawayLayer>
         <div style={{position: 'absolute', inset: 0, pointerEvents: 'none', background: 'linear-gradient(180deg, rgba(4, 10, 28, 0.15), transparent 26%, transparent 72%, rgba(6, 10, 25, 0.28) 100%)'}} />
         <div style={{position: 'absolute', left: 20, right: 20, top: 0, height: 5, background: 'linear-gradient(90deg, #73F7FF, #6684FF 55%, #C064FF)', boxShadow: '0 0 22px rgba(91, 188, 255, 0.68)'}} />
         {sourceLabel && Array.from(sourceLabel).length <= 16 ? <div style={{position: 'absolute', left: 20, top: 20, padding: '9px 16px', borderRadius: 999, border: '1px solid rgba(210, 227, 255, 0.24)', background: 'rgba(5, 10, 24, 0.76)', fontSize: 24, fontWeight: 650, color: '#E7F4FF'}}>{sourceLabel}</div> : null}

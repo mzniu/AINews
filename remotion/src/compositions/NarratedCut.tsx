@@ -1,9 +1,10 @@
-// effect-library:4
+// effect-library:5
 import React from 'react';
 import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig} from 'remotion';
 import {ANIM_TYPES, computeImageMotion, pickAnimType, type AnimType} from '../lib/classicMotion';
 import {fonts} from '../lib/fonts';
 import {MediaLayer, resolveMediaSrc} from './MediaLayer';
+import {CutawayLayer, cutawayAt, type Cutaway} from './CutawayLayer';
 
 type Visual = {
   type?: string;
@@ -32,6 +33,7 @@ type Clip = {
   number_pop?: boolean;
   words?: Word[];
   visual?: Visual;
+  cutaways?: Cutaway[];
   effect?: string;
   effect_headline?: string;
   effect_left?: string;
@@ -621,12 +623,16 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
       >
         {crossing && previous ? (
           <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', ...transitionStyle(transition, progress, false)}}>
-            {frameFor(previous, clipIndex - 1, previous.duration || 1)}
+            <CutawayLayer shot={cutawayAt(previous.cutaways, frame)} frame={frame}>
+              {frameFor(previous, clipIndex - 1, previous.duration || 1)}
+            </CutawayLayer>
           </div>
         ) : null}
         {clip ? (
           <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', ...(crossing ? transitionStyle(transition, progress, true) : {})}}>
-            {frameFor(clip, clipIndex, local)}
+            <CutawayLayer shot={cutawayAt(clip.cutaways, frame)} frame={frame}>
+              {frameFor(clip, clipIndex, local)}
+            </CutawayLayer>
           </div>
         ) : null}
       </div> : null}

@@ -13,9 +13,9 @@ from pathlib import Path
 
 from services.premium_video.channels_compliance import AI_DISCLOSURE
 from services.premium_video.channels_plan import channels_target
+from services.premium_video.cutaways import DIGITAL_PLAYBACK_RATE, render_issue
+from services.premium_video.cutaway_assets import asset_path
 from services.premium_video.jobs import NARRATION_GAP_SECONDS, loaded_article_text
-
-_DIGITAL_HUMAN_PLAYBACK_RATE = 1.15
 
 
 def _load(raw: str | None) -> dict:
@@ -27,6 +27,10 @@ def _load(raw: str | None) -> dict:
 
 
 def build_narrated_cut_props(job) -> dict:
+    return _with_cutaways(job, _speech_props(job))
+
+
+def _speech_props(job) -> dict:
     plan = _load(getattr(job, "plan_json", None))
     timeline = _load(getattr(job, "timeline_json", None))
     materials = _load(getattr(job, "materials_json", None))
@@ -122,8 +126,8 @@ def build_digital_human_news_props(job) -> dict:
     """Build render props for the digital human news composition."""
     from services.premium_video.digital_news_motion import native_card_motion
 
-    base = build_narrated_cut_props(job)
-    playback_rate = _DIGITAL_HUMAN_PLAYBACK_RATE
+    base = _speech_props(job)
+    playback_rate = DIGITAL_PLAYBACK_RATE
     narration_seconds = float(base.get("duration") or 0)
     base["duration"] = math.ceil(
         narration_seconds / playback_rate * 24
@@ -211,6 +215,7 @@ def build_digital_human_news_props(job) -> dict:
         "avatar_seconds": float(avatar.get("video_seconds") or 0),
         "narration_seconds": narration_seconds,
     })
+    _with_cutaways(job, base)
     bgm = plan.get("bgm") if isinstance(plan.get("bgm"), dict) else {}
     if not bgm:
         from services.premium_video.bgm import choose_digital_news_bgm
@@ -248,6 +253,56 @@ def build_digital_human_news_props(job) -> dict:
         voice_clips, duration=duration, fps=base["fps"], base_volume=base_volume, duck_db=duck_db,
     )
     return base
+
+
+def _with_cutaways(job, props: dict) -> dict:
+    """Allocate integer frames after playback speed is applied, leaving audio clips intact."""
+    pack = _load(getattr(job, "materials_json", None))
+    tracks = pack.get("cutaways")
+    if not tracks:
+        return props
+    issue = render_issue(job)
+    if issue:
+        raise RuntimeError(issue)
+    assets = {row["id"]: row for row in pack.get("cutaway_assets") or []}
+    images = {row["id"]: row for row in pack.get("images") or [] if isinstance(row, dict) and row.get("id")}
+    fps = props["fps"]
+    for i, clip in enumerate(props["clips"], 1):
+        shots = (tracks.get(str(clip["id"])) or {}).get("shots")
+        if not shots:
+            continue
+        start = math.ceil(clip["start"] * fps)
+        end = math.ceil((clip["start"] + clip["duration"]) * fps)
+        if end - start < len(shots):
+            raise RuntimeError(f"第 {i} 句时长太短，镜头过多，请减少镜头或延长配音")
+        total = sum(shot["weight"] for shot in shots)
+        cursor = start
+        cumulative = 0.0
+        clip["cutaways"] = []
+        for index, shot in enumerate(shots, 1):
+            cumulative += shot["weight"]
+            boundary = start + round((end - start) * cumulative / total)
+            boundary = min(end - (len(shots) - index), max(cursor + 1, boundary))
+            visual = {"type": "base"}
+            if shot["kind"] == "asset":
+                asset = assets[shot["asset_id"]]
+                visual = {"type": asset["kind"], "path": str(asset_path(str(job.id), asset))}
+                if asset["kind"] == "video":
+                    frames = max(1, round(asset["duration_sec"] * fps))
+                    visual.update(source_frames=frames, trim_frames=min(frames - 1, round(shot.get("trim_sec", 0) * fps)))
+            elif shot["kind"] == "image":
+                image = images[shot["image_id"]]
+                clean = image.get("clean") or {}
+                cleaned = clean.get("cleaned_path") if clean.get("status") == "cleaned" else ""
+                visual = {"type": "image", "image_id": image["id"],
+                          "source_label": image.get("source_title") or image.get("title") or "",
+                          "path": cleaned or image.get("local_path") or image.get("path") or ""}
+                if clean.get("status") in {"failed", "skipped"}:
+                    props["clean_notes"].append({"image_id": image["id"], "status": clean["status"],
+                                                 "reason": clean.get("reason") or ""})
+            clip["cutaways"].append({"from_frame": cursor, "frames": boundary - cursor, "visual": visual})
+            cursor = boundary
+    return props
 
 
 def _image_dimensions(path: str) -> tuple[int, int] | None:
@@ -351,7 +406,8 @@ def attach_image_paths(session, props: dict) -> dict:
     from src.db.models.ingestion import ArticleImage
 
     needs_dimensions = props.get("composition") == "DigitalHumanNews"
-    for clip in props.get("clips") or []:
+    clips = [row for row in props.get("clips") or [] if isinstance(row, dict)]
+    for clip in [*clips, *(shot for row in clips for shot in row.get("cutaways") or [])]:
         visual = clip.get("visual") if isinstance(clip, dict) else None
         if not isinstance(visual, dict) or visual.get("type") != "image":
             continue
@@ -380,6 +436,13 @@ def attach_image_paths(session, props: dict) -> dict:
 
 def _stage_for_render(props: dict, project: Path) -> dict:
     staged = json.loads(json.dumps(props))
+    for i, clip in enumerate(staged.get("clips") or [], 1):
+        if not isinstance(clip, dict):
+            continue
+        for j, shot in enumerate(clip.get("cutaways") or [], 1):
+            visual = shot["visual"]
+            if visual["type"] != "base" and not Path(visual.get("path") or "").is_file():
+                raise RuntimeError(f"第 {i} 句 · 镜头 {j} 素材文件丢失，请替换或重新上传")
     public = project / "public"
     folder = public / "runtime" / "premium" / uuid.uuid4().hex
     folder.mkdir(parents=True, exist_ok=True)
@@ -412,9 +475,10 @@ def _stage_for_render(props: dict, project: Path) -> dict:
             clip["audio_path"] = place(str(clip["audio_path"]))
         if clip.get("avatar_path") and not staged.get("avatar_path"):
             clip["avatar_path"] = place(str(clip["avatar_path"]))
-        visual = clip.get("visual")
-        if isinstance(visual, dict) and visual.get("path"):
-            visual["path"] = place(str(visual["path"]))
+        for item in [clip, *(clip.get("cutaways") or [])]:
+            visual = item.get("visual")
+            if isinstance(visual, dict) and visual.get("path"):
+                visual["path"] = place(str(visual["path"]))
     template = staged.get("template")
     if isinstance(template, dict) and template.get("background"):
         template["background"] = place(str(template["background"]))
