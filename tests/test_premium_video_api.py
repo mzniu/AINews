@@ -134,7 +134,12 @@ def test_plan_cannot_switch_an_existing_job_to_another_production_mode():
     assert "切换生产模式" in response.json()["detail"]
 
 
-def test_digital_news_plan_saves_selected_evidence_and_crop():
+def test_digital_news_plan_saves_selected_evidence_and_crop(monkeypatch):
+    # The user's music library and random article ID must not change this API test.
+    monkeypatch.setattr(
+        "services.ingestion.bgm_picker._available_music",
+        lambda directory: [Path("static/music/AINews-Ignition.mp3")] if Path(directory) == Path("static/music") else [],
+    )
     client, factory = _client()
     article_id, _story_id = _article(factory)
     created = client.post(
@@ -220,17 +225,7 @@ def test_digital_news_plan_saves_selected_evidence_and_crop():
     assert saved["title_lines"] == ["OpenAI内部事件", "智能体意外接入外网", "团队暂停并全面关停"]
     assert saved["render"] == {"review_required": True}
     assert saved["bgm"]["mode"] == "topic"
-    assert saved["bgm"]["asset"].startswith(
-        (
-            "static/music/AINews-",
-            "static/music/REVENGE.mp3",
-            "static/music/Overturn(funk).mp3",
-            "static/music/Overturn.mp3",
-            "static/music/Levels-JordanBeats.mp3",
-            "static/music/DeathIsNoMore.mp3",
-            "static/music/起势了.mp3",
-        )
-    )
+    assert saved["bgm"]["asset"] == "static/music/AINews-Ignition.mp3"
     assert saved["bgm"]["topic"] == "release"
     detail = client.get(f"/api/premium-videos/{created['job_id']}").json()["job"]
     assert json.loads(detail["materials_json"])["images"][0]["source_url"] == "https://example.test/notice"
