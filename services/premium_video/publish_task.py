@@ -37,6 +37,15 @@ def create_publish_task(session: Session, job: PremiumVideoJob, params: dict | N
     video = publish_cut(job)
     if video is None:
         return _fail("成片还没有，先出片再创建发布任务")
+    from services.premium_video.plan import REMAKE_MODE
+
+    if plan.get("production_mode") == REMAKE_MODE:
+        from services.premium_video.remake_release import validate_request
+
+        try:
+            validate_request(session, job, params, video)
+        except ValueError as exc:
+            return _fail(str(exc))
     try:
         stored = to_relative_posix(resolve_video_path(str(video)))
     except PathGuardError as exc:
@@ -142,6 +151,10 @@ def create_publish_task(session: Session, job: PremiumVideoJob, params: dict | N
 def _fail(note: str) -> dict:
     text = note if note.startswith("技能没有完成") else f"技能没有完成：{note}"
     return {"ok": False, "note": text, "jobs": []}
+
+
+def account_options(session: Session) -> list[dict]:
+    return [{"id": a.id, "name": _account_label(a), "platform": a.platform} for a in _eligible_accounts(session)]
 
 
 def _eligible_accounts(session: Session) -> list[PublisherAccount]:

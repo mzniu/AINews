@@ -54,6 +54,17 @@ class PublishOrchestrator:
                     level="error",
                 )
                 return
+            if job.source_type == "premium_video":
+                from services.premium_video.remake_release import validate_queued
+
+                try:
+                    validate_queued(session, job, account)
+                except (ValueError, OSError) as exc:
+                    job.status = "failed"
+                    job.error_message = str(exc)
+                    job.finished_at = datetime.utcnow()
+                    session.commit()
+                    return
             platform = account.platform
             session_path = account.session_path
             video_path_raw = job.video_path

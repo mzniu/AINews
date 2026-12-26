@@ -61,6 +61,8 @@ body:has(#remake-studio[open]) { overflow: hidden; }
 #remake-studio :is(.rm-warning,em,.rm-error,.rm-media-error) { color: var(--rm-warn); font-style: normal; font-size: 13px; }
 #remake-studio :is(.rm-warning,.rm-result) { background: var(--color-warning-bg); padding: 6px 9px; border-radius: 8px; }
 #remake-studio .rm-result { margin: 12px 20px 0; background: var(--rm-tint); }
+#rm-release { margin: 12px 20px 0; }
+#rm-release :is(label,input,select) { max-width: 100%; min-width: 0; }
 #remake-studio .rm-summary { padding: 10px 20px; gap: 10px 18px; background: var(--rm-solid); }
 #rm-title { flex: 1 1 190px; font-weight: 600; }
 #remake-studio details[open] > :not(summary) { margin-top: 10px; }

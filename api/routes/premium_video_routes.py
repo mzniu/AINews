@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
-from services.premium_video import remake, remake_media, remake_production, remake_writing
+from services.premium_video import remake, remake_media, remake_production, remake_release, remake_writing
 from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
 from services.premium_video.image_analysis import production_analyze
@@ -360,6 +360,25 @@ def produce_remake(job_id: str, payload: remake_production.Production, db=Depend
         db.commit()
         raise HTTPException(status_code=400, detail=job.error) from exc
     return {"stage": job.stage, "status": job.status, "remake": remake.state(job)}
+
+
+@router.get("/{job_id}/remake/accounts")
+def remake_accounts(job_id: str, db=Depends(get_db)):
+    from services.premium_video.publish_task import account_options
+
+    _remake_job(db, job_id)
+    return {"accounts": account_options(db)}
+
+
+@router.post("/{job_id}/remake/publish", dependencies=[Depends(_reserve_edit)])
+def publish_remake(job_id: str, payload: remake_release.Publish, db=Depends(get_db)):
+    from services.premium_video.publish_task import create_publish_task
+
+    job = _remake_job(db, job_id)
+    result = create_publish_task(db, job, payload.model_dump())
+    if not result.get("ok") or not result.get("jobs"):
+        raise HTTPException(409, result["note"].removeprefix("技能没有完成："))
+    return result
 
 
 @router.get("/{job_id}/remake/source")

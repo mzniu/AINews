@@ -12,6 +12,7 @@ from tests.test_premium_cutaway_assets import picture
 from tests.test_video_remake import BASE, source, studio, read
 from tests.test_video_remake_assets import colored
 from tests.test_video_remake_production import production
+from tests.test_video_remake_release import finished
 from tests.test_video_remake_writing import writer
 
 pytestmark = pytest.mark.skipif(not EDGE.is_file(), reason="set AINEWS_TEST_BROWSER to a local Chromium browser")
@@ -242,3 +243,26 @@ def test_local_script_skips_locks_and_supports_cancel(browser, writer, studio):
     page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
     assert [p["text"] for p in edit(client, url)["lines"]] == ["我的开头", "固定演示", "对比一下", ""]
     assert not calls
+
+
+def test_release_is_deliberate_and_cancellable(browser, finished):
+    from src.db.models.publishing import PublishJob
+
+    page, address = browser
+    _, factory, url = finished
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "准备发布")
+    account = page.locator("#rm-account")
+    account.wait_for()
+    assert not account.input_value()
+    account.select_option("demo")
+    page.locator("#rm-post-title").fill("演示成片")
+    click(page, "加入发布队列")
+    click(page, "继续编辑")
+    with factory() as db:
+        assert db.query(PublishJob).count() == 0
+    click(page, "加入发布队列")
+    click(page, "确认加入队列")
+    page.get_by_text("已加入发布队列", exact=True).wait_for()
+    with factory() as db:
+        assert db.query(PublishJob).one().title == "演示成片"

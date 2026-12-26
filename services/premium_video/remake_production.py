@@ -43,6 +43,19 @@ def presenter_key(profile):
                          profile.mode, profile.use_super_resolution, profile.use_action_generalization])
 
 
+def image_digests(db, pack):
+    selected = {s["image_id"] for t in pack["cutaways"].values() for s in t["shots"] if s.get("image_id")}
+    result = {}
+    for image in pack["images"]:
+        if image["id"] in selected:
+            path = render_props.resolve_image_path(db, image["id"], render_props.preferred_image_path(image))
+            try:
+                result[image["id"]] = remake.file_digest(Path(path)) if path else ""
+            except OSError:
+                result[image["id"]] = ""
+    return result
+
+
 def _signature(plan, pack, timeline, presenter):
     return edit_version([pack["remake_version"], effective_style(pack), presenter,
                          jobs.narration_input_signature(plan), timeline.get("lines", [])])
@@ -65,6 +78,7 @@ def status(job, plan, pack):
         except ValueError:
             ready = False
     current = (ready and presenter and sample.get("signature") == _signature(plan, pack, timeline, presenter)
+               and sample.get("images") == image_digests(object_session(job), pack)
                and remake.matches(_folder(job) / "preview.mp4", sample.get("digest")))
     avatar_ok = bool(ready and presenter and track.get("presenter") == presenter and
                      avatar.continuous_avatar_ready(job) and
@@ -128,6 +142,7 @@ def _poster(profile, target):
 
 def _preview(db, job, plan, pack, profile):
     timeline = jobs._timeline(job)
+    images = image_digests(db, pack)
     presenter = presenter_key(profile)
     if not presenter:
         raise ValueError("找不到形象文件，请到数字人页面重新试播")
@@ -144,25 +159,44 @@ def _preview(db, job, plan, pack, profile):
                                      seconds=math.floor(props["duration"] * 24 + .5) / 24)
         os.replace(output, folder / "preview.mp4")
     timeline["preview"] = {"id": uuid.uuid4().hex, "signature": _signature(plan, pack, timeline, presenter),
-                           "presenter": presenter,
+                           "presenter": presenter, "images": images,
                            "digest": remake.file_digest(folder / "preview.mp4")}
     jobs._save_timeline(job, timeline)
 
 
-def _manifest(job, plan, pack, duration):
+def _manifest(job, plan, pack, duration, props):
     source = pack["remake"]
     tracks = pack["cutaways"]
     used = {s["asset_id"] for t in tracks.values() for s in t["shots"] if s.get("asset_id")}
-    timing = {r["id"]: r["duration"] for r in jobs._timeline(job)["lines"]}
+    preview = jobs._timeline(job)["preview"]
+    assets = [asset for asset in pack.get("cutaway_assets", []) if asset["id"] in used]
+    by_id = {a["id"]: a for a in assets}
+    lines, shown, total = [], 0, math.floor(props["duration"] * 24 + .5)
+    originals = {"audio": 0, "image": 0, "video": 0, "script": 0}
+    for index, (line, clip) in enumerate(zip(plan["lines"], props["clips"], strict=True)):
+        shots = tracks.get(line["id"], {}).get("shots", [{"kind": "base", "presenter": "full"}])
+        start = math.floor(clip["start"] * 24 + .5)
+        end = math.floor(props["clips"][index+1]["start"] * 24 + .5) if index+1 < len(props["clips"]) else total
+        spans = clip.get("cutaways") or [{"from_frame": start, "frames": end - start}]
+        timed = []
+        for shot, span in zip(shots, spans, strict=True):
+            if shot["presenter"] != "hidden":
+                shown += span["frames"]
+            if shot.get("asset_id") and (asset := by_id[shot["asset_id"]]).get("origin"):
+                originals[asset["kind"]] += 1
+            timed.append({**shot, "from_frame": span["from_frame"], "frames": span["frames"]})
+        lines.append({**line, "duration_sec": clip["duration"], "shots": timed})
+    script = "".join(line["text"] for line in lines)
+    originals["script"] = sum(u["text"] in script for u in source["utterances"] if u["text"])
     return {
         "version": pack["remake_version"], "source_id": source["id"], "source_sha256": source["sha256"],
         "source_revision": source["revision"], "rights": source["rights"], "duration_sec": duration,
         "target_sec": plan["target_sec"], "style": effective_style(pack), "profile_id": plan["profile_id"],
-        "writing": plan.get("writing", {}),
-        "used_assets": [asset for asset in pack.get("cutaway_assets", []) if asset["id"] in used],
-        "lines": [{**line, "duration_sec": timing[line["id"]],
-                   "shots": tracks.get(line["id"], {}).get("shots", [{"kind": "base", "presenter": "full"}])}
-                  for line in plan["lines"]],
+        "writing": plan.get("writing", {}), "parent": pack.get("remake_parent"),
+        "used_assets": assets, "images": preview["images"], "presenter": preview["presenter"],
+        "cut_digest": remake.file_digest(Path(job.video_path)), "direct_use": originals,
+        "on_camera_ratio": round(shown / total, 4), "skipped_shot_ids": pack.get("skipped_shot_ids", []),
+        "lines": lines,
     }
 
 
@@ -201,9 +235,9 @@ def produce(db, job, data: Production):
                          mix_digest=remake.file_digest(Path(track["audio_path"])))
             jobs._save_timeline(job, timeline)
         job.stage = "render"
-        qa.apply_render(db, job)
+        props = qa.apply_render(db, job)
         result = jobs._load_json(job.qa_json)
-        result["remake"] = _manifest(job, plan, pack, duration)
+        result["remake"] = _manifest(job, plan, pack, duration, props)
         job.qa_json = json.dumps(result, ensure_ascii=False)
     else:
         if not current["audio_ready"]:

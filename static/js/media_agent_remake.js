@@ -339,6 +339,8 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         const scope = snap.rights;
         const used = [scope.picture && '画面', scope.script && '文案'].filter(Boolean).join('、');
         const result = job.status === 'ready' ? '成片已通过质检' : job.status === 'qa_failed' ? '质检未通过' : '';
+        const qa = JSON.parse(job.qa_json || '{}');
+        const manifest = qa.remake;
         page().innerHTML = `<div class="rm-summary">
             <input id="rm-title" aria-label="作品标题" value="${esc(edit.title)}" maxlength="160" ${disabled(readOnly)}>
             <b id="rm-timing"></b>
@@ -359,7 +361,10 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
                 ${btn('scope', '更新使用范围')}</div></details>`}
             </div>
             ${result ? `<div class="rm-row rm-result"><b>${result}</b>${job.video_url ? `<a href="${esc(job.video_url)}" download>保存成片</a>` : ''}
-                ${job.error ? `<span class="rm-warning">${esc(job.error)}</span>` : ''}</div>` : ''}
+                ${manifest ? `<span>出镜 ${Math.round(manifest.on_camera_ratio * 100)}% · 取用原片 ${manifest.direct_use.video} 段视频 / ${manifest.direct_use.image} 张图 / ${manifest.direct_use.script} 句 · 原声 0</span>` : ''}
+                ${manifest && qa.releaseReady && job.video_url && job.status === 'ready' ? btn('publish', '准备发布', 'class="rm-primary"') : ''}
+                ${[job.error, ...(qa.errors || []), ...(qa.warnings || [])].filter(Boolean).map(e => `<span class="rm-warning">${esc(e)}</span>`).join('')}</div>
+                <section class="rm-card rm-stack" id="rm-release" hidden></section>` : ''}
             <div class="rm-layout">
                 <aside class="rm-card rm-rail"><div class="rm-row"><h2>分段</h2>
                     ${btn('pending', '仅看待确认', selected(pendingOnly))}</div>
@@ -668,6 +673,39 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         begin();
     }
 
+    async function prepareRelease() {
+        const panel = $('#rm-release');
+        if (!panel.hidden) { panel.hidden = true; return; }
+        const {accounts} = await api(endpoint + '/remake/accounts');
+        panel.innerHTML = `<div class="rm-row"><h3>手动发布</h3>
+            <a href="/publish-accounts" target="_blank" rel="noopener">管理账号</a>
+            <a href="/publish-queue" target="_blank" rel="noopener">查看队列</a></div>` +
+            (accounts.length ? `<div class="rm-row">
+                <label>发布账号<select id="rm-account"><option value="">请选择</option>
+                ${options(Object.fromEntries(accounts.map(a => [a.id,a.name])))}</select></label>
+                <label>标题<input id="rm-post-title" value="${esc(edit.title)}" maxlength="160"></label>
+                <label>定时（北京时间）<input id="rm-post-date" type="datetime-local"></label></div>
+                <label class="rm-col">描述<textarea id="rm-post-description" rows="2" maxlength="1000"></textarea></label>
+                <div class="rm-row"><label>标签<input id="rm-post-tags" maxlength="500" placeholder="用逗号分隔"></label>
+                <small>不填时间将尽快发布。视频号会自动附上 AI 生成声明。</small>
+                ${btn('enqueue', '加入发布队列', 'class="rm-primary"')}</div>` : '<p>暂无可发布视频的账号，请先到账号管理登录。</p>');
+        panel.hidden = false;
+    }
+
+    function enqueue() {
+        const account = $('#rm-account');
+        const body = {version:state.version, confirm:true, account_id:account.value, title:$('#rm-post-title').value.trim(),
+            description:$('#rm-post-description').value.trim(), tags:$('#rm-post-tags').value,
+            scheduled_at:$('#rm-post-date').value, cut_digest:JSON.parse(job.qa_json).remake.cut_digest};
+        if (!body.account_id || !body.title) return message('请先选择发布账号并填写标题', true);
+        const when = body.scheduled_at ? '北京时间 ' + body.scheduled_at.replace('T', ' ') : '尽快';
+        confirmAction('确认发布这版成片', '将通过「' + account.selectedOptions[0].text + '」' + when +
+            '发布《' + body.title + '》。加入队列后可能自动发布。', '确认加入队列', () => run(async () => {
+                await send(endpoint + '/remake/publish', body);
+                $('#rm-release').innerHTML = '<div class="rm-row"><b>已加入发布队列</b><a href="/publish-queue" target="_blank" rel="noopener">查看队列</a></div>';
+            }, '核对成片、使用范围和账号…'));
+    }
+
     function produce(action) {
         const formal = action === 'export';
         const name = {preview:'生成样片', export:'正式导出', narrate:'配音试听'}[action];
@@ -728,6 +766,8 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             $('#rm-source').currentTime = Number(data.time);
         }
         if (action === 'shot') return selectPart(part, Number(data.index));
+        if (action === 'publish') return run(prepareRelease, '读取可用账号…');
+        if (action === 'enqueue') return enqueue();
         if (action === 'duplicate') return confirmAction('另存一版',
             (dirty ? '会先保存当前修改。' : '') + '复制分镜、锁定项、当前使用的素材和有效的配音与口型。副本沿用本稿使用范围，须重新确认样片。原版成片和发布记录会保留。',
             '创建独立副本', () => run(async () => {

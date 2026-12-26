@@ -27,10 +27,16 @@ def record_release(db: Session, work: PremiumVideoJob, post: PublishJob) -> None
         pack = {}
     pack = pack if isinstance(pack, dict) else {}
     ref = pack.get("reference") or {}
+    style, target = effective_style(pack), ref.get("target_sec")
+    if pack.get("remake"):
+        manifest = json.loads(work.qa_json)["remake"]
+        account = db.get(PublisherAccount, post.account_id)
+        style = {**style, "remake": manifest, "account_id": post.account_id, "platform": account.platform}
+        target = manifest["target_sec"]
     db.merge(VideoRelease(
         publish_job_id=post.id, work_id=work.id, video_path=post.video_path,
         recipe_id=ref.get("recipe_id") if ref.get("source_kind") == "recipe" else None,
-        target_sec=ref.get("target_sec"), style_json=json.dumps(effective_style(pack)),
+        target_sec=target, style_json=json.dumps(style, ensure_ascii=False),
     ))
     db.flush()
 
@@ -90,13 +96,17 @@ def _item(row) -> dict:
                                       release.video_path == post.video_path) else "changed"
     if attribution != "recorded":
         release = recipe = None
+    style = json.loads(release.style_json) if release else None
+    remake = style.pop("remake", None) if style else None
+    if remake and (style.pop("account_id", None) != post.account_id or style.pop("platform", None) != platform):
+        attribution, release, style, remake = "changed", None, None, None
     return {
         "job_id": post.id, "work_id": post.source_id, "title": post.title, "status": post.status,
         "account_id": post.account_id, "platform": platform, "nickname": nickname,
         "published_at": _utc(post.published_at), "scheduled_at": _utc(post.scheduled_at),
         "attribution": attribution, "match": post.metrics_match_status,
         "recipe": {"id": recipe.id, "name": recipe.name, "revision": recipe.revision} if recipe else None,
-        "video_style": json.loads(release.style_json) if release else None,
+        "video_style": style, **({"remake": remake} if remake else {}),
         "target_sec": release.target_sec if release else None,
     }
 

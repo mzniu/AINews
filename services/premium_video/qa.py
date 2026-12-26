@@ -313,7 +313,7 @@ def _load_plan(job: PremiumVideoJob) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def apply_render(session, job: PremiumVideoJob) -> None:
+def apply_render(session, job: PremiumVideoJob) -> dict | None:
     from services.premium_video.cutaways import render_issue
 
     issue = render_issue(job)
@@ -381,3 +381,4 @@ def apply_render(session, job: PremiumVideoJob) -> None:
         result["ok"] = False
         result["releaseReady"] = False
     apply_assessment(job, result)
+    return props if remake else None
