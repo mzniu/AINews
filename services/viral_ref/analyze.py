@@ -39,7 +39,7 @@ def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]], *, fps:
     cfg = load_viral_ref_settings().get("analyze") or {}
     if not cfg.get("extract_keyframes", True):
         return
-    frames_dir = video_path.parent / "frames"
+    frames_dir = checkpoint.frames_dir if checkpoint else video_path.parent / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     fps = max(float(fps or 30.0), 1.0)
     lead_sec = float(cfg.get("keyframe_lead_frames") or 3.0) / fps

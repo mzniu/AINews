@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from contextlib import suppress
 from functools import wraps
 import re
 import shutil
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from services.viral_ref.analyze import build_blueprint
-from services.viral_ref.checkpoint import AnalysisCheckpoint, AnalysisStopped
+from services.viral_ref.checkpoint import AnalysisCheckpoint, AnalysisStopped, discard_old_frames
 from services.viral_ref.script_analyze import build_script_blueprint, validate_script_text
 from services.viral_ref.understand import enrich_blueprint
 from services.viral_ref.paths import (
@@ -380,7 +381,10 @@ def run_reserved(job_id: str, local_only: bool = True, resume: bool = True) -> d
                             blueprint_revision=int(meta.get("blueprint_revision") or 0) + 1,
                             duration_sec=blueprint.get("duration_sec"), segment_count=blueprint.get("segment_count"))
                 _write_json(job_meta_path(job_id), meta)
-                (job_path(job_id) / "checkpoint.json").unlink(missing_ok=True)
+                if _source_kind(meta) == "video":
+                    with suppress(OSError):
+                        (job_path(job_id) / "checkpoint.json").unlink(missing_ok=True)
+                        discard_old_frames(job_video_path(job_id), meta["blueprint_revision"])
                 return public_job_view(meta, include_blueprint=True)
         except Exception as exc:
             with _lock:

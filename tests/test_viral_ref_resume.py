@@ -1,4 +1,5 @@
 """Interrupted analysis must not commit half a result or repeat billable work."""
+import json
 from collections import Counter
 from types import SimpleNamespace
 
@@ -7,7 +8,7 @@ import pytest
 from services.viral_ref import analyze, jobs, understand
 from services.viral_ref.paths import job_meta_path, job_video_path
 from services.viral_ref.settings import load_viral_ref_settings
-from src.utils.paths import get_data_dir
+from src.utils.paths import get_data_dir, resolve_local_asset_path
 
 
 @pytest.fixture()
@@ -25,7 +26,7 @@ def video(tmp_path, monkeypatch):
     def frame(cmd, **kwargs):
         from pathlib import Path
         calls["frame"] += 1
-        Path(cmd[-1]).write_bytes(b"jpg")
+        Path(cmd[-1]).write_bytes(f"jpg {calls['frame']}".encode())
         if calls["frame"] == calls["stop_frame"]:
             jobs.cancel_job(job_id)
         return SimpleNamespace(returncode=0)
@@ -106,15 +107,49 @@ def test_stale_and_unreadable_checkpoints_fall_back_to_fresh_analysis(video, cha
     assert calls["cut"] == 2 and calls["asr"] == 2 and calls["frame"] == 6
 
 
+@pytest.mark.parametrize("field", ["frames", "segments", "thumbnail", "vision", "chunks", "timing"])
+def test_unusable_progress_is_never_advertised_or_replayed(video, field):
+    job_id, calls = video
+    calls["stop_vision"] = 1
+    _run(job_id, vision=True)
+    checkpoint = job_meta_path(job_id).parent / "checkpoint.json"
+    state = json.loads(checkpoint.read_text("utf-8"))
+    if field == "frames":
+        state["frames"] = [{}]
+    elif field == "segments":
+        state["blueprint"]["segments"][0] = None
+    elif field == "thumbnail":
+        state["blueprint"]["segments"][0]["keyframe_rel"] = "outside.png"
+    elif field == "vision":
+        state["vision"]["0"] = {"index": 7}
+    elif field == "chunks":
+        state["chunks"] = [{"start": "bad"}]
+    else:
+        state["blueprint"]["segments"][0]["end_sec"] = -1
+    checkpoint.write_text(json.dumps(state), encoding="utf-8")
+    assert not jobs.get_job(job_id)["can_resume"]
+    result = _run(job_id, vision=True)
+    assert result["status"] == "analyzed" and calls["cut"] == 2
+    assert result["blueprint"]["segments"][0]["index"] == 0
+    assert calls["vision"] == 4
+
+
 def test_failed_retry_keeps_published_revision_and_regenerates_missing_frame(video):
     job_id, calls = video
     original = _run(job_id)
+    previous = [resolve_local_asset_path(s["keyframe_rel"]) for s in original["blueprint"]["segments"]]
+    content = [path.read_bytes() for path in previous]
     calls["stop_vision"] = 1
     interrupted = _run(job_id, vision=True)
     assert interrupted["blueprint"] == original["blueprint"]
     assert interrupted["blueprint_revision"] == 1 and interrupted["can_resume"]
-    (job_video_path(job_id).parent / "frames" / "seg_02.jpg").unlink()
+    assert [path.read_bytes() for path in previous] == content
+    staged = [p for p in job_video_path(job_id).parent.rglob("seg_02.jpg") if p not in previous]
+    assert len(staged) == 1
+    staged[0].unlink()
     done = _run(job_id, vision=True)
     assert done["blueprint_revision"] == 2
     assert calls["frame"] == 7
     assert calls["vision"] == 3
+    assert not any(p.exists() for p in previous)
+    assert all(resolve_local_asset_path(s["keyframe_rel"]).is_file() for s in done["blueprint"]["segments"])
