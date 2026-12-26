@@ -25,6 +25,9 @@ class _Session:
     def filter_by(self, **_kwargs):
         return self
 
+    def all(self):
+        return []
+
     def delete(self, job=None):
         if job is None:
             self.messages += 1

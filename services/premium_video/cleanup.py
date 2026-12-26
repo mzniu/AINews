@@ -21,25 +21,35 @@ def delete_job(session: Session, job: PremiumVideoJob) -> None:
         stop_studio(job_id)
     except Exception:
         pass
-    _remove_job_files(job)
+    from services.premium_video.qa import reserved_cuts
+
+    _remove_job_files(job, reserved_cuts(session, job_id))
     session.query(PremiumVideoMessage).filter_by(job_id=job_id).delete()
     session.delete(job)
 
 
-def _remove_job_files(job: PremiumVideoJob) -> None:
+def _remove_job_files(job: PremiumVideoJob, reserved: set[Path] | None = None) -> None:
     from src.utils.paths import get_data_dir
 
     job_id = str(job.id)
     data = get_data_dir()
     _remove_remotion_project(data / "premium-remotion" / job_id)
     video = data / "premium-videos" / f"{job_id}.mp4"
-    video.unlink(missing_ok=True)
+    reserved = reserved or set()
+    if video.resolve() not in reserved:
+        video.unlink(missing_ok=True)
     video_root = (data / "premium-videos").resolve()
+    versions = video_root / job_id / "cuts"
+    if versions.resolve() == versions and versions.is_dir():
+        for path in versions.glob("*.mp4"):
+            if path.stem.isdecimal() and path.resolve() not in reserved:
+                path.unlink(missing_ok=True)
     for folder in ("avatar", "cutaways"):
         media = video_root / job_id / folder
         if media.resolve() == media:
             _remove_tree(media)
-    _remove_if_inside(job.video_path, data)
+    if not job.video_path or Path(job.video_path).resolve() not in reserved:
+        _remove_if_inside(job.video_path, data)
     _remove_timeline_media(job)
     _remove_tree(_director_dir(job_id))
     temp = Path(tempfile.gettempdir())

@@ -225,6 +225,33 @@ def cut_file(job_id: str) -> Path:
     return folder / f"{job_id}.mp4"
 
 
+def reserved_cuts(session, job_id: str) -> set[Path]:
+    """Files still referenced by the publishing center (including previous releases)."""
+    from src.db.models.publishing import PublishJob
+    from src.utils.paths import resolve_data_path
+
+    if session is None:
+        return set()
+    rows = session.query(PublishJob.video_path).filter_by(source_type="premium_video", source_id=job_id)
+    return {resolve_data_path(raw).resolve() for (raw,) in rows.all() if raw}
+
+
+def _render_path(session, job_id: str) -> Path:
+    # Reuse unqueued slots. Preserve the familiar filename for the first export.
+    default = cut_file(job_id)
+    reserved = reserved_cuts(session, job_id)
+    if default.resolve() not in reserved:
+        return default
+    versions = default.parent / job_id / "cuts"
+    if versions.resolve() != default.parent.resolve() / job_id / "cuts":
+        raise ValueError("无法确认成片目录")
+    versions.mkdir(parents=True, exist_ok=True)
+    slot = 1
+    while (versions / f"{slot}.mp4").resolve() in reserved:
+        slot += 1
+    return versions / f"{slot}.mp4"
+
+
 def publish_cut(job: PremiumVideoJob) -> Path | None:
     """Keep the finished cut under the data directory and return that file."""
     from src.utils.paths import resolve_data_path
@@ -236,6 +263,13 @@ def publish_cut(job: PremiumVideoJob) -> Path | None:
     if not raw and job.status not in {"ready", "qa_failed"}:
         return None
     source = Path(raw) if raw else None
+    if raw:
+        resolved = resolve_data_path(raw).resolve()
+        if resolved.parent == durable.parent.resolve() / str(job.id) / "cuts":
+            if not resolved.is_file() or resolved.suffix.lower() != ".mp4":
+                return None
+            job.video_path = str(resolved)
+            return resolved
     if source is not None and not source.is_file() and raw:
         resolved = resolve_data_path(raw)
         source = resolved if resolved.is_file() else None
@@ -245,6 +279,9 @@ def publish_cut(job: PremiumVideoJob) -> Path | None:
     if source is None or not source.is_file():
         return None
     if source.resolve() != durable.resolve():
+        from sqlalchemy.orm import object_session
+
+        durable = _render_path(object_session(job), str(job.id))
         shutil.copyfile(source, durable)
     job.video_path = str(durable)
     return durable
@@ -269,7 +306,7 @@ def apply_render(session, job: PremiumVideoJob) -> None:
     render_spec = plan.get("render") if isinstance(plan.get("render"), dict) else {}
     custom_comp = str(render_spec.get("composition") or "").strip()
     props_rel = str(render_spec.get("props_path") or "").strip()
-    output = cut_file(str(job.id))
+    output = _render_path(session, str(job.id))
     normalization_error = ""
     if digital_human_news:
         props = attach_image_paths(session, build_digital_human_news_props(job))
@@ -288,7 +325,7 @@ def apply_render(session, job: PremiumVideoJob) -> None:
         from services.premium_video.reference import VideoStyle, effective_style
         from services.premium_video.remotion_workspace import ensure_job_remotion
 
-        if effective_style(json.loads(job.materials_json or "{}")) != VideoStyle().model_dump():
+        if effective_style(json.loads(getattr(job, "materials_json", "") or "{}")) != VideoStyle().model_dump():
             raise RuntimeError("自定义出片工程不支持内置样式，请恢复默认样式或使用内置出片。")
         project = ensure_job_remotion(str(job.id))
         props_file = (project / props_rel).resolve()
