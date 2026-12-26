@@ -343,3 +343,32 @@ def test_style_versions_preview_selected_history_and_never_auto_apply(browser, p
     page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
     assert not read(client, url)[1].get("personal_style")
     assert len(client.get(root, params={"account_id": "demo"}).json()["styles"]) == 1
+
+
+def test_select_library_hints_for_writing_with_no_automatic_replacement(browser, writer, studio):
+    from tests.test_video_remake import create
+    from tests.test_video_remake_library import share, upload
+
+    client, calls, result = writer
+    page, address = browser
+    url = create(studio, profile_id="host")
+    share(client, url, upload(client, url), name="保存录屏").raise_for_status()
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "按我的风格改稿")
+    page.locator("#rw-visuals summary").click()
+    page.locator("#rw-keyword").fill("保存")
+    click(page, "查找可用画面")
+    page.locator("#rw-options input").check()
+    page.locator("#rw-facts").fill("保存后可以重新打开。")
+    click(page, "核对发送内容")
+    page.locator("#rw-checklist").get_by_text("保存录屏", exact=False).wait_for()
+    assert not calls
+    result["changes"] = [{"id": "part-1", "text": "保存后重新打开。", "need": "保存录屏"}]
+    click(page, "确认发送并生成建议")
+    click(page, "应用所选修改")
+    assert "保存录屏" in calls[0]
+    assert page.locator("#rm-need").input_value() == "保存录屏"
+    click(page, "我的素材")
+    click(page, "使用此素材")
+    page.wait_for_function("document.querySelector('#rm-draft img')?.naturalWidth > 0")
+    assert page.locator("#rm-text").input_value() == "保存后重新打开。"

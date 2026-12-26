@@ -115,7 +115,7 @@ body:has(#remake-studio[open]) { overflow: hidden; }
 #rm-library :is(img,video) { width: 100%; height: min(24vh, 210px); object-fit: contain; background: #111827; border-radius: 8px; }
 #rl-results article { min-width: 0; overflow-wrap: anywhere; }
 #rl-results article > .rm-row { margin-top: auto; }
-#rs-list { max-height: 170px; overflow-y: auto; padding: 6px; }
+#rs-list, #rw-options { max-height: 170px; overflow-y: auto; padding: 6px; }
 @media (max-width: 1080px) {
     #remake-studio .rm-layout { grid-template-columns: minmax(0, 1fr) minmax(270px, 33%); }
     #remake-studio .rm-rail { position: static; grid-column: 1 / -1; }

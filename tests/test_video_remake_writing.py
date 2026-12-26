@@ -114,3 +114,32 @@ def test_references_can_include_web_links_but_never_local_file_names(writer, stu
     save(client, url, data)
     assert link in edit(client, url)["lines"][0]["source_note"]
     assert len(calls) == 1
+
+
+def test_visual_hints_are_opt_in_current_metadata_only_and_never_evidence(writer, studio):
+    from tests.test_video_remake_library import share, upload
+
+    client, calls, result = writer
+    url = create(studio)
+    private = upload(client, url, "内部旧版文件.png")
+    selected = share(client, url, private, name="录屏一", tags="点击保存，显示提示").json()["item"]
+    share(client, url, private, name="不相关的第二条").raise_for_status()
+    params = {"version": 1, "instruction": "依据可用画面调整讲解", "facts": "点击后出现提示。"}
+    assert "录屏一" not in client.post(url + "/remake/brief", json=params).text
+    for ids in [[private["id"]], [selected["id"]] * 2, [selected["id"]] * 7]:
+        assert client.post(url + "/remake/brief", json={**params, "visual_ids": ids}).status_code in {409, 422}
+    params["visual_ids"] = [selected["id"]]
+    assert client.post(url + "/remake/brief", json={**params, "facts": ""}).status_code == 409
+    preview = client.post(url + "/remake/brief", json=params)
+    assert preview.status_code == 200, preview.text
+    params["consent"] = preview.json()["consent"]
+    result["changes"] = [{"id": "part-1", "text": "这是我的实测", "quote": selected["tags"], "add_after": True},
+                         {"id": "part-2", "text": "点击后出现提示。", "need": "录屏一"}]
+    assert len(client.post(url + "/remake/suggest", json=params).json()["changes"]) == 1
+    assert selected["tags"] in calls[0] and "V2.3" in calls[0]
+    for secret in ("不相关的第二条", private["name"], selected["id"], selected["sha256"]):
+        assert secret not in calls[0]
+    assert edit(client, url)["lines"][1]["shots"][0]["kind"] == "base"
+    client.delete(url + "/remake/library/" + selected["id"]).raise_for_status()
+    assert client.post(url + "/remake/suggest", json=params).status_code == 409
+    assert len(calls) == 1

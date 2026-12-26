@@ -10,6 +10,7 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
     const index = id => edit.lines.findIndex(line => line.id === id);
     const layouts = {full:'全屏主播', left:'左小窗', right:'右小窗', hidden:'仅旁白'};
     const style = edit.writing;
+    const visuals = new Map();
     let request, changes, working = false;
     dialog.innerHTML = `<div class="rm-row"><h2>按我的风格改稿</h2>
         <button type="button" id="rw-close">返回分镜</button></div>
@@ -29,6 +30,14 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
             <div class="rm-row"><input type="search" id="rw-query" placeholder="输入标题关键词" aria-label="资讯标题">
                 <button id="rw-search">从资讯库选择</button></div>
             <select id="rw-article" aria-label="选择资讯" hidden></select>
+            <details id="rw-visuals"><summary>按现有素材改稿 · 已选 <span id="rw-count">0</span> 份</summary>
+                <div class="rm-stack">
+                    <small>可勾选最多 6 份。只提供画面描述，不作为事实或引文，也不会自动替换镜头。</small>
+                    <div class="rm-row"><input id="rw-keyword" type="search" maxlength="300" aria-label="素材关键词" placeholder="产品、动作或版本">
+                    <button id="rw-lookup">查找可用画面</button></div>
+                    <div id="rw-options" class="rm-stack"></div>
+                </div>
+            </details>
             <small>语言模型仅在你核对并确认后收到本次文字。采用建议后仍需保存草稿。</small>
             <div class="rm-row"><button class="rm-primary" id="rw-check">核对发送内容</button>
                 <button id="rw-local">按行填入 · 仅本机</button></div>
@@ -92,10 +101,32 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
             source_note:target[i].source_note, duration_delta:Number(((text.length-target[i].text.length)/4.5).toFixed(1)),
             warnings:[]})), skipped:[]});
     }
+    const describe = row => [row.name, row.product_version, row.tags,
+        row.kind === 'image' ? '图片' : `视频 ${row.duration_sec} 秒`].filter(Boolean).join(' · ');
+    async function lookup() {
+        const result = await send(endpoint + '/remake/library/search', {query:$('#rw-keyword').value, browse:true});
+        const rows = new Map(visuals);
+        for (const row of result.items) rows.set(row.id, row);
+        $('#rw-options').innerHTML = Array.from(rows.values()).map(row =>
+            `<label><input type="checkbox" value="${esc(row.id)}" ${visuals.has(row.id) ? 'checked' : ''}>${esc(describe(row))}</label>`).join('') +
+            (!result.items.length ? '<small>没有新匹配，试试其他关键词。</small>' :
+                result.total > result.items.length ? '<small>仅展示前 12 份，可细化关键词。</small>' : '');
+        $('#rw-options').onchange = event => {
+            const box = event.target;
+            if (box.checked && visuals.size >= 6) {
+                box.checked = false;
+                return note('每次最多选 6 份素材');
+            }
+            note('');
+            if (box.checked) visuals.set(box.value, rows.get(box.value));
+            else visuals.delete(box.value);
+            $('#rw-count').textContent = visuals.size;
+        };
+    }
     async function check() {
         request = {version:edit.version, part_id:$('#rw-part').value, instruction:$('#rw-instruction').value.trim(),
             facts:$('#rw-facts').value, article_id:$('#rw-article').value, playbook_id:$('#rw-book').value,
-            preference:$('#rw-preference').value, style_id:style.style_id || ''};
+            preference:$('#rw-preference').value, style_id:style.style_id || '', visual_ids:[...visuals.keys()]};
         const result = await send(endpoint + '/remake/brief', request);
         request.consent = result.consent;
         const p = result.payload;
@@ -103,6 +134,7 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
             <small>仅发送下列要求、所选文字、分段编号、锁定项、画面类型和时长。不会上传原片、原声、形象或本地文件。</small>
             <article>${esc(p.instruction)} · 目标 ${p.target_sec} 秒</article>
             ${p.personal_style ? `<article><b>个人风格</b><p>${esc(p.personal_style.voice)}</p><small>避免表达　${esc(p.personal_style.avoid || '未设置')}</small></article>` : ''}
+            ${p.visuals ? `<article><b>可用画面描述 · 仅用于选镜</b>${p.visuals.map(row => `<p>${esc(describe(row))}</p>`).join('')}</article>` : ''}
             ${Object.entries({...p.sources, '口播打法':p.playbook, '长期偏好':p.preference}).filter(([,v]) => v).map(([k,v]) =>
                 `<article><b>${esc(k)}</b><p>${esc(v)}</p></article>`).join('')}
             ${p.lines.map(l => `<article><b>${esc(l.role)} · ${l.original_sec} 秒</b><p>${esc(l.text)}</p><small>${esc(l.source_note)}</small></article>`).join('')}
@@ -117,6 +149,7 @@ window.openRemakeWriter = async function ({modal, api, send, endpoint, edit, par
         if (button.hasAttribute('data-back')) { note(''); step('form'); return; }
         switch (button.id) {
             case 'rw-close': dialog.close(); break;
+            case 'rw-lookup': return run(lookup, '查找已入库素材…');
             case 'rw-search': return run(async () => {
                 const result = await api('/api/media-agent/articles?q=' + encodeURIComponent($('#rw-query').value.trim()));
                 const el = $('#rw-article');
