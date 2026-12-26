@@ -78,15 +78,17 @@ def test_media_agent_page_is_in_the_make_group():
     assert "ma-status-line" in script
     assert "<p>${escapeText(message.body)}</p>" not in script
     versions = re.findall(
-        r'(?:src|href)="/static/(js/media_agent\.js|js/media_agent_recipes\.js|css/media_agent_recipes\.css)\?v=(\d{8}[a-z]*)"',
+        r'(?:src|href)="/static/(js/media_agent\.js|(?:js|css)/media_agent_(?:recipes|remake)\.(?:js|css))\?v=(\d{8}[a-z]*)"',
         html,
     )
     assert sorted(asset for asset, _ in versions) == [
-        "css/media_agent_recipes.css", "js/media_agent.js", "js/media_agent_recipes.js",
+        "css/media_agent_recipes.css", "css/media_agent_remake.css", "js/media_agent.js",
+        "js/media_agent_recipes.js", "js/media_agent_remake.js",
     ]
     assert len({version for _, version in versions}) == 1
     assert html.index('media_agent_recipes.js') < html.index('media_agent.js?')
     assert html.index('media_agent_cutaways.js') < html.index('media_agent.js?')
+    assert html.index('media_agent_remake.js') < html.index('media_agent.js?')
     assert "media_agent_cutaways.css" in html
     assert "data-cutaway" in script and "cutaway_editor" in script
     assert 'id="reference-tools"' in html

@@ -1,0 +1,171 @@
+"""Drive the actual Agent, editor and source API against a disposable local database."""
+import os
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from fastapi.staticfiles import StaticFiles
+
+from api.routes import viral_ref_routes
+from services.viral_ref import jobs as viral
+from tests.test_media_agent_cutaway_browser import EDGE, application
+from tests.test_premium_cutaway_assets import picture
+from tests.test_video_remake import BASE, source, studio, read
+from tests.test_video_remake_assets import colored
+from tests.test_video_remake_production import production
+
+pytestmark = pytest.mark.skipif(not EDGE.is_file(), reason="set AINEWS_TEST_BROWSER to a local Chromium browser")
+
+
+@pytest.fixture
+def browser(studio, tmp_path):
+    pw = pytest.importorskip("playwright.sync_api")
+    app = studio[0].app
+    app.include_router(viral_ref_routes.router)
+    app.mount("/data", StaticFiles(directory=tmp_path))
+    with application(app) as host, pw.sync_playwright() as runtime:
+        instance = runtime.chromium.launch(executable_path=str(EDGE), headless=True)
+        page = instance.new_page(viewport={"width": 1440, "height": 900})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(host + "/") else r.abort())
+        page.route("**/api/digital-human/profiles", lambda r: r.fulfill(json={"profiles": [
+            {"name": "我的主播", "id": "host", "avatar_kind": "image", "test_status": "passed",
+             "likeness_authorized": True, "preset_voice_id": "晓晓"},
+            {"name": "未授权", "id": "unauthorized", "test_status": "passed"},
+        ]}))
+        page.set_default_timeout(5000)
+        yield page, host + "/media-agent"
+        instance.close()
+        assert not errors
+
+
+def click(page, name):
+    page.get_by_role("button", name=name, exact=True).click()
+
+
+def check_width(page):
+    assert page.locator("#remake-studio").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    assert page.locator("#rm-editor").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+
+
+def capture(page, name):
+    if folder := os.environ.get("AINEWS_REMAKE_SCREENSHOTS"):
+        page.screenshot(path=os.path.join(folder, name + ".png"))
+
+
+def test_enter_edit_lock_reorder_and_reopen(browser, studio):
+    page, address = browser
+    client, _, ref = studio
+    page.goto(address + "?remake=" + ref["id"])
+    page.locator("#rm-create").wait_for()
+    assert page.locator("#rm-basis").input_value() == "structure"
+    assert "未授权" not in page.locator("#rm-host").inner_text()
+    page.locator("#rm-host").select_option("host")
+    capture(page, "setup")
+    click(page, "创建复刻稿")
+    text = page.locator("#rm-text")
+    text.wait_for()
+    assert not text.input_value()
+    url = BASE + "/" + parse_qs(urlparse(page.url).query)["work"][0]
+    assert "remake=" not in page.url
+    text.fill("我来示范。")
+    page.locator("#rm-upload").set_input_files({"name": "自有图.png", "mimeType": "image/png", "buffer": picture()})
+    page.wait_for_function("document.querySelector('#rm-draft img[src*=cutaway-assets]')?.naturalWidth > 0")
+    assert text.input_value() == "我来示范。"
+    click(page, "锁定文案")
+    assert text.is_editable() is False
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
+    click(page, "添加段落")
+    text.fill("我自己的案例。")
+    click(page, "下移")
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
+    edit = read(client, url)[0]["remake"]["edit"]
+    assert edit["lines"][2]["text"] == "我自己的案例。"
+    assert edit["lines"][0]["locks"] == ["text"] and edit["lines"][0]["shots"][0]["kind"] == "asset"
+    click(page, "返回作品")
+    page.locator('.work-link', has_text="原片复刻").click()
+    text.wait_for()
+    assert text.input_value() == "我来示范。" and not text.is_editable()
+    check_width(page)
+    capture(page, "desktop")
+    page.evaluate("document.documentElement.setAttribute('data-theme', 'dark')")
+    capture(page, "dark")
+    page.set_viewport_size({"width": 375, "height": 810})
+    check_width(page)
+    capture(page, "phone")
+    click(page, "仅看待确认")
+    assert page.locator("[data-part]").count() == 3
+    page.locator("[data-part]").first.click()
+    text.fill("手工调整。")
+    click(page, "返回作品")
+    click(page, "继续编辑")
+    assert text.input_value() == "手工调整。"
+    click(page, "返回作品")
+    click(page, "放弃改动")
+    assert not page.locator("#remake-studio").is_visible()
+
+
+def test_real_source_seek_extract_and_undo(browser, colored):
+    page, address = browser
+    client, url, _ = colored
+    page.goto(address + "?work=" + url.split("/")[-1])
+    page.wait_for_function("document.querySelector('#rm-source')?.videoWidth > 0")
+    click(page, "取用原片")
+    assert page.locator("#rm-in").input_value() == "0.5"
+    assert page.locator("#rm-out").input_value() == "1.5"
+    click(page, "截取静音片段")
+    page.wait_for_function("document.querySelector('#rm-draft video')?.videoWidth > 0")
+    click(page, "仅旁白")
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
+    shot = read(client, url)[0]["remake"]["edit"]["lines"][0]["shots"][0]
+    assert shot["kind"] == "asset" and shot["presenter"] == "hidden"
+    click(page, "撤销保存")
+    page.get_by_text("已保存 · 第 3 版", exact=True).wait_for()
+    assert read(client, url)[0]["remake"]["edit"]["lines"][0]["shots"][0]["kind"] == "base"
+
+
+def test_local_import_is_local_only_and_select_reference(browser, studio, monkeypatch):
+    page, address = browser
+    called = []
+    monkeypatch.setattr(viral, "run_reserved", lambda job_id, **kwargs: called.append(kwargs))
+    page.goto(address)
+    click(page, "复刻原片")
+    page.locator("#rm-import").set_input_files({"name": "另一条.mp4", "mimeType": "video/mp4", "buffer": b"new"})
+    page.get_by_text("查看拆解进度").wait_for()
+    assert called == [{"local_only": True, "resume": True}]
+    click(page, "返回作品")
+    click(page, "添加参考")
+    page.locator("#ref-select").select_option(studio[2]["id"])
+    page.locator("#ref-remake").click()
+    page.locator("#rm-basis").select_option("owned")
+    page.locator("#rm-script").check()
+    click(page, "创建复刻稿")
+    page.locator('[data-part="1"]').click()
+    assert "选择素材。" in page.locator("#rm-text").input_value()
+    page.locator("#rm-text").fill("选好素材。点击保存。")
+    page.locator("#rm-text").evaluate("e => e.setSelectionRange(5,5)")
+    click(page, "从光标拆分")
+    assert page.locator("#rm-text").input_value() == "点击保存。"
+    click(page, "并入上一段")
+    assert page.locator("#rm-text").input_value() == "选好素材。点击保存。"
+    click(page, "保存草稿")
+    page.get_by_text("已保存 · 第 2 版", exact=True).wait_for()
+
+
+def test_preview_and_explicit_export(browser, production):
+    page, address = browser
+    client, _, url, calls = production
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "生成样片")
+    click(page, "开始制作")
+    page.locator("video[src*='/remake/preview/']").wait_for()
+    assert "lips" not in calls
+    click(page, "正式导出")
+    assert "lips" not in calls
+    click(page, "确认导出")
+    page.get_by_text("成片已通过质检", exact=True).wait_for()
+    assert calls[-2:] == ["lips", "render"]
+    assert read(client, url)[0]["status"] == "ready"

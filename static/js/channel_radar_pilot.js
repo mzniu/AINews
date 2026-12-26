@@ -249,6 +249,10 @@
             (available ? 'data-src="' + esc(file.download_url + '?preview=1') + '"' : 'hidden') + '></video>' +
             '<div class="review-preview-info">' +
             (item.reference_id
+                ? '<a class="btn btn-soft btn-sm" href="/media-agent?remake=' + encodeURIComponent(item.reference_id) + '">复刻原片</a>'
+                : available ? '<button type="button" class="btn btn-soft btn-sm" data-remake data-reference="' + esc(item.id) + '">复刻原片</button>'
+                    : '<a class="text-button" href="/media-agent?remake=local">导入本地视频复刻</a>') +
+            (item.reference_id
                 ? '<a class="btn btn-soft btn-sm" href="/viral-ref?job=' + encodeURIComponent(item.reference_id) + '">查看拆解</a>'
                 : available ? '<button type="button" class="btn btn-soft btn-sm" data-reference="' + esc(item.id) + '">拆解并创作</button>'
                     : '<a class="text-button" href="/viral-ref">从本地视频拆解</a>') +
@@ -313,21 +317,22 @@
         list.addEventListener('click', async event => {
             const reference = event.target.closest('[data-reference]');
             if (reference) {
+                const remake = reference.hasAttribute('data-remake');
                 reference.disabled = true;
                 reference.textContent = '正在加入参考库…';
                 try {
                     const job = await api('/api/viral-ref/radar/' + encodeURIComponent(reference.dataset.reference), {method: 'POST'});
                     const link = document.createElement('a');
                     link.className = reference.className;
-                    link.href = '/viral-ref?job=' + encodeURIComponent(job.id);
-                    link.textContent = '查看拆解';
+                    link.href = (remake ? '/media-agent?remake=' : '/viral-ref?job=') + encodeURIComponent(job.id);
+                    link.textContent = remake ? '复刻原片' : '查看拆解';
                     reference.replaceWith(link);
                     pausePreviews();
                     link.click();
                 } catch (error) {
                     toast(errorText(error), true);
                     reference.disabled = false;
-                    reference.textContent = '拆解并创作';
+                    reference.textContent = remake ? '复刻原片' : '拆解并创作';
                 }
                 return;
             }

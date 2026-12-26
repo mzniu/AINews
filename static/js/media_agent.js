@@ -13,6 +13,17 @@
     let pendingHostDelete = '';
     let listToken = 0;
     let workToken = 0;
+    const remake = window.createRemakeStudio({
+        api, openWork, loadList,
+        close() {
+            const url = new URL(location.href);
+            url.searchParams.delete('remake');
+            history.replaceState(history.state, '', url);
+            updateWorkUrl(current?.id);
+            if (current) remember(current.id);
+            else sessionStorage.removeItem(WORK_KEY);
+        },
+    });
     const recipes = window.createVideoRecipes({
         api, escapeAttr, active: () => current, materialPack, productionMode,
         changeReference, chooseArticle, openWork, stageRecipe,
@@ -143,6 +154,7 @@
 
     function updateWorkUrl(id) {
         const url = new URL(location.href);
+        url.searchParams.delete('remake');
         if (id) url.searchParams.set('work', id);
         else url.searchParams.delete('work');
         if (url.href !== location.href) history.replaceState(history.state, '', url);
@@ -239,6 +251,7 @@
                     <label><input id="ref-visuals" type="checkbox" checked> 参考画面类型</label>
                     <a href="/viral-ref?job=${encodeURIComponent(job.id)}">查看拆解</a>
                     <button type="button" class="ma-btn" id="ref-save">存为视频打法</button>
+                    ${job.source_kind === 'video' ? '<button type="button" class="ma-btn" id="ref-remake">复刻原片</button>' : ''}
                 </div>
                 <div class="ma-ref-row"><span>从资讯库、热榜或链接选择事实来源，另建参考稿。原片和逐字稿不会带入。</span>
                     ${current?.job.entry_article_id ? '<button type="button" class="ma-btn ma-btn-primary" id="ref-new">用当前资讯另建一版</button>' : ''}
@@ -247,6 +260,7 @@
             document.getElementById('ref-attach')?.addEventListener('click', () => changeReference('PUT').catch(showError));
             document.getElementById('ref-new')?.addEventListener('click', () => chooseArticle(current.job.entry_article_id).catch(showError));
             document.getElementById('ref-save').onclick = () => recipes.fromReference(referenceOptions().reference, job);
+            document.getElementById('ref-remake')?.addEventListener('click', () => remake.start(job.id));
         };
         if (id) {
             select.value = id;
@@ -307,6 +321,7 @@
     }
 
     function productionModeLabel(mode) {
+        if (mode === 'video_remake') return '原片复刻';
         return mode === 'digital_human_news' ? '数字人口播快讯' : '普通精品快讯';
     }
 
@@ -752,6 +767,17 @@
         const token = ++workToken;
         remember(id);
         const data = await api('/api/premium-videos/' + encodeURIComponent(id));
+        if (data.job.production_mode === 'video_remake') {
+            if (token !== workToken || !canApply()) return false;
+            if (activityMonitor) activityMonitor.done = true;
+            clearReference();
+            current = null;
+            starters();
+            updateWorkUrl(id);
+            await remake.open(data.job);
+            await loadList();
+            return true;
+        }
         const work = {
             id: data.job.id,
             job: data.job,
@@ -1351,6 +1377,7 @@
         });
     });
 
+    document.getElementById('start-remake').addEventListener('click', () => remake.start());
     document.getElementById('start-recipes').addEventListener('click', () => recipes.library());
     document.getElementById('start-reference').addEventListener('click', () => pickReference().catch(showError));
     document.getElementById('start-library').addEventListener('click', () => showArticles().catch(showError));
@@ -1361,9 +1388,11 @@
     });
 
     const incoming = new URLSearchParams(location.search).get('reference');
-    const boot = incoming ? '' : bootWorkId();
+    const remakeId = new URLSearchParams(location.search).get('remake');
+    const boot = incoming || remakeId ? '' : bootWorkId();
     if (boot) openWork(boot).catch(() => starters());
     else starters();
-    if (incoming) pickReference(incoming, new URLSearchParams(location.search).get('save_recipe') === '1').catch(showError);
+    if (remakeId) remake.start(remakeId);
+    else if (incoming) pickReference(incoming, new URLSearchParams(location.search).get('save_recipe') === '1').catch(showError);
     loadList().catch(() => {});
 })();
