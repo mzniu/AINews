@@ -207,20 +207,18 @@ def test_board_shows_used_library_shots_and_reopens_missing_file_at_its_slot(stu
 
 
 @pytest.fixture
-def editable_script(monkeypatch):
-    """Exercise real draft invalidation without requiring a complete news package."""
+def editable_script(script):
+    """Provide a loaded source so the production plan validator can check every edit."""
     from services.premium_video import jobs
 
-    def save(db, job, lines, *_args):
-        if not lines[0]["text"].strip():
-            return ["请写口播"]
-        plan = json.loads(job.plan_json)
-        plan["lines"] = lines
-        jobs.update_plan(job, plan)
-        return []
-
-    monkeypatch.setattr(jobs, "save_plan", save)
-    return save
+    _, factory, job_id, _ = script
+    with factory() as db:
+        job = db.get(PremiumVideoJob, job_id)
+        pack = json.loads(job.materials_json)
+        pack["articles"] = [{"id": job.entry_article_id, "loaded": True, "text": "先来看看，最后保存。"}]
+        job.materials_json = json.dumps(pack)
+        db.commit()
+    return jobs.save_plan
 
 
 def test_opening_shots_waits_for_edited_script_and_preserves_rejected_text(studio, editable_script):
@@ -238,7 +236,7 @@ def test_opening_shots_waits_for_edited_script_and_preserves_rejected_text(studi
     dialog.get_by_role("button", name="取消").click()
     field.fill("")
     entry.click()
-    page.locator("#line-error-0").filter(has_text="请写口播").wait_for()
+    page.locator("#line-error-0").filter(has_text="缺少编号、口播或来源稿").wait_for()
     assert not dialog.is_visible() and field.input_value() == ""
     entry.click()
     assert not dialog.is_visible()
@@ -260,7 +258,7 @@ def test_rapid_script_edits_survive_the_previous_save_and_open_the_right_shot(st
         if not started.is_set():
             started.set()
             assert release.wait(5)
-        return editable_script(db, job, lines)
+        return editable_script(db, job, lines, *_args)
 
     monkeypatch.setattr(jobs, "save_plan", slow_first_save)
     page.goto(address)
@@ -320,3 +318,31 @@ def test_late_script_save_does_not_reopen_a_work_after_switching(studio, script,
     assert page.evaluate("sessionStorage.getItem('ainews-media-agent-work')") == other
     saved = json.loads(client.get(url).json()["job"]["plan_json"])
     assert saved["lines"][0]["text"] == "切换作品前的最后一次输入"
+
+
+def test_changed_script_requires_review_without_losing_the_uploaded_shot(studio, script, editable_script):
+    page, address = studio
+    client, _, _, url = script
+    page.goto(address)
+    entry = page.locator('.ma-field [data-cutaway="0"]')
+    dialog = page.get_by_role("dialog", name="编辑镜头")
+    entry.click()
+    dialog.locator('input[type="file"]').set_input_files({
+        "name": "截图.png", "mimeType": "image/png", "buffer": picture(),
+    })
+    image = dialog.locator('img[src*="cutaway-assets"]')
+    src = image.get_attribute("src")
+    dialog.get_by_role("button", name="保存镜头").click()
+    dialog.wait_for(state="hidden")
+    entry.filter(has_text="1 个镜头").wait_for()
+    page.locator("#line-0").fill("接下来打开作品的详情")
+    entry.click()
+    dialog.locator(".mc-feedback").filter(has_text="保存即确认").wait_for()
+    assert image.get_attribute("src") == src
+    assert get_lines(client, url)[0]["requires_confirmation"]
+    dialog.get_by_role("button", name="保存镜头").click()
+    dialog.wait_for(state="hidden")
+    page.locator("[data-gap]").wait_for(state="hidden")
+    line = get_lines(client, url)[0]
+    assert not line["issues"] and not line["requires_confirmation"]
+    assert line["shots"][0]["asset_id"] in src
