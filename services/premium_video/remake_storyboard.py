@@ -65,7 +65,7 @@ def _match(index, text, version, seconds, screen):
         same = bool(version and item["product_version"].casefold() == version.casefold())
         video = item["kind"] == "video"
         fits = video and item["duration_sec"] >= seconds
-        reasons = ["匹配 " + "、".join(sorted(hits)[:4])]
+        reasons = ["匹配 " + remake_library.match_label(text, hits)]
         if version:
             reasons.append("版本相同" if same else "版本不同或未知，请核对")
         if video:
@@ -99,7 +99,8 @@ def _advise(line, shot, refs, rights, index, version, seconds):
         return dict(result, action="host", reason="由数字人讲解，保持全屏")
     if shot.presenter == "full":
         result["presenter"] = "hidden" if screen else "pip"
-    matches = _match(index, shot.need or line.text, version, seconds, screen)
+    need = shot.need if shot.need != f"请补充{line.role}画面" else ""
+    matches = _match(index, need or line.text, version, seconds, screen)
     # An eligible interval is only a shortcut to inspection, never an automatic copy.
     interval = _interval(refs, rights)
     reason = "演示时留出操作区" if screen else "补充对应画面，请另行核实事实依据"

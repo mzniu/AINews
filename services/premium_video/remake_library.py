@@ -90,14 +90,35 @@ def share(db, job, data: Share):
     return item
 
 
+_TERM = re.compile(r"[a-z0-9]+(?:\.[0-9]+)*|[\u3400-\u9fff]+")
+
+
 def search_terms(text):
     words = set()
-    for word in re.findall(r"[a-z0-9]+(?:\.[0-9]+)*|[\u3400-\u9fff]+", text.casefold()):
+    for word in _TERM.findall(text.casefold()):
         if not word[0].isascii() and len(word) > 2:
             words.update(word[i:i+2] for i in range(len(word)-1))
         else:
             words.add(word)
     return words
+
+
+def match_label(text, hits):
+    """Show the original phrases instead of the overlapping pairs used for retrieval."""
+    phrases = []
+    for word in _TERM.findall(text.casefold()):
+        if word in hits:
+            phrases.append(word)
+        elif not word[0].isascii():
+            start = None
+            for i in range(len(word)):
+                if word[i:i+2] in hits and i + 1 < len(word):
+                    if start is None:
+                        start = i
+                elif start is not None:
+                    phrases.append(word[start:i+1])
+                    start = None
+    return "、".join(list(dict.fromkeys(phrases))[:4])
 
 
 def search(db, query: Query):
@@ -118,7 +139,7 @@ def search(db, query: Query):
         if version:
             reasons.append("版本相同" if same else "版本不同或未知，请核对")
         if keywords or exact:
-            reasons.append("匹配 " + (needle if exact else "、".join(sorted(keywords)[:4])))
+            reasons.append("匹配 " + (needle if exact else match_label(needle, keywords)))
         if item["kind"] == "video" and query.duration_sec:
             reasons.append("时长充足" if enough else "短于当前镜头，请补画面")
         score = (same, exact, len(keywords), enough)

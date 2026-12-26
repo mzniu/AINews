@@ -52,11 +52,22 @@ def test_suggest_scoped_visuals_without_copying_or_touching_the_draft(storyboard
     assert all(not r["interval"] for r in rows)
     assert [c["id"] for c in rows[1]["candidates"]] == [local["id"], shared["id"]]
     assert rows[1]["candidates"][0]["source"] == "draft"
+    assert "匹配 保存按钮" in rows[1]["candidates"][0]["reasons"]
     assert rows[1]["presenter"] == "hidden" and rows[2]["presenter"] == "pip"
     assert "不共享" not in str(rows) and "原片字幕" not in str(rows) and str(tmp_path) not in str(rows)
     assert "sha256" not in str(rows)
     assert read(client, url)[1:] == before[1:]
     assert suggestions(client, url, product_version="v2.3")[1]["candidates"][0]["id"] == shared["id"]
+
+
+def test_unspecified_missing_visual_still_uses_the_narrated_action(storyboard):
+    client, url, shared = storyboard
+    draft = edit(client, url)
+    draft["lines"][1]["shots"] = [{"kind": "missing", "presenter": "hidden", "need": "请补充演示画面"}]
+    save(client, url, draft)
+    candidates = suggestions(client, url, version=3)[1]["candidates"]
+    assert candidates and candidates[0]["id"] == shared["id"]
+    assert "匹配 保存按钮" in candidates[0]["reasons"]
 
 
 def test_source_suggestion_can_only_open_an_intersecting_interval(studio):

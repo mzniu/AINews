@@ -72,6 +72,7 @@ def test_local_ranking_prefers_same_version_and_never_uses_similar_visual_as_fac
     other = create(studio)
     rows = search(client, other, query="请演示点击保存按钮", product_version="v2.3")
     assert len(rows) == 3 and rows[0]["product_version"] == "V2.3"
+    assert "保存按钮" in str(rows[0]["reasons"]) and "存按、" not in str(rows[0]["reasons"])
     assert rows[0]["version_match"] and not rows[1]["version_match"]
     assert any("版本" in msg for msg in rows[1]["reasons"])
     assert not search(client, other, query="完全无关的场景")
