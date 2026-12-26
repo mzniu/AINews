@@ -141,6 +141,12 @@
                 (job.video_url ? '<div class="ref-beats">' + beats + '</div>' : '') +
                 '<p class="hint">结构作用由规则推测，可逐段校正。' +
                 escapeHtml((job.blueprint.notes || []).filter(n => /跳过|未得到|本地拆解/.test(n)).join(' ')) + '</p>';
+            const labels = {frames: '画幅与取色', speech: '语音估算', inferred: '风格推测', suggested: '制作建议'};
+            const notes = Object.entries(job.style_notes || {}).filter(([key]) => labels[key]);
+            if (notes.length) {
+                const rows = notes.map(([key, value]) => '<dt>' + labels[key] + '</dt><dd>' + escapeHtml(value) + '</dd>');
+                stats.insertAdjacentHTML('beforeend', '<dl class="ref-style">' + rows.join('') + '</dl>');
+            }
             const chunks = job.blueprint.transcript_chunks || [];
             if (chunks.length) {
                 const transcript = chunks.map(chunk => {

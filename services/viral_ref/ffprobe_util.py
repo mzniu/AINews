@@ -54,6 +54,13 @@ def probe_video(path: str) -> dict[str, Any]:
             continue
         width = stream.get("width")
         height = stream.get("height")
+        rotation = next((item["rotation"] for item in stream.get("side_data_list") or [] if "rotation" in item),
+                        (stream.get("tags") or {}).get("rotate"))
+        try:
+            if float(rotation or 0) % 180 == 90:
+                width, height = height, width
+        except (TypeError, ValueError):
+            pass
         rate = stream.get("avg_frame_rate") or stream.get("r_frame_rate")
         if rate and "/" in str(rate):
             num, den = str(rate).split("/", 1)

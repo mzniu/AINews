@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from services.viral_ref.settings import load_viral_ref_settings
+from services.viral_ref.style import VISION_FIELDS
 
 
 class AnalysisStopped(ValueError):
@@ -44,7 +45,7 @@ def _valid_progress(data: dict) -> bool:
                 or not 0 <= item["start"] <= item["end"] or not math.isfinite(item["end"])):
             return False
     descriptions = data.get("vision")
-    allowed = {"visual_type", "visual_intent", "content_description", "on_screen_text"}
+    allowed = {"visual_type", "visual_intent", "content_description", "on_screen_text", *VISION_FIELDS}
     if not isinstance(descriptions, dict) or not descriptions.keys() <= {str(i) for i in frames}:
         return False
     return all(isinstance(row, dict) and row.keys() <= allowed and all(isinstance(v, str) for v in row.values())

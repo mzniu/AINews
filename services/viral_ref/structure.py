@@ -52,7 +52,7 @@ def annotate(bp: dict) -> dict:
         else:
             beats.append({"role": role, "label": ROLES[role], "start": start, "end": end, "shots": 1})
     bp["structure"] = {
-        "estimated": str(bp.get("analyzer", "")).startswith("fixed_chunk"),
+        "estimated": str(bp.get("analyzer", "")).startswith(("fixed_chunk", "script")),
         "median_sec": round(median(lengths), 2) if lengths else 0,
         "beats": beats,
     }

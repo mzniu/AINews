@@ -28,6 +28,7 @@ from services.viral_ref.paths import (
 from services.viral_ref.settings import load_viral_ref_settings
 from services.viral_ref.share_card import attach_share_card
 from services.viral_ref.structure import ROLES, annotate, video_card
+from services.viral_ref.style import describe, summarize
 from src.utils.paths import path_relative_to_data, to_data_url_path
 
 _SESSION = uuid.uuid4().hex
@@ -135,6 +136,10 @@ def public_job_view(meta: dict[str, Any], *, include_blueprint: bool = False) ->
         view["blueprint"] = _load_blueprint(job_id) if job_id else None
         if view["blueprint"] and "structure" not in view["blueprint"]:
             annotate(view["blueprint"])
+        if view["blueprint"] and "style" not in view["blueprint"]:
+            view["blueprint"]["style"] = summarize(view["blueprint"], job_path(job_id))
+        if view["blueprint"]:
+            view["style_notes"] = describe(view["blueprint"]["style"])
         script_path = job_script_path(job_id) if job_id else None
         if script_path and script_path.is_file():
             view["script_text"] = script_path.read_text(encoding="utf-8")
@@ -359,6 +364,9 @@ def _progress(job_id: str, progress: str) -> dict:
 
 def _save_blueprint(job_id: str, bp: dict) -> None:
     annotate(bp)
+    if "style" not in bp:
+        bp["style"] = summarize(bp, job_path(job_id))
+    _write_json(job_path(job_id) / "style.json", bp["style"])
     (job_path(job_id) / "VIDEO.md").write_text(video_card(bp), encoding="utf-8")
     _write_json(job_blueprint_path(job_id), bp)
 

@@ -105,13 +105,16 @@ def _asr_chunks_from_result(result: Any) -> list[dict[str, Any]]:
 
 
 def _describe_one_frame(client: Any, profile: dict[str, Any], image_path: Path) -> dict[str, Any]:
+    from services.viral_ref.style import VISION_FIELDS
     from services.ingestion.image_score_vl import _encode_image_data_url, _load_json_payload
     from services.model_config.token_usage import complete_chat
 
     prompt = (
         "你在拆解短视频关键帧，供后续用自有文案和配图再创作。"
-        "不要复述水印账号名。只输出 JSON："
+        "不要复述水印账号名。判断主体景别和口播字幕（排除标题和水印），不确定用 unknown。只输出 JSON："
         '{"visual_type":"talking_head|screen|broll|text_card|other",'
+        '"framing":"close|medium|wide|screen","caption_position":"upper|middle|lower|none",'
+        '"caption_look":"plate|outline|plain",'
         '"visual_intent":"8-20字配图检索短语",'
         '"on_screen_text":"画面可见大字，无则空",'
         '"content_description":"客观描述主体与场景"}'
@@ -138,6 +141,7 @@ def _describe_one_frame(client: Any, profile: dict[str, Any], image_path: Path) 
     data = _load_json_payload(raw) or {}
     return {
         "visual_type": str(data.get("visual_type") or "unknown")[:32],
+        **{k: data[k] for k, choices in VISION_FIELDS.items() if data.get(k) in choices},
         "visual_intent": str(data.get("visual_intent") or "").strip()[:80],
         "on_screen_text": str(data.get("on_screen_text") or "").strip()[:80],
         "content_description": str(data.get("content_description") or "").strip()[:240],
