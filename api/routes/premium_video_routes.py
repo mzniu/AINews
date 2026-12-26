@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
 from services.premium_video import (
-    remake, remake_library, remake_media, remake_production, remake_release, remake_styles, remake_writing,
+    remake, remake_library, remake_media, remake_production, remake_release, remake_storyboard, remake_styles, remake_writing,
 )
 from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.cutaways import CutawayEdit, editor_rows, save_edit
@@ -332,6 +332,20 @@ def _library_errors():
         raise HTTPException(409, str(exc)) from exc
     except OSError as exc:
         raise HTTPException(409, "素材读写失败，请检查文件和磁盘空间") from exc
+
+
+@router.post("/{job_id}/remake/storyboard")
+def suggest_remake_visuals(job_id: str, payload: remake_storyboard.Request, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    with _library_errors():
+        return remake_storyboard.suggest(db, job, payload)
+
+
+@router.post("/{job_id}/remake/storyboard/apply", dependencies=[Depends(_reserve_edit)])
+def apply_remake_visuals(job_id: str, payload: remake_storyboard.Apply, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    with _library_errors():
+        return remake_storyboard.apply(db, job, payload)
 
 
 @router.post("/{job_id}/remake/library", dependencies=[Depends(_reserve_edit)])

@@ -90,7 +90,7 @@ def share(db, job, data: Share):
     return item
 
 
-def _words(text):
+def search_terms(text):
     words = set()
     for word in re.findall(r"[a-z0-9]+(?:\.[0-9]+)*|[\u3400-\u9fff]+", text.casefold()):
         if not word[0].isascii() and len(word) > 2:
@@ -102,13 +102,13 @@ def _words(text):
 
 def search(db, query: Query):
     """Rank only opted-in metadata, without opening or sending the media."""
-    needle, need = query.query.casefold(), _words(query.query)
+    needle, need = query.query.casefold(), search_terms(query.query)
     version = query.product_version.casefold()
     ranked = []
     for row in db.query(RemakeLibraryItem).order_by(RemakeLibraryItem.created_at.desc()).yield_per(100):
         item = _load_json(row.body_json)
         haystack = " ".join(item[k] for k in ("name", "tags", "product_version")).casefold()
-        keywords = need & _words(haystack)
+        keywords = need & search_terms(haystack)
         exact = bool(needle and needle in haystack)
         if needle and not exact and not keywords:
             continue
