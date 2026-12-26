@@ -111,17 +111,26 @@ def _suggest(reference: dict, start: float, duration: float, total: float) -> li
     return shots if any(s["kind"] != "base" for s in shots) else []
 
 
-def material_issue(job_id: str, pack: dict, shot: dict) -> str:
+def material_issue(job, pack: dict, shot: dict) -> str:
     if shot["kind"] == "missing":
         return shot["need"]
     if shot["kind"] == "image":
-        if not any(row.get("id") == shot["image_id"] for row in pack.get("images") or []):
+        from sqlalchemy import inspect
+        from services.premium_video.render_props import preferred_image_path, resolve_image_path
+
+        image = next((row for row in pack.get("images") or []
+                      if isinstance(row, dict) and row.get("id") == shot["image_id"]), None)
+        if not image:
             return "配图不在本作品资料中"
+        # Offline prop builders can attach library paths later. Attached drafts can check them now.
+        session = getattr(inspect(job, raiseerr=False), "session", None)
+        if session is not None and not resolve_image_path(session, shot["image_id"], preferred_image_path(image)):
+            return "配图文件丢失，请替换或重新上传"
     if shot["kind"] == "asset":
         asset = next((a for a in pack.get("cutaway_assets") or [] if a["id"] == shot["asset_id"]), None)
         if not asset:
             return "素材不在本作品中"
-        if not asset_path(job_id, asset).is_file():
+        if not asset_path(str(job.id), asset).is_file():
             return "素材文件丢失，请重新上传"
         if shot.get("trim_sec", 0) and (
             asset["kind"] != "video" or shot["trim_sec"] >= asset["duration_sec"]
@@ -151,13 +160,16 @@ def editor_rows(job) -> list[dict]:
         track = (pack.get("cutaways") or {}).get(key) or {}
         restricted = _restrictions(plan, line) if key and counts[key] == 1 else "口播编号缺失或重复"
         issues = []
+        shot_issues = []
+        changed = bool(track and track["line_key"] != _line_key(line))
         if track:
             if restricted:
                 issues.append(restricted + "，请恢复主画面")
-            if track["line_key"] != _line_key(line):
+            if changed:
                 issues.append("口播或来源已更改，请重新确认镜头")
             for index, shot in enumerate(track["shots"], 1):
-                issue = material_issue(str(job.id), pack, shot)
+                issue = material_issue(job, pack, shot)
+                shot_issues.append(issue)
                 if issue:
                     issues.append(f"镜头 {index} · {issue}")
         suggested = [] if restricted else _suggest(pack.get("reference") or {}, cursor, duration, total)
@@ -172,6 +184,7 @@ def editor_rows(job) -> list[dict]:
             "id": key, "version": _digest([line, track, restricted]),
             "restricted": restricted, "duration_sec": round(duration, 3), "estimated": not timing.get(key),
             "shots": track.get("shots", []), "issues": issues,
+            "shot_issues": shot_issues, "requires_confirmation": changed,
             "suggestion": suggested,
         })
         cursor += duration
@@ -194,7 +207,7 @@ def save_edit(job, edit: CutawayEdit) -> None:
     pack = _load_json(job.materials_json)
     for i, shot in enumerate(shots, 1):
         if shot["kind"] != "missing":
-            issue = material_issue(str(job.id), pack, shot)
+            issue = material_issue(job, pack, shot)
             if issue:
                 raise ValueError(f"镜头 {i} · {issue}")
     tracks = pack.setdefault("cutaways", {})

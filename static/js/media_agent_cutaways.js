@@ -9,7 +9,12 @@
         const copy = list => list.map(s => ({...s}));
         const initial = row.shots.length ? row.shots : [base()];
         let shots = copy(initial);
-        let active = Math.max(0, shots.findIndex(s => s.kind === 'missing'));
+        const broken = new Map();
+        shots.forEach((shot, i) => {
+            if (row.shot_issues[i] && shot.kind !== 'missing') broken.set(shot, row.shot_issues[i]);
+        });
+        const unresolved = s => s.kind === 'missing' || broken.has(s);
+        let active = Math.max(0, shots.findIndex(unresolved));
         let busy = false;
         let playing = false;
         let animation = 0;
@@ -96,8 +101,8 @@
         function timeline() {
             const ticks = ranges();
             el('.mc-timeline').innerHTML = shots.map((s, i) => `
-                <button type="button" data-shot="${i}" data-kind="${s.kind}" aria-pressed="${active === i}"
-                    style="flex-grow:${s.weight}"><b>${i + 1} · ${kind(s)}</b>
+                <button type="button" data-shot="${i}" data-kind="${unresolved(s) ? 'missing' : s.kind}" aria-pressed="${active === i}"
+                    style="flex-grow:${s.weight}"><b>${i + 1} · ${broken.has(s) ? '文件缺失' : kind(s)}</b>
                     <span>${seconds(ticks[i].end - ticks[i].start)}</span></button>`).join('');
             const tick = ticks[active];
             el('.mc-time').textContent = `镜头 ${active + 1}　${seconds(tick.start)} – ${seconds(tick.end)}`;
@@ -136,10 +141,14 @@
             const options = [['base', '主画面'], ['missing', '待补素材'],
                 ...assets.map(a => ['asset/' + a.id, (a.kind === 'video' ? '视频 · ' : '图片 · ') + a.name]),
                 ...images.map((img, i) => ['image/' + img.id, '资料 ' + (i + 1) + ' · ' + (img.description || img.source_title || img.title || '配图')])];
+            if (broken.has(shot) && !options.some(([value]) => value === origin(shot))) {
+                options.unshift([origin(shot), '文件缺失，请更换']);
+            }
             const selector = options.map(([value, name]) => `<option value="${esc(value)}" ${origin(shot) === value ? 'selected' : ''}>${esc(name)}</option>`).join('');
             const open = shots.filter(s => s.kind === 'missing').length;
-            const changed = row.issues.some(issue => issue.includes('重新确认'));
-            feedback(open ? `还有 ${open} 个镜头待补，可先保存。` : changed ? '口播或来源已更改，保存即确认。' : '只更换画面，保留配音和数字人。', Boolean(open || changed));
+            const changed = row.requires_confirmation;
+            const problem = broken.get(shot) || broken.get(shots.find(s => broken.has(s)));
+            feedback(problem || (open ? `还有 ${open} 个镜头待补，可先保存。` : changed ? '口播或来源已更改，保存即确认。' : '只更换画面，保留配音和数字人。'), Boolean(problem || open || changed));
             el('.mc-settings').innerHTML = `
                 <label>画面来源<select name="origin">${selector}</select></label>
                 <button type="button" class="ma-btn mc-upload" data-act="upload">上传图片或录屏</button>

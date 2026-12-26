@@ -50,6 +50,43 @@ def put(client, url, line, shots):
     return client.put(url + "/cutaways", json={"line_id": line["id"], "version": line["version"], "shots": shots})
 
 
+def test_library_preview_render_and_gap_checks_share_the_same_image(script, tmp_path):
+    from services.premium_video.render_props import attach_image_paths, build_narrated_cut_props
+    from src.db.models.ingestion import ArticleImage
+
+    client, factory, job_id, url = script
+    original, cleaned = tmp_path / "source.png", tmp_path / "clean.png"
+    original.write_bytes(b"original")
+    cleaned.write_bytes(picture())
+    with factory() as db:
+        job = db.get(PremiumVideoJob, job_id)
+        db.add(ArticleImage(id="pic", article_id=job.entry_article_id, original_url="https://example.com/s.png",
+                            local_path=str(original), download_status="ok"))
+        pack = json.loads(job.materials_json)
+        pack["images"] = [{"id": "pic", "clean": {"status": "cleaned", "cleaned_path": str(cleaned)}},
+                          {"id": "local", "local_path": str(cleaned)}]
+        jobs.update_materials(job, pack)
+        db.commit()
+    shots = [{"kind": "image", "image_id": key} for key in ("pic", "local")]
+    assert put(client, url, get_lines(client, url)[0], shots).status_code == 200
+    with factory() as db:
+        props = attach_image_paths(db, build_narrated_cut_props(db.get(PremiumVideoJob, job_id)))
+        assert [s["visual"]["path"] for s in props["clips"][0]["cutaways"]] == [str(cleaned)] * 2
+    for key in ("pic", "local"):
+        assert client.get(url + "/images/" + key).content == cleaned.read_bytes()
+    cleaned.unlink()
+    assert client.get(url + "/images/pic").content == original.read_bytes()
+    assert client.get(url + "/images/local").status_code == 404
+    first, second = get_lines(client, url)
+    assert len(first["issues"]) == 1 and "镜头 2" in first["issues"][0] and "丢失" in first["issues"][0]
+    with factory() as db:
+        job = db.get(PremiumVideoJob, job_id)
+        assert "镜头 2" in plan_readiness.render_block_reason(job, json.loads(job.plan_json))
+    assert put(client, url, second, shots).status_code == 400
+    assert put(client, url, first, shots[:1]).status_code == 200
+    assert not get_lines(client, url)[0]["issues"]
+
+
 def test_reloading_draft_does_not_resurrect_old_cut_but_finished_work_can_recover(script):
     client, factory, job_id, url = script
     durable = qa.cut_file(job_id)

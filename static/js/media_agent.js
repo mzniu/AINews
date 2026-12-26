@@ -321,15 +321,20 @@
         const shots = [];
         planLines().forEach((line, index) => {
             const visual = line && line.visual;
-            if (!visual || visual.type !== 'image' || !visual.image_id) return;
-            const meta = catalog[String(visual.image_id)] || {};
-            shots.push({
-                key: String(visual.image_id) + ':' + index,
-                lineIndex: index,
-                imageId: String(visual.image_id),
-                text: line.text || '',
-                description: meta.description || visual.reason || '',
-                watermark: meta.watermark === true,
+            const track = current.job.cutaway_editor?.[index]?.shots;
+            const frames = track?.length ? track : [{kind: 'base'}];
+            frames.forEach((shot, i) => {
+                const id = shot.kind === 'base' && visual?.type === 'image' ? visual.image_id : shot.image_id;
+                if (!id) return;
+                const meta = catalog[String(id)] || {};
+                shots.push({
+                    key: [index, i, id].join(':'),
+                    label: `第 ${index + 1} 句` + (track?.length ? ` · 镜头 ${i + 1}` : ''),
+                    imageId: String(id),
+                    text: line.text || '',
+                    description: meta.description || (shot.kind === 'base' && visual?.reason) || '',
+                    watermark: meta.watermark === true,
+                });
             });
         });
         return shots;
@@ -340,8 +345,8 @@
         const src = '/api/premium-videos/' + encodeURIComponent(jobId) + '/images/' + encodeURIComponent(shot.imageId);
         const mark = shot.watermark ? '<span class="ma-watermark">有水印</span>' : '';
         return `<figure class="ma-shot-preview">
-            <img src="${src}" alt="${escapeText(shot.description || ('第 ' + (shot.lineIndex + 1) + ' 句配图'))}">
-            <figcaption>${mark}<strong>第 ${shot.lineIndex + 1} 句</strong><p>${escapeText(shot.text || shot.description || '')}</p></figcaption>
+            <img src="${src}" alt="${escapeAttr(shot.description || shot.label + '配图')}">
+            <figcaption>${mark}<strong>${shot.label}</strong><p>${escapeText(shot.text || shot.description || '')}</p></figcaption>
         </figure>`;
     }
 
@@ -353,9 +358,9 @@
         const cards = shots.map((shot) => {
             const src = '/api/premium-videos/' + encodeURIComponent(current.job.id) + '/images/' + encodeURIComponent(shot.imageId);
             const on = shot.key === selected;
-            return `<button type="button" class="ma-shot${on ? ' is-selected' : ''}" data-key="${escapeText(shot.key)}" aria-pressed="${on ? 'true' : 'false'}">
+            return `<button type="button" class="ma-shot${on ? ' is-selected' : ''}" data-key="${escapeAttr(shot.key)}" aria-pressed="${on ? 'true' : 'false'}">
                 <img src="${src}" alt="">
-                <small>第 ${shot.lineIndex + 1} 句${shot.watermark ? ' · 有水印' : ''}</small>
+                <small>${shot.label}${shot.watermark ? ' · 有水印' : ''}</small>
             </button>`;
         }).join('');
         const active = shots.find((shot) => shot.key === selected) || shots[0];

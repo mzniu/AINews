@@ -501,14 +501,14 @@ def _referenced_image_ids(job: PremiumVideoJob) -> set[str]:
 
 @router.get("/{job_id}/images/{image_id}")
 def get_plan_image(job_id: str, image_id: str, db=Depends(get_db)):
-    from services.premium_video.render_props import _existing_media
-    from src.db.models.ingestion import ArticleImage
+    from services.premium_video.render_props import preferred_image_path, resolve_image_path
 
     job = db.get(PremiumVideoJob, job_id)
     if job is None or image_id not in _referenced_image_ids(job):
         raise HTTPException(status_code=404, detail="配图不存在")
-    row = db.get(ArticleImage, image_id)
-    path = _existing_media(str(getattr(row, "local_path", "") or ""))
+    image = next((row for row in _load(job.materials_json).get("images") or []
+                  if isinstance(row, dict) and str(row.get("id") or "") == image_id), {})
+    path = resolve_image_path(db, image_id, preferred_image_path(image))
     if not path:
         raise HTTPException(status_code=404, detail="配图文件不在了")
     suffix = Path(path).suffix.lower()

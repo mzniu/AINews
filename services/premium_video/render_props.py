@@ -30,6 +30,13 @@ def build_narrated_cut_props(job) -> dict:
     return _with_cutaways(job, _speech_props(job))
 
 
+def preferred_image_path(image: dict) -> str:
+    clean = image.get("clean")
+    if isinstance(clean, dict) and clean.get("status") == "cleaned" and clean.get("cleaned_path"):
+        return str(clean["cleaned_path"])
+    return str(image.get("local_path") or image.get("path") or "")
+
+
 def _speech_props(job) -> dict:
     plan = _load(getattr(job, "plan_json", None))
     timeline = _load(getattr(job, "timeline_json", None))
@@ -51,16 +58,13 @@ def _speech_props(job) -> dict:
             image = images.get(visual.get("image_id")) or {}
             clean = image.get("clean") if isinstance(image.get("clean"), dict) else {}
             status = clean.get("status")
-            if status == "cleaned" and clean.get("cleaned_path"):
-                visual["path"] = clean["cleaned_path"]
-            else:
-                visual["path"] = image.get("local_path") or image.get("path") or ""
-                if status in {"failed", "skipped"}:
-                    clean_notes.append({
-                        "image_id": image.get("id") or visual.get("image_id"),
-                        "status": status,
-                        "reason": clean.get("reason") or "",
-                    })
+            visual["path"] = preferred_image_path(image)
+            if status in {"failed", "skipped"}:
+                clean_notes.append({
+                    "image_id": image.get("id") or visual.get("image_id"),
+                    "status": status,
+                    "reason": clean.get("reason") or "",
+                })
         caption = str(line.get("text") or "")
         if visual.get("type") == "motion":
             from services.premium_video.motion_clip import motion_file
@@ -292,11 +296,10 @@ def _with_cutaways(job, props: dict) -> dict:
                     visual.update(source_frames=frames, trim_frames=min(frames - 1, round(shot.get("trim_sec", 0) * fps)))
             elif shot["kind"] == "image":
                 image = images[shot["image_id"]]
-                clean = image.get("clean") or {}
-                cleaned = clean.get("cleaned_path") if clean.get("status") == "cleaned" else ""
+                clean = image.get("clean") if isinstance(image.get("clean"), dict) else {}
                 visual = {"type": "image", "image_id": image["id"],
                           "source_label": image.get("source_title") or image.get("title") or "",
-                          "path": cleaned or image.get("local_path") or image.get("path") or ""}
+                          "path": preferred_image_path(image)}
                 if clean.get("status") in {"failed", "skipped"}:
                     props["clean_notes"].append({"image_id": image["id"], "status": clean["status"],
                                                  "reason": clean.get("reason") or ""})
@@ -401,30 +404,31 @@ def _existing_media(path: str) -> str:
     return ""
 
 
-def attach_image_paths(session, props: dict) -> dict:
-    """Materials omit local files. Fill them from the saved image when the file is still there."""
+def resolve_image_path(session, image_id: str, preferred: str) -> str:
+    """Use the same processed file in the editor and renderer, with the article as fallback."""
     from src.db.models.ingestion import ArticleImage
 
+    found = _existing_media(preferred)
+    if found or not image_id or session is None:
+        return found
+    row = session.get(ArticleImage, image_id)
+    return _existing_media(str(getattr(row, "local_path", "") or ""))
+
+
+def attach_image_paths(session, props: dict) -> dict:
+    """Materials omit local files. Fill them from the saved image when the file is still there."""
     needs_dimensions = props.get("composition") == "DigitalHumanNews"
     clips = [row for row in props.get("clips") or [] if isinstance(row, dict)]
     for clip in [*clips, *(shot for row in clips for shot in row.get("cutaways") or [])]:
         visual = clip.get("visual") if isinstance(clip, dict) else None
         if not isinstance(visual, dict) or visual.get("type") != "image":
             continue
-        current = _existing_media(str(visual.get("path") or ""))
-        if current:
-            visual["path"] = current
-            if needs_dimensions and not visual.get("source_width"):
-                dimensions = _image_dimensions(current)
-                if dimensions:
-                    visual["source_width"], visual["source_height"] = dimensions
-            continue
         image_id = str(visual.get("image_id") or "")
-        row = session.get(ArticleImage, image_id) if image_id else None
-        found = _existing_media(str(getattr(row, "local_path", "") or ""))
+        preferred = str(visual.get("path") or "")
+        found = resolve_image_path(session, image_id, preferred)
         if found:
             visual["path"] = found
-            if needs_dimensions:
+            if needs_dimensions and (not visual.get("source_width") or found != preferred):
                 dimensions = _image_dimensions(found)
                 if dimensions:
                     visual["source_width"], visual["source_height"] = dimensions

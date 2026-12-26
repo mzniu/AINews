@@ -171,3 +171,36 @@ def test_edit_review_upload_reorder_and_reset_from_phone_and_desktop(studio, scr
     dialog.get_by_role("button", name="保存镜头").click()
     dialog.wait_for(state="hidden")
     assert not get_lines(client, url)[0]["shots"]
+
+
+def test_board_shows_used_library_shots_and_reopens_missing_file_at_its_slot(studio, script, tmp_path):
+    page, address = studio
+    _, factory, job_id, _ = script
+    shot = tmp_path / "chart.png"
+    shot.write_bytes(picture())
+    with factory() as db:
+        job = db.get(PremiumVideoJob, job_id)
+        pack = json.loads(job.materials_json)
+        pack["images"] = [{"id": "chart", "local_path": str(shot), "description": '「季度」图 "一"'}]
+        job.materials_json = json.dumps(pack)
+        db.commit()
+    page.goto(address)
+    page.locator('[data-cutaway="0"]').first.click()
+    dialog = page.get_by_role("dialog", name="编辑镜头")
+    dialog.get_by_role("button", name="采用建议").click()
+    dialog.locator("select").select_option("image/chart")
+    assert dialog.locator("img").evaluate("el => el.decode().then(() => el.naturalWidth)") == 90
+    dialog.get_by_role("button", name="保存镜头").click()
+    dialog.wait_for(state="hidden")
+    assert page.locator('.ma-shot img[src$="/images/chart"]').count() == 1
+    assert "镜头 2" in page.locator(".ma-shot-preview").text_content()
+    shot.unlink()
+    page.reload()
+    page.locator("[data-gap]").click()
+    assert dialog.locator('[data-shot="1"]').get_attribute("aria-pressed") == "true"
+    assert "丢失" in dialog.locator(".mc-feedback").inner_text()
+    dialog.locator("select").select_option("base")
+    assert "丢失" not in dialog.locator(".mc-feedback").inner_text()
+    dialog.get_by_role("button", name="保存镜头").click()
+    dialog.wait_for(state="hidden")
+    assert not page.locator("[data-gap]").count()
