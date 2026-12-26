@@ -206,17 +206,12 @@ def test_board_shows_used_library_shots_and_reopens_missing_file_at_its_slot(stu
     assert not page.locator("[data-gap]").count()
 
 
-def test_opening_shots_waits_for_edited_script_and_preserves_rejected_text(studio, script, monkeypatch):
+@pytest.fixture
+def editable_script(monkeypatch):
+    """Exercise real draft invalidation without requiring a complete news package."""
     from services.premium_video import jobs
 
-    page, address = studio
-    page.goto(address)
-    field = page.locator("#line-0")
-    entry = page.locator('[data-cutaway="0"]').first
-    dialog = page.get_by_role("dialog", name="编辑镜头")
-
-    def delayed_save(db, job, lines, *_args):
-        time.sleep(.2)
+    def save(db, job, lines, *_args):
         if not lines[0]["text"].strip():
             return ["请写口播"]
         plan = json.loads(job.plan_json)
@@ -224,7 +219,17 @@ def test_opening_shots_waits_for_edited_script_and_preserves_rejected_text(studi
         jobs.update_plan(job, plan)
         return []
 
-    monkeypatch.setattr(jobs, "save_plan", delayed_save)
+    monkeypatch.setattr(jobs, "save_plan", save)
+    return save
+
+
+def test_opening_shots_waits_for_edited_script_and_preserves_rejected_text(studio, editable_script):
+    page, address = studio
+    page.goto(address)
+    field = page.locator("#line-0")
+    entry = page.locator('[data-cutaway="0"]').first
+    dialog = page.get_by_role("dialog", name="编辑镜头")
+
     field.fill("全新的开场词")
     entry.click()
     dialog.wait_for()
@@ -241,3 +246,77 @@ def test_opening_shots_waits_for_edited_script_and_preserves_rejected_text(studi
     entry.click()
     dialog.wait_for()
     assert dialog.locator(".mc-script").inner_text() == "重新填写开场词"
+
+
+def test_rapid_script_edits_survive_the_previous_save_and_open_the_right_shot(studio, script, editable_script, monkeypatch):
+    from services.premium_video import jobs
+
+    page, address = studio
+    client, _, _, url = script
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_first_save(db, job, lines, *_args):
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+        return editable_script(db, job, lines)
+
+    monkeypatch.setattr(jobs, "save_plan", slow_first_save)
+    page.goto(address)
+    page.locator("#line-0").fill("首句已经更新")
+    try:
+        page.locator("#line-1").fill("下一句也更新了")
+        assert started.wait(3)
+        page.locator('[data-cutaway="1"]').first.click()
+    finally:
+        release.set()
+    dialog = page.get_by_role("dialog", name="编辑镜头")
+    dialog.wait_for()
+    assert dialog.locator(".mc-script").inner_text() == "下一句也更新了"
+    saved = json.loads(client.get(url).json()["job"]["plan_json"])
+    assert [line["text"] for line in saved["lines"]] == ["首句已经更新", "下一句也更新了"]
+
+
+def test_refresh_during_typing_keeps_focus_and_the_next_unsaved_sentence(studio, editable_script):
+    page, address = studio
+    page.goto(address)
+    page.locator("#line-0").fill("更新第一句")
+    held = []
+    page.route("**/api/ingestion/render-templates", lambda route: held.append(route), times=1)
+    with page.expect_request("**/api/ingestion/render-templates"):
+        page.locator("#line-1").focus()
+    second = page.locator("#line-1")
+    second.fill("还没打完")
+    with page.expect_response("**/api/digital-human/profiles"):
+        held[0].continue_()
+    page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    assert second.input_value() == "还没打完"
+    assert second.evaluate("el => document.activeElement === el")
+    second.fill("下一句打完了")
+    page.locator('[data-cutaway="1"]').first.click()
+    assert page.locator("dialog .mc-script").inner_text() == "下一句打完了"
+
+
+def test_late_script_save_does_not_reopen_a_work_after_switching(studio, script, editable_script):
+    page, address = studio
+    client, factory, job_id, url = script
+    with factory() as db:
+        article = db.get(PremiumVideoJob, job_id).entry_article_id
+    other = client.post("/api/premium-videos", json={
+        "article_id": article, "production_mode": "digital_human_news",
+    }).json()["job_id"]
+    page.goto(address)
+    page.locator("#line-0").fill("切换作品前的最后一次输入")
+    saves, loads = [], []
+    page.route("**/plan", lambda route: saves.append(route), times=1)
+    page.route("**/premium-videos/" + other, lambda route: loads.append(route), times=1)
+    with page.expect_request("**/premium-videos/" + other):
+        page.locator(f'.work-link[data-id="{other}"]').click()
+    with page.expect_response("**/plan"):
+        saves[0].continue_()
+    loads[0].continue_()
+    page.locator(f'.work-link.is-active[data-id="{other}"]').wait_for()
+    assert page.evaluate("sessionStorage.getItem('ainews-media-agent-work')") == other
+    saved = json.loads(client.get(url).json()["job"]["plan_json"])
+    assert saved["lines"][0]["text"] == "切换作品前的最后一次输入"

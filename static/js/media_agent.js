@@ -12,6 +12,7 @@
     let pendingDelete = '';
     let pendingHostDelete = '';
     let listToken = 0;
+    let workToken = 0;
 
     function escapeText(value) {
         return String(value || '').replace(/[&<>]/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch]));
@@ -704,10 +705,11 @@
         await loadList();
     }
 
-    async function openWork(id, {watchActivity: shouldWatchActivity = true} = {}) {
+    async function openWork(id, {watchActivity: shouldWatchActivity = true, canApply = () => true} = {}) {
+        const token = ++workToken;
         remember(id);
         const data = await api('/api/premium-videos/' + encodeURIComponent(id));
-        current = {
+        const work = {
             id: data.job.id,
             job: data.job,
             agree_enabled: data.agree_enabled,
@@ -723,29 +725,32 @@
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({llm: false}),
                 });
-                if (copied.plan_json) current.job.plan_json = copied.plan_json;
-                if (copied.publish_copy) current.job.publish_copy = copied.publish_copy;
+                if (copied.plan_json) work.job.plan_json = copied.plan_json;
+                if (copied.publish_copy) work.job.publish_copy = copied.publish_copy;
             } catch (error) {
                 /* keep client-side build from plan */
             }
         }
         try {
             const plan = JSON.parse(data.job.plan_json || '{}');
-            current.templateId = plan.template_id || 'flash_news_portrait';
+            work.templateId = plan.template_id || 'flash_news_portrait';
             const listed = await api('/api/ingestion/render-templates');
-            current.templates = listed.templates || [];
+            work.templates = listed.templates || [];
         } catch (error) {
-            current.templateId = 'flash_news_portrait';
+            work.templateId = 'flash_news_portrait';
         }
         try {
             const hosts = await api('/api/digital-human/profiles');
-            current.hosts = hosts.profiles || [];
+            work.hosts = hosts.profiles || [];
         } catch (error) {
-            current.hosts = current.profiles || [];
+            work.hosts = work.profiles || [];
         }
+        if (token !== workToken || !canApply()) return false;
+        current = work;
         paint();
         loadList();
         if (shouldWatchActivity) startActivityWatch(id);
+        return true;
     }
 
     function starterHost() {
@@ -1000,8 +1005,22 @@
                 }
             };
         });
-        packageHost.querySelectorAll('textarea').forEach((field) => {
-            field.addEventListener('change', () => { lineSave = saveLines(field); });
+        // Each request saves the whole script. Skip superseded snapshots and never
+        // repaint over a sentence the user has started editing during a request.
+        let scriptRevision = 0;
+        packageHost.querySelectorAll('textarea[data-index]').forEach((field) => {
+            let dirty = false;
+            field.addEventListener('input', () => {
+                dirty = true;
+                scriptRevision++;
+            });
+            field.addEventListener('blur', () => {
+                if (!dirty) return;
+                dirty = false;
+                const revision = scriptRevision;
+                const canApply = () => current?.job === job && revision === scriptRevision && field.isConnected;
+                lineSave = Promise.resolve(lineSave).then(() => canApply() && saveLines(field, canApply));
+            });
         });
         bindPublishCopyActions();
         bindContentStudioActions();
@@ -1046,7 +1065,7 @@
         await openWork(current.id);
     }
 
-    async function saveLines(field) {
+    async function saveLines(field, canApply) {
         const work = current;
         const lines = planLines().map((line, index) => {
             const editor = document.getElementById('line-' + index);
@@ -1054,16 +1073,15 @@
         });
         const profile = document.getElementById('profile');
         try {
-            await api('/api/premium-videos/' + encodeURIComponent(current.id) + '/plan', {
+            await api('/api/premium-videos/' + encodeURIComponent(work.id) + '/plan', {
                 method: 'PUT',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({profile_id: profile ? profile.value : '', lines: lines, template_id: templateValue()}),
             });
-            if (current !== work) return false;
-            await openWork(work.id);
-            return true;
+            if (!canApply() || sessionStorage.getItem(WORK_KEY) !== work.id) return false;
+            return await openWork(work.id, {canApply});
         } catch (error) {
-            if (current !== work) return false;
+            if (!canApply()) return false;
             const slot = document.getElementById('line-error-' + field.dataset.index);
             if (slot) slot.textContent = error.detail || error.message;
             return false;
