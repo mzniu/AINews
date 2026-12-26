@@ -113,3 +113,27 @@ def test_word_highlight_stays_in_view_with_long_neighboring_tokens(stage):
         const plate = el.parentElement, style = getComputedStyle(plate);
         return plate.scrollWidth <= plate.clientWidth && plate.offsetHeight <= 2 * parseFloat(style.lineHeight) + 30;
     }""")
+
+
+def test_styled_card_keeps_narration_and_balances_short_final_title_line(stage):
+    title = "一句口播，如何切换多个镜头？"
+    line = "说到一半也可以换画面，口播字幕要跟着声音走。"
+    props = {"captions": "sentence", "title": title, "clips": [{
+        "start": 0, "duration": 4, "text": line, "caption": "操作演示",
+        "visual": {"type": "card", "text": "操作演示"},
+    }]}
+    def paint():
+        stage.evaluate("props => show(20, 'sentence', props)", props)
+        return stage.locator("[data-video-caption]").text_content().replace("\n", "")
+
+    assert paint() == "操作演示"  # the default template's legacy summary
+    props["videoStyle"] = STYLE
+    assert paint() == line
+    widths = stage.get_by_text(title, exact=True).evaluate("""el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return [...range.getClientRects()].map(rect => rect.width);
+    }""")
+    assert len(widths) == 2 and min(widths) >= max(widths) * .6, widths
+    props["clips"][0]["caption"] = "手动填写的字幕"
+    assert paint() == "手动填写的字幕"

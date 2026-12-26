@@ -68,7 +68,7 @@ def test_custom_project_cannot_silently_ignore_a_style(tmp_path, monkeypatch):
 def test_sync_upgrades_stock_cutaway_projects(tmp_path, digital):
     folder = tmp_path / "src/compositions"
     folder.mkdir(parents=True)
-    (folder / "NarratedCut.tsx").write_text("// effect-library:6\n", "utf-8")
+    (folder / "NarratedCut.tsx").write_text("// effect-library:7\n", "utf-8")
     if digital:
         remotion_workspace.sync_digital_human_news_sources(tmp_path)
     else:

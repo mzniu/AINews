@@ -1,4 +1,4 @@
-// effect-library:7
+// effect-library:8
 import React from 'react';
 import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig} from 'remotion';
 import {ANIM_TYPES, computeImageMotion, pickAnimType, type AnimType} from '../lib/classicMotion';
@@ -66,12 +66,15 @@ export type NarratedCutProps = {
 
 const TRANSITION_SEC = 0.42;
 
-const captionFor = (clip: Clip): string => {
+const captionFor = (clip: Clip, styled: boolean): string => {
+  if (clip.visual?.type === 'card') {
+    const card = [clip.visual.text, clip.visual.value].filter(Boolean).join(' ');
+    // Legacy card captions mirror the graphic. Keep explicit captions intact.
+    if (styled && clip.text && (!clip.caption || clip.caption === card)) return clip.text;
+    return clip.caption || card;
+  }
   if (clip.caption) {
     return clip.caption;
-  }
-  if (clip.visual?.type === 'card') {
-    return [clip.visual.text, clip.visual.value].filter(Boolean).join(' ');
   }
   return clip.text || '';
 };
@@ -602,7 +605,7 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
     return picture;
   };
 
-  const shownCaption = captions === 'off' ? '' : clip ? captionFor(clip) : '';
+  const shownCaption = captions === 'off' ? '' : clip ? captionFor(clip, Boolean(videoStyle)) : '';
   const captionWidth = width * .84 - 44;
   const page = useCaptionPage(videoStyle ? shownCaption : '', local / (clip?.duration || 1), captionWidth,
     Math.min(height * .035, Math.max(summarySize, width * (videoStyle?.caption === 'large' ? .059 : .047))));
@@ -633,6 +636,7 @@ const frameFor = (item: Clip, index: number, at: number, boxW = slotW, boxH = sl
           textShadow: '0 2px 8px rgba(0,0,0,0.45)',
           ...(palette ? {
             color: palette.ink, textShadow: 'none', top: '4%', left: '5%', right: '5%',
+            textWrap: 'balance',
             fontSize: Math.min(width * .071, height * .041, width * 2.45 / Math.max(1, Array.from(title).length)),
             borderLeft: `10px solid ${palette.accent}`, paddingLeft: 26, overflowWrap: 'anywhere',
           } : {}),
