@@ -243,6 +243,26 @@ def new_remake(payload: remake.CreateRemake, db=Depends(get_db)):
     return {"job_id": job.id, "production_mode": REMAKE_MODE}
 
 
+@router.put("/{job_id}/remake", dependencies=[Depends(_reserve_edit)])
+def put_remake(job_id: str, payload: remake.Edit, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    try:
+        remake.save(db, job, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return remake.state(job)
+
+
+@router.post("/{job_id}/remake/undo", dependencies=[Depends(_reserve_edit)])
+def undo_remake(job_id: str, payload: remake.Version, db=Depends(get_db)):
+    job = _remake_job(db, job_id, edit=True)
+    try:
+        remake.rollback(db, job, payload.version)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return remake.state(job)
+
+
 @router.get("/{job_id}/remake/source")
 def remake_source(job_id: str, db=Depends(get_db)):
     job = _remake_job(db, job_id)

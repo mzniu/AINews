@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from services.premium_video.cutaway_assets import asset_path
-from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE
+from services.premium_video.plan import DIGITAL_HUMAN_NEWS_MODE, REMAKE_MODE
 from services.viral_ref.structure import VISUALS
 
 DIGITAL_PLAYBACK_RATE = 1.15
@@ -58,6 +58,8 @@ def _line_key(line: dict) -> str:
 
 
 def _restrictions(plan: dict, line: dict) -> str:
+    if plan.get("production_mode") == REMAKE_MODE:
+        return ""
     digital = plan.get("production_mode") == DIGITAL_HUMAN_NEWS_MODE
     if line.get("evidence_asset_id") or (digital and line.get("chapter") == "evidence"):
         return "证据句保留已核实的原配图"

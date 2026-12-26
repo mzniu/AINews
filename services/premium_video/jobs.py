@@ -129,6 +129,8 @@ def narration_input_signature(plan: dict) -> str:
     }
     from services.premium_video.channels_plan import channels_target
 
+    if plan.get("production_mode") == REMAKE_MODE:
+        payload["profile_id"] = plan.get("voice_key") or payload["profile_id"]
     payload["channels_rate"] = bool(channels_target(plan))
     return _stable_signature(payload)
 
