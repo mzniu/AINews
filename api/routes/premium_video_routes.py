@@ -430,6 +430,7 @@ def put_video_style(job_id: str, payload: VideoStyle, db=Depends(get_db)):
     job = db.get(PremiumVideoJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="作品不存在")
+    _article_only(job)
     if job.status not in {"active", "ready", "qa_failed"}:
         raise HTTPException(status_code=409, detail="该作品不可修改")
     pack = _load(job.materials_json)

@@ -17,6 +17,19 @@ def save(client, url, draft, expected=200):
     return result.json()
 
 
+def test_remake_style_shares_draft_version_and_undo(studio):
+    client, _, _ = studio
+    url = create(studio)
+    old = edit(client, url)
+    style = {"preset": "paper", "caption": "large", "transition": "soft"}
+    result = save(client, url, {**old, "video_style": style})
+    assert read(client, url)[2]["video_style"] == style
+    assert client.put(url + "/video-style", json={"preset": "signal"}).status_code == 409
+    save(client, url, old, 409)
+    assert client.post(url + "/remake/undo", json={"version": result["version"]}).status_code == 200
+    assert edit(client, url)["video_style"] == old["video_style"]
+
+
 def test_preserve_independent_locks_and_reject_stale_writers(studio):
     client, _, _ = studio
     url = create(studio, profile_id="host", rights=RIGHTS)

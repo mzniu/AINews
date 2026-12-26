@@ -13,6 +13,7 @@ from services.premium_video.cutaways import Insert, MAX_SHOTS, edit_version, mat
 from services.premium_video.jobs import _load_json, touch, update_plan, update_materials
 from services.premium_video.plan import REMAKE_MODE, extract_numbers, string_has_forbidden_path
 from services.premium_video.profiles import is_voice_only
+from services.premium_video.reference import VideoStyle, effective_style
 from services.viral_ref import jobs as viral
 from services.viral_ref.paths import job_video_path
 from services.viral_ref.structure import ROLES, VISUALS
@@ -205,6 +206,7 @@ class Part(Input):
 
 
 class Edit(Version):
+    video_style: VideoStyle = Field(default_factory=VideoStyle)
     title: str = Field(min_length=1, max_length=160)
     profile_id: str = Field(default="", max_length=32)
     target_sec: int = Field(ge=1, le=1800)
@@ -220,6 +222,7 @@ def draft(plan, pack) -> Edit:
                           source_note=line.get("source_note", ""), shot_ids=line["shot_ids"],
                           locks=line["locks"], shots=track["shots"] if track else [Shot(kind="base")]))
     return Edit(version=pack["remake_version"], title=plan["title"], target_sec=plan["target_sec"],
+                video_style=effective_style(pack),
                 strict_duration=plan.get("strict_duration", False),
                 profile_id=plan.get("profile_id") or "", lines=parts)
 
@@ -285,7 +288,7 @@ def save(db, job, data: Edit, *, undo=False):
     else:
         history.append(previous.model_dump())
         del history[:-12]
-    pack.update(cutaways=tracks, remake_version=data.version + 1,
+    pack.update(cutaways=tracks, remake_version=data.version + 1, video_style=data.video_style.model_dump(),
                 skipped_shot_ids=[s["id"] for s in snap["shots"] if s["id"] not in used])
     plan.update(lines=lines, title=data.title, target_sec=data.target_sec, strict_duration=data.strict_duration,
                 profile_id=data.profile_id or None, voice_key=voice_key(profile))
