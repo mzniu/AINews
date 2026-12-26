@@ -963,13 +963,18 @@
         if (template) {
             template.addEventListener('change', () => saveTemplate(template.value));
         }
+        // Blurring a script field starts a save before the shot button receives its click.
+        let lineSave;
         packageHost.querySelectorAll('[data-cutaway]').forEach((button) => {
-            button.onclick = () => {
-                const job = current.job;
+            button.onclick = async () => {
                 const index = Number(button.dataset.cutaway);
-                const row = job.cutaway_editor[index];
+                if (lineSave && !(await lineSave)) return;
+                if (current?.id !== job.id || document.querySelector('dialog.ma-cut[open]')) return;
+                const saved = current.job;
+                const row = saved.cutaway_editor?.[index];
+                if (!row || row.id !== job.cutaway_editor[index].id) return;
                 window.openCutawayEditor({
-                    job, index, row, line: planLines()[index], pack: materialPack(job), api, escapeAttr,
+                    job: saved, index, row, line: planLines()[index], pack: materialPack(saved), api, escapeAttr,
                     hasAudio: timelineLines().some(t => t.id === row.id && t.audio_path),
                     refreshed: async () => {
                         if (current?.id !== job.id) return;
@@ -996,7 +1001,7 @@
             };
         });
         packageHost.querySelectorAll('textarea').forEach((field) => {
-            field.addEventListener('change', () => saveLines(field));
+            field.addEventListener('change', () => { lineSave = saveLines(field); });
         });
         bindPublishCopyActions();
         bindContentStudioActions();
@@ -1042,6 +1047,7 @@
     }
 
     async function saveLines(field) {
+        const work = current;
         const lines = planLines().map((line, index) => {
             const editor = document.getElementById('line-' + index);
             return Object.assign({}, line, {text: editor ? editor.value : line.text});
@@ -1053,10 +1059,14 @@
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({profile_id: profile ? profile.value : '', lines: lines, template_id: templateValue()}),
             });
-            await openWork(current.id);
+            if (current !== work) return false;
+            await openWork(work.id);
+            return true;
         } catch (error) {
+            if (current !== work) return false;
             const slot = document.getElementById('line-error-' + field.dataset.index);
             if (slot) slot.textContent = error.detail || error.message;
+            return false;
         }
     }
 

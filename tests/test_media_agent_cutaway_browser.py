@@ -204,3 +204,40 @@ def test_board_shows_used_library_shots_and_reopens_missing_file_at_its_slot(stu
     dialog.get_by_role("button", name="保存镜头").click()
     dialog.wait_for(state="hidden")
     assert not page.locator("[data-gap]").count()
+
+
+def test_opening_shots_waits_for_edited_script_and_preserves_rejected_text(studio, script, monkeypatch):
+    from services.premium_video import jobs
+
+    page, address = studio
+    page.goto(address)
+    field = page.locator("#line-0")
+    entry = page.locator('[data-cutaway="0"]').first
+    dialog = page.get_by_role("dialog", name="编辑镜头")
+
+    def delayed_save(db, job, lines, *_args):
+        time.sleep(.2)
+        if not lines[0]["text"].strip():
+            return ["请写口播"]
+        plan = json.loads(job.plan_json)
+        plan["lines"] = lines
+        jobs.update_plan(job, plan)
+        return []
+
+    monkeypatch.setattr(jobs, "save_plan", delayed_save)
+    field.fill("全新的开场词")
+    entry.click()
+    dialog.wait_for()
+    assert dialog.locator(".mc-script").inner_text() == "全新的开场词"
+    assert "预计" in dialog.locator("header").inner_text()
+    dialog.get_by_role("button", name="取消").click()
+    field.fill("")
+    entry.click()
+    page.locator("#line-error-0").filter(has_text="请写口播").wait_for()
+    assert not dialog.is_visible() and field.input_value() == ""
+    entry.click()
+    assert not dialog.is_visible()
+    field.fill("重新填写开场词")
+    entry.click()
+    dialog.wait_for()
+    assert dialog.locator(".mc-script").inner_text() == "重新填写开场词"
