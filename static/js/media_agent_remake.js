@@ -331,7 +331,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
     function paint() {
         stopMedia();
         const style = edit.video_style;
-        $('#rm-toolbar').innerHTML = readOnly ? '' :
+        $('#rm-toolbar').innerHTML = readOnly ? btn('duplicate', '另存一版') :
             btn('write', '按我的风格改稿') +
             btn('undo', '撤销保存', 'id="rm-undo"') + btn('save', '保存草稿', 'id="rm-save"') +
             btn('narrate', '配音试听') + btn('preview', '生成样片', 'class="rm-primary"') +
@@ -347,6 +347,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             <details id="rm-settings" ${!edit.profile_id && !readOnly ? 'open' : ''}>
                 <summary>主播与样式 · ${esc(hosts.find(h => h.id === edit.profile_id)?.name || '选择主播')}</summary>
                 <div class="rm-stack">${hostControls(edit.profile_id)}
+                ${readOnly ? '' : btn('duplicate', '另存一版')}
                 <div class="rm-row"><label>目标<input id="rm-target" type="number" min="1" max="1800" value="${edit.target_sec}" ${disabled(readOnly)}>秒</label>
                 <label><input type="checkbox" id="rm-strict" ${checked(edit.strict_duration)} ${disabled(readOnly)}>严格时长</label>
                 <label>样式<select data-style="preset" ${disabled(readOnly)}>${options({classic:'经典',signal:'蓝调科技',paper:'浅色专栏',ember:'暖色聚焦'}, style.preset)}</select></label>
@@ -727,6 +728,14 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             $('#rm-source').currentTime = Number(data.time);
         }
         if (action === 'shot') return selectPart(part, Number(data.index));
+        if (action === 'duplicate') return confirmAction('另存一版',
+            (dirty ? '会先保存当前修改。' : '') + '复制分镜、锁定项、当前使用的素材和有效的配音与口型。副本沿用本稿使用范围，须重新确认样片。原版成片和发布记录会保留。',
+            '创建独立副本', () => run(async () => {
+                stopMedia();
+                await save();
+                const result = await send(endpoint + '/remake/duplicate', {version: state.version});
+                await openWork(result.job_id);
+            }, '复制当前分镜与素材…'));
         if (readOnly) return;
         if (action === 'save') return run(save, '保存中…');
         if (action === 'write') return write();

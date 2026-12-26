@@ -171,6 +171,12 @@ def test_preview_and_explicit_export(browser, production):
     page.get_by_text("成片已通过质检", exact=True).wait_for()
     assert calls[-2:] == ["lips", "render"]
     assert read(client, url)[0]["status"] == "ready"
+    click(page, "另存一版")
+    click(page, "创建独立副本")
+    page.get_by_text("已保存 · 第 1 版", exact=True).wait_for()
+    assert url.split("/")[-1] not in page.url and page.locator("#rm-text").is_editable()
+    assert page.locator("#rm-export").is_disabled()
+    assert read(client, url)[0]["status"] == "ready"
 
 
 def test_personal_rewrite_is_reviewable_and_optional(browser, writer, studio):

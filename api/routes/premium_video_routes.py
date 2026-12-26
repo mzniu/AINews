@@ -243,6 +243,19 @@ def new_remake(payload: remake.CreateRemake, db=Depends(get_db)):
     return {"job_id": job.id, "production_mode": REMAKE_MODE}
 
 
+@router.post("/{job_id}/remake/duplicate", dependencies=[Depends(_reserve_edit)])
+def duplicate_remake(job_id: str, payload: remake.Version, db=Depends(get_db)):
+    from services.premium_video.remake_versions import duplicate
+
+    job = _remake_job(db, job_id)
+    try:
+        return {"job_id": duplicate(db, job, payload.version)}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(409, "复制素材失败，请检查磁盘空间和文件权限") from exc
+
+
 @router.put("/{job_id}/remake", dependencies=[Depends(_reserve_edit)])
 def put_remake(job_id: str, payload: remake.Edit, db=Depends(get_db)):
     job = _remake_job(db, job_id, edit=True)
