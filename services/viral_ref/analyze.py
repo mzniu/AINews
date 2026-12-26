@@ -158,10 +158,15 @@ def build_blueprint(video_path: Path) -> dict[str, Any]:
         raise ValueError(str(exc)) from exc
 
     duration = float(meta.get("duration_sec") or 0)
+    limit = float(load_viral_ref_settings()["upload"].get("max_duration_sec", 600))
+    if not duration or not meta.get("width"):
+        raise ValueError("未找到可播放的视频轨道")
+    if duration > limit:
+        raise ValueError(f"参考片超过 {limit:g} 秒，请先截取需要拆解的部分")
     fps = float(meta.get("fps") or 30.0)
     analyzer = "motion_diff_v1"
     notes = [
-        "手动上传源片；分镜默认按帧差突变检测（变化量抽帧）。",
+        "按画面变化检测切点，分镜作用可人工修订。",
         "role 为启发式标签（hook/body/cta），可在 UI 中编辑。",
     ]
 

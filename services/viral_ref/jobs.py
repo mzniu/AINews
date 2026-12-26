@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import threading
+from functools import wraps
 import re
 import shutil
 import uuid
@@ -22,7 +25,21 @@ from services.viral_ref.paths import (
 )
 from services.viral_ref.settings import load_viral_ref_settings
 from services.viral_ref.share_card import attach_share_card
+from services.viral_ref.structure import ROLES, annotate, video_card
 from src.utils.paths import path_relative_to_data, to_data_url_path
+
+_SESSION = uuid.uuid4().hex
+_lock = threading.RLock()
+_worker = threading.Semaphore(1)
+
+
+def _serialized(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        with _lock:
+            return fn(*args, **kwargs)
+    return wrapped
+
 
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
@@ -43,12 +60,18 @@ def _read_json(path: Path) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    if data.get("status") == "analyzing" and data.get("worker") not in (None, _SESSION):
+        data.update(status="failed", error="上次拆解中断，请重新拆解", progress="")
+    return data
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
 
 
 def valid_job_id(job_id: str) -> bool:
@@ -93,10 +116,14 @@ def public_job_view(meta: dict[str, Any], *, include_blueprint: bool = False) ->
         "segment_count": meta.get("segment_count"),
         "video_url": to_data_url_path(video_rel) if video_rel else None,
         "error": meta.get("error"),
+        "progress": meta.get("progress"),
+        "size_bytes": meta.get("size_bytes"),
     }
     if include_blueprint:
         job_id = str(meta.get("id") or "")
         view["blueprint"] = _load_blueprint(job_id) if job_id else None
+        if view["blueprint"] and "structure" not in view["blueprint"]:
+            annotate(view["blueprint"])
         script_path = job_script_path(job_id) if job_id else None
         if script_path and script_path.is_file():
             view["script_text"] = script_path.read_text(encoding="utf-8")
@@ -128,12 +155,58 @@ def get_job(job_id: str) -> dict[str, Any] | None:
     return public_job_view(meta, include_blueprint=True)
 
 
+def _videos():
+    for path in viral_ref_root().glob("*/job.json"):
+        meta = _read_json(path)
+        if valid_job_id(meta.get("id")) and _source_kind(meta) == "video":
+            yield meta
+
+
+def radar_references() -> dict[str, str]:
+    return {key: meta["id"] for meta in _videos() for key in meta.get("radar_keys", [])}
+
+
+@_serialized
+def import_reference(path: Path, *, title: str, radar_key: str) -> dict:
+    limit, _ = _upload_limits()
+    if path.stat().st_size > limit:
+        raise ValueError(f"参考视频超过 {limit // 1048576} MB，请先截取片段")
+    with path.open("rb") as stream:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    for meta in _videos():
+        if meta.get("sha256") == digest.hexdigest() and job_video_path(meta["id"]).is_file():
+            if radar_key not in meta.setdefault("radar_keys", []):
+                meta["radar_keys"].append(radar_key)
+                _write_json(job_meta_path(meta["id"]), meta)
+            return public_job_view(meta)
+    job_id = uuid.uuid4().hex
+    root = ensure_job_dir(job_id)
+    target = job_video_path(job_id)
+    try:
+        shutil.copyfile(path, target)
+        meta = {
+            "id": job_id, "title": title[:120] or "视频号参考片", "source_kind": "video",
+            "source_platform": "channels", "status": "uploaded", "original_filename": "视频号下载.mp4",
+            "created_at": _utc_now(), "video_rel_path": path_relative_to_data(target),
+            "radar_keys": [radar_key], "sha256": digest.hexdigest(), "size_bytes": target.stat().st_size,
+        }
+        _write_json(job_meta_path(job_id), meta)
+    except OSError:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+    return public_job_view(meta)
+
+
+@_serialized
 def create_job_from_upload(
     *,
     filename: str,
     content: bytes,
     title: str | None = None,
     source_platform: str | None = None,
+    reuse: bool = False,
 ) -> dict[str, Any]:
     max_bytes, exts = _upload_limits()
     if len(content) > max_bytes:
@@ -142,6 +215,11 @@ def create_job_from_upload(
     if ext not in exts:
         raise ValueError("请上传 MP4 / MOV / WebM / MKV")
 
+    fingerprint = hashlib.sha256(content).hexdigest()
+    if reuse:
+        for meta in _videos():
+            if meta.get("sha256") == fingerprint and job_video_path(meta["id"]).is_file():
+                return public_job_view(meta)
     job_id = uuid.uuid4().hex
     ensure_job_dir(job_id)
     video_path = job_video_path(job_id)
@@ -156,6 +234,8 @@ def create_job_from_upload(
         "source_platform": (source_platform or "other").strip()[:32],
         "status": "uploaded",
         "original_filename": Path(filename).name,
+        "sha256": fingerprint,
+        "size_bytes": len(content),
         "video_rel_path": rel.replace("\\", "/"),
         "created_at": _utc_now(),
         "analyzed_at": None,
@@ -201,13 +281,17 @@ def create_job_from_script(
     return public_job_view(meta, include_blueprint=False)
 
 
-def _analyze_video_blueprint(job_id: str) -> dict[str, Any]:
+def _analyze_video_blueprint(job_id: str, *, local_only: bool) -> dict[str, Any]:
     video_path = job_video_path(job_id)
     if not video_path.is_file():
         raise ValueError("源视频文件缺失")
     blueprint = build_blueprint(video_path)
+    _progress(job_id, "识别本地语音" if local_only else "识别语音与关键帧")
     try:
-        blueprint = enrich_blueprint(video_path, blueprint)
+        if local_only:
+            blueprint = enrich_blueprint(video_path, blueprint, local_only=True)
+        else:
+            blueprint = enrich_blueprint(video_path, blueprint)
     except Exception as exc:
         notes = list(blueprint.get("notes") or [])
         notes.append(f"语音/关键帧理解跳过：{exc}")
@@ -223,43 +307,85 @@ def _analyze_script_blueprint(job_id: str) -> dict[str, Any]:
     return build_script_blueprint(script_path.read_text(encoding="utf-8"))
 
 
-def analyze_job(job_id: str) -> dict[str, Any]:
-    if not valid_job_id(job_id):
-        raise ValueError("任务不存在")
-    meta_path = job_meta_path(job_id)
-    meta = _read_json(meta_path)
+@_serialized
+def _editable(job_id: str) -> dict:
+    meta = _read_json(job_meta_path(job_id)) if valid_job_id(job_id) else {}
     if not meta:
         raise ValueError("任务不存在")
     if meta.get("status") == "analyzing":
         raise ConcurrentAnalyzeError()
-
-    meta["status"] = "analyzing"
-    meta["error"] = None
-    _write_json(meta_path, meta)
-
-    try:
-        if _source_kind(meta) == "script":
-            blueprint = _analyze_script_blueprint(job_id)
-        else:
-            blueprint = _analyze_video_blueprint(job_id)
-    except ValueError as exc:
-        meta["status"] = "failed"
-        meta["error"] = str(exc)
-        _write_json(meta_path, meta)
-        raise
-
-    blueprint = attach_share_card(blueprint)
-    _write_json(job_blueprint_path(job_id), blueprint)
-    meta["status"] = "analyzed"
-    meta["analyzed_at"] = _utc_now()
-    meta["error"] = None
-    meta["blueprint_revision"] = int(meta.get("blueprint_revision") or 0) + 1
-    meta["duration_sec"] = blueprint.get("duration_sec")
-    meta["segment_count"] = blueprint.get("segment_count")
-    _write_json(meta_path, meta)
-    return public_job_view(meta, include_blueprint=True)
+    return meta
 
 
+@_serialized
+def reserve_job(job_id: str) -> dict:
+    meta = _editable(job_id)
+    meta.update(status="analyzing", error=None, worker=_SESSION, progress="排队中", cancelled=False)
+    _write_json(job_meta_path(job_id), meta)
+    return public_job_view(meta)
+
+
+@_serialized
+def cancel_job(job_id: str) -> dict:
+    meta = _read_json(job_meta_path(job_id)) if valid_job_id(job_id) else {}
+    if meta.get("status") != "analyzing":
+        raise ValueError("任务未在拆解")
+    meta.update(cancelled=True, progress="正在停止，等待当前步骤结束")
+    _write_json(job_meta_path(job_id), meta)
+    return public_job_view(meta)
+
+
+@_serialized
+def _progress(job_id: str, progress: str) -> dict:
+    meta = _read_json(job_meta_path(job_id))
+    if meta.get("cancelled"):
+        raise ValueError("已停止拆解")
+    meta["progress"] = progress
+    _write_json(job_meta_path(job_id), meta)
+    return meta
+
+
+def _save_blueprint(job_id: str, bp: dict) -> None:
+    annotate(bp)
+    (job_path(job_id) / "VIDEO.md").write_text(video_card(bp), encoding="utf-8")
+    _write_json(job_blueprint_path(job_id), bp)
+
+
+def run_reserved(job_id: str, local_only: bool = True) -> dict:
+    with _worker:
+        try:
+            meta = _progress(job_id, "分析结构与关键帧")
+            if _source_kind(meta) == "script":
+                blueprint = _analyze_script_blueprint(job_id)
+            else:
+                blueprint = _analyze_video_blueprint(job_id, local_only=local_only)
+            blueprint = attach_share_card(blueprint)
+            with _lock:
+                meta = _progress(job_id, "保存结果")
+                _save_blueprint(job_id, blueprint)
+                meta.update(status="analyzed", analyzed_at=_utc_now(), error=None, progress="",
+                            blueprint_revision=int(meta.get("blueprint_revision") or 0) + 1,
+                            duration_sec=blueprint.get("duration_sec"), segment_count=blueprint.get("segment_count"))
+                _write_json(job_meta_path(job_id), meta)
+                return public_job_view(meta, include_blueprint=True)
+        except Exception as exc:
+            with _lock:
+                meta = _read_json(job_meta_path(job_id))
+                message = str(exc) if isinstance(exc, ValueError) else "拆解失败，请检查视频和本机环境后重试"
+                meta.update(status="analyzed" if _load_blueprint(job_id) else "failed", error=message, progress="")
+                _write_json(job_meta_path(job_id), meta)
+                return public_job_view(meta, include_blueprint=True)
+
+
+def analyze_job(job_id: str) -> dict:
+    reserve_job(job_id)
+    result = run_reserved(job_id, local_only=False)
+    if result["error"]:
+        raise ValueError(result["error"])
+    return result
+
+
+@_serialized
 def patch_job(
     job_id: str,
     *,
@@ -267,12 +393,8 @@ def patch_job(
     source_platform: str | None = None,
     segments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    if not valid_job_id(job_id):
-        raise ValueError("任务不存在")
+    meta = _editable(job_id)
     meta_path = job_meta_path(job_id)
-    meta = _read_json(meta_path)
-    if not meta:
-        raise ValueError("任务不存在")
 
     if title is not None:
         meta["title"] = title.strip()[:120] or meta.get("title") or "参考爆款"
@@ -287,19 +409,23 @@ def patch_job(
         by_index = {int(s.get("index")): s for s in existing if s.get("index") is not None}
         for patch in segments:
             idx = patch.get("index")
-            if idx is None or int(idx) not in by_index:
+            if not isinstance(idx, int) or idx not in by_index:
                 raise ValueError("分镜序号无效")
             if patch.get("role"):
-                by_index[int(idx)]["role"] = str(patch["role"])[:32]
+                if not isinstance(patch["role"], str) or patch["role"] not in ROLES:
+                    raise ValueError("分镜作用无效")
+                by_index[int(idx)].update(role=patch["role"], reviewed=True)
         blueprint["segments"] = [by_index[i] for i in sorted(by_index)]
-        _write_json(job_blueprint_path(job_id), blueprint)
+        _save_blueprint(job_id, blueprint)
         meta["blueprint_revision"] = int(meta.get("blueprint_revision") or 0) + 1
 
     _write_json(meta_path, meta)
     return public_job_view(meta, include_blueprint=True)
 
 
+@_serialized
 def delete_job(job_id: str) -> None:
+    _editable(job_id)
     if not valid_job_id(job_id):
         raise ValueError("任务不存在")
     path = job_path(job_id)

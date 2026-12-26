@@ -1276,6 +1276,31 @@ def _public_video_fields(row: ChannelRadarObservation) -> dict[str, Any]:
     }
 
 
+def _download_sources(db: Session, videos):
+    obs, run = ChannelRadarObservation, ChannelRadarProbeRun
+    return db.query(obs.id, obs.platform_video_id).join(
+        run, obs.id == _json_field(db, run.result_summary_json, "observation_id")
+    ).filter(
+        run.kind == "video_download", run.status == "succeeded", obs.provider_id == "tikhub",
+        or_(obs.id.in_(videos.keys()), obs.platform_video_id.in_({v for v in videos.values() if v})),
+    ).order_by(run.finished_at.desc())
+
+
+def radar_reference_key(row: ChannelRadarObservation) -> str:
+    return f"tikhub:{row.platform_video_id}" if row.platform_video_id else f"observation:{row.id}"
+
+
+def cached_reference_video(db: Session, row: ChannelRadarObservation):
+    from services.wechat_channels_download.service import cached_source_video
+
+    if row.provider_id == "tikhub":
+        for source_id, _ in _download_sources(db, {row.id: row.platform_video_id}):
+            path = cached_source_video(source_id)
+            if path:
+                return path
+    return None
+
+
 def _review_downloads(db: Session, rows) -> dict[str, dict[str, Any]]:
     """Resolve existing downloads in one query, including earlier samples of the same video."""
     from services.wechat_channels_download.service import cached_download_link_for_source
@@ -1283,13 +1308,7 @@ def _review_downloads(db: Session, rows) -> dict[str, dict[str, Any]]:
     videos = {row.id: row.platform_video_id for row, _, _ in rows if row.provider_id == "tikhub"}
     if not videos:
         return {}
-    obs, run = ChannelRadarObservation, ChannelRadarProbeRun
-    records = db.query(obs.id, obs.platform_video_id).join(
-        run, obs.id == _json_field(db, run.result_summary_json, "observation_id")
-    ).filter(
-        run.kind == "video_download", run.status == "succeeded", obs.provider_id == "tikhub",
-        or_(obs.id.in_(videos.keys()), obs.platform_video_id.in_({v for v in videos.values() if v})),
-    ).order_by(run.finished_at.desc())
+    records = _download_sources(db, videos)
 
     def work_key(source_id, video_id):
         return ("video", video_id) if video_id else ("observation", source_id)
@@ -1309,7 +1328,10 @@ def _review_downloads(db: Session, rows) -> dict[str, dict[str, Any]]:
 
 
 def _serialize_observations(db: Session, rows) -> list[dict[str, Any]]:
+    from services.viral_ref.jobs import radar_references
+
     downloads = _review_downloads(db, rows)
+    references = radar_references() if downloads else {}
     observation_ids = [row.id for row, _kind, _label in rows]
     target_ids = sorted({row.target_id for row, _kind, _label in rows if row.target_id})
     baseline_by_key: dict[tuple[str, str, str], ChannelRadarBaseline] = {}
@@ -1349,6 +1371,7 @@ def _serialize_observations(db: Session, rows) -> list[dict[str, Any]]:
                 "target_kind": target_kind,
                 "target_label": target_label or "已删除目标",
                 "download": downloads.get(row.id),
+                "reference_id": references.get(radar_reference_key(row)) if row.id in downloads else None,
                 "provider_id": row.provider_id,
                 "platform_video_id": row.platform_video_id,
                 "canonical_url": row.canonical_url,

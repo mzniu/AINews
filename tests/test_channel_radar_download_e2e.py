@@ -188,6 +188,45 @@ def _seed_observation(Session) -> str:
         return observation.id
 
 
+def test_reference_from_radar_reuses_download_and_survives_eviction(monkeypatch, env, tmp_path):
+    from api.routes import viral_ref_routes
+    from services.viral_ref import jobs
+    from services.viral_ref.paths import job_video_path
+
+    client, factory, cache, _ = env
+    client.app.include_router(viral_ref_routes.router)
+    client.app.dependency_overrides[viral_ref_routes.get_db] = client.app.dependency_overrides[channel_radar_routes.get_db]
+    monkeypatch.setattr("services.viral_ref.paths.get_data_dir", lambda: tmp_path)
+    called = []
+    monkeypatch.setattr(jobs, "build_blueprint", lambda path: {
+        "duration_sec": 2, "segment_count": 1,
+        "segments": [{"index": 0, "start_sec": 0, "end_sec": 2, "role": "hook"}],
+    })
+
+    def enrich(path, bp, *, local_only):
+        called.append(local_only)
+        return bp
+
+    monkeypatch.setattr(jobs, "enrich_blueprint", enrich)
+    downloaded = []
+    plain = _patch_provider(monkeypatch, downloaded, [])
+    oid = _seed_observation(factory)
+    url = f"/api/viral-ref/radar/{oid}"
+    assert client.post(url).status_code == 410
+    client.post(f"/api/channel-radar/pilot/observations/{oid}/download").raise_for_status()
+    assert radar_service.process_one_pending_run(factory)
+    job_id = client.post(url).raise_for_status().json()["id"]
+    assert job_video_path(job_id).read_bytes() == plain
+    assert jobs.get_job(job_id)["status"] == "analyzed"
+    for mp4 in cache.glob("*.mp4"):
+        mp4.unlink()
+    assert client.post(url).json()["id"] == job_id
+    item = client.get("/api/channel-radar/pilot/observations/review").json()["items"][0]
+    assert item["reference_id"] == job_id
+    assert item["download"] == {"cached": False}
+    assert called == [True] and len(downloaded) == 1
+
+
 def test_radar_download_end_to_end_serves_decrypted_file_and_hits_cache(monkeypatch, env):
     client, Session, cache_dir, _ = env
     downloaded: list[str] = []

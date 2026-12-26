@@ -248,6 +248,10 @@
             '<video controls playsinline preload="none" aria-label="已下载视频" ' +
             (available ? 'data-src="' + esc(file.download_url + '?preview=1') + '"' : 'hidden') + '></video>' +
             '<div class="review-preview-info">' +
+            (item.reference_id
+                ? '<a class="btn btn-soft btn-sm" href="/viral-ref?job=' + encodeURIComponent(item.reference_id) + '">查看拆解</a>'
+                : available ? '<button type="button" class="btn btn-soft btn-sm" data-reference="' + esc(item.id) + '">拆解并创作</button>'
+                    : '<a class="text-button" href="/viral-ref">从本地视频拆解</a>') +
             (available ? '<span>本地视频 · ' + formatBytes(file.file_size) + '</span>' +
                 '<button type="button" class="text-button" data-save-cached="' + esc(file.download_url) +
                 '" data-filename="' + esc(file.filename) + '">再次保存</button>' : '') +
@@ -288,7 +292,7 @@
             if (!video.matches('.review-preview video')) return;
             const area = video.closest('.review-preview');
             video.hidden = true;
-            area.querySelector('.review-preview-info').replaceChildren();
+            area.querySelector('[data-save-cached]')?.remove();
             const fallback = area.querySelector('.review-preview-fallback');
             fallback.hidden = false;
             fallback.querySelector('span').textContent = '无法播放，请刷新列表或选择本地 MP4。';
@@ -303,11 +307,30 @@
             video.src = URL.createObjectURL(file);
             video.preload = 'metadata';
             video.hidden = false;
-            area.querySelector('.review-preview-info').textContent = file.name + ' · ' + formatBytes(file.size);
-            area.querySelector('.review-preview-fallback span').textContent = '';
+            area.querySelector('.review-preview-fallback span').textContent = file.name + ' · ' + formatBytes(file.size);
             input.value = '';
         });
         list.addEventListener('click', async event => {
+            const reference = event.target.closest('[data-reference]');
+            if (reference) {
+                reference.disabled = true;
+                reference.textContent = '正在加入参考库…';
+                try {
+                    const job = await api('/api/viral-ref/radar/' + encodeURIComponent(reference.dataset.reference), {method: 'POST'});
+                    const link = document.createElement('a');
+                    link.className = reference.className;
+                    link.href = '/viral-ref?job=' + encodeURIComponent(job.id);
+                    link.textContent = '查看拆解';
+                    reference.replaceWith(link);
+                    pausePreviews();
+                    link.click();
+                } catch (error) {
+                    toast(errorText(error), true);
+                    reference.disabled = false;
+                    reference.textContent = '拆解并创作';
+                }
+                return;
+            }
             const pick = event.target.closest('[data-pick-video]');
             if (pick) return pick.nextElementSibling.click();
             const save = event.target.closest('[data-save-cached]');

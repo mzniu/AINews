@@ -27,10 +27,12 @@ def probe_video(path: str) -> dict[str, Any]:
         path,
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+        proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=120, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise FfprobeError(f"无法运行 ffprobe: {exc}") from exc
     if proc.returncode != 0:
+        if proc.returncode & 0xffffffff == 0xc0000135:
+            raise FfprobeError("ffprobe 缺少运行库，请检查桌面端随附的 ffmpeg 目录或 AINEWS_FFPROBE_PATH")
         raise FfprobeError((proc.stderr or proc.stdout or "ffprobe failed").strip()[:500])
     try:
         payload = json.loads(proc.stdout or "{}")

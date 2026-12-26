@@ -6,10 +6,10 @@
     <title>AINews · 爆款拆解</title>
     <link rel="stylesheet" href="/static/css/tokens.css">
     <link rel="stylesheet" href="/static/css/app_shell.css?v=20261011a">
-    <link rel="stylesheet" href="/static/css/viral_ref.css?v=20261010b">
+    <link rel="stylesheet" href="/static/css/viral_ref.css?v=20261226-ref">
     <script src="/static/js/shared/theme.js?v=20260917"></script>
     <script src="/static/js/shared/app_nav.js?v=20261011b" defer></script>
-    <script src="/static/js/viral_ref.js?v=20261010b" defer></script>
+    <script src="/static/js/viral_ref.js?v=20261226-ref" defer></script>
 </head>
 <body class="app-page">
     <div id="app-nav-root"></div>
@@ -17,11 +17,12 @@
         <header class="viral-ref-header">
             <div>
                 <h1>爆款拆解</h1>
-                <p class="viral-ref-lead">上传参考片，或直接粘贴口播文案。系统拆出分镜结构（视频会做语音与关键帧理解）。之后在资讯库绑定选题、按分镜选图并生成草稿；不会复用原片像素或原声。</p>
+                <p class="viral-ref-lead">从视频号雷达加入参考片，或上传本地视频。先在本机切镜、提取关键帧和识别语音，按需选择增强分析。</p>
             </div>
         </header>
 
-        <section class="card viral-ref-upload">
+        <details class="card viral-ref-upload" id="importPanel" open>
+            <summary>添加参考视频或文案</summary>
             <div class="source-tabs" role="tablist" aria-label="拆解来源">
                 <button type="button" class="source-tab active" id="tabVideoBtn" data-tab="video">上传视频</button>
                 <button type="button" class="source-tab" id="tabScriptBtn" data-tab="script">粘贴文案</button>
@@ -69,14 +70,15 @@
                 <button type="submit" class="btn btn-primary" id="scriptBtn">拆解文案</button>
             </form>
             <p id="uploadStatus" class="status-line" hidden></p>
-        </section>
+        </details>
 
         <section class="viral-ref-layout">
             <aside class="card viral-ref-list-wrap">
                 <div class="list-head">
-                    <h2>历史任务</h2>
+                    <h2>参考库</h2>
                     <button type="button" class="btn btn-soft btn-sm" id="refreshListBtn">刷新</button>
                 </div>
+                <input id="refSearch" class="form-control" type="search" placeholder="搜索参考标题" aria-label="搜索参考标题">
                 <ul id="jobList" class="job-list"></ul>
             </aside>
             <main class="card viral-ref-detail" id="detailPanel">
@@ -91,9 +93,16 @@
                     <pre id="scriptPreview" class="blueprint-pre script-preview" hidden></pre>
                     <div class="detail-actions">
                         <button type="button" class="btn btn-soft" id="analyzeBtn">重新拆解</button>
+                        <button type="button" class="btn btn-soft" id="visionBtn" hidden>增强画面分析</button>
+                        <button type="button" class="btn btn-soft" id="cancelBtn" hidden>停止拆解</button>
                         <button type="button" class="btn btn-soft" id="deleteBtn">删除任务</button>
                         <a class="btn btn-soft" id="ingestionLink" href="/ingestion-library">打开资讯库</a>
                     </div>
+                    <p id="refProgress" role="status"></p>
+                    <div id="structure"></div>
+                    <h3>分镜拆解</h3>
+                    <ol id="segmentTimeline" class="segment-timeline" hidden></ol>
+                    <details><summary>使用旧版配图草稿</summary>
                     <section id="nextStepPanel" class="next-step" hidden>
                         <h3>下一步 · 成片</h3>
                         <ol class="next-steps" id="nextStepList">
@@ -119,10 +128,9 @@
                         <p id="matchStatus" class="hint"></p>
                         <div id="matchedThumbs" class="matched-thumbs" hidden></div>
                     </section>
-                    <h3>分镜拆解</h3>
-                    <ol id="segmentTimeline" class="segment-timeline" hidden></ol>
-                    <h3>结构蓝图</h3>
-                    <pre id="blueprintPreview" class="blueprint-pre"></pre>
+                    </details>
+                    <details><summary>查看结构数据</summary>
+                    <pre id="blueprintPreview" class="blueprint-pre"></pre></details>
                 </div>
             </main>
         </section>

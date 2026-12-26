@@ -94,3 +94,24 @@ def test_delete_job(client, monkeypatch):
     res = client.delete(f"/api/viral-ref/jobs/{job_id}")
     assert res.status_code == 200
     assert client.get(f"/api/viral-ref/jobs/{job_id}").status_code == 404
+
+
+def test_local_queue_and_role_edits(client, monkeypatch):
+    from services.viral_ref import jobs
+
+    monkeypatch.setattr(jobs, "build_blueprint", _stub_blueprint)
+    monkeypatch.setattr(jobs, "enrich_blueprint", lambda _p, b, **kw: b)
+    job = jobs.create_job_from_upload(filename="source.mp4", content=b"video")
+    job_id = job["id"]
+    jobs.reserve_job(job_id)
+    assert client.post(f"/api/viral-ref/jobs/{job_id}/cancel").is_success
+    assert jobs.run_reserved(job_id)["status"] == "failed"
+    assert client.post("/api/viral-ref/jobs/start", json={"job_id": job_id}).is_success
+    result = client.patch(f"/api/viral-ref/jobs/{job_id}", json={"segments": [{"index": 0, "role": "demo"}]}).json()
+    assert result["blueprint"]["structure"]["beats"][0]["label"] == "演示"
+    assert result["blueprint_revision"] == 2
+    assert "演示" in (job_meta_path(job_id).parent / "VIDEO.md").read_text(encoding="utf-8")
+    jobs.reserve_job(job_id)
+    monkeypatch.setattr(jobs, "_SESSION", "restarted")
+    assert jobs.get_job(job_id)["status"] == "failed"
+    assert jobs.reserve_job(job_id)["status"] == "analyzing"

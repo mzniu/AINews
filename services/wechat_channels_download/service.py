@@ -336,6 +336,11 @@ def prepare_download_for_detail(detail_item: dict, *, source_key: str) -> tuple[
     return video_path, meta
 
 
+def cached_source_video(source_key: str) -> Path | None:
+    cached = _load_cached_source(source_key)
+    return cached[0] if cached else None
+
+
 def cached_download_link_for_source(source_key: str) -> dict | None:
     cached = _load_cached_source(source_key)
     if not cached:

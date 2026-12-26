@@ -5,7 +5,7 @@ import asyncio
 from collections.abc import Generator
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -38,6 +38,10 @@ class AnalyzeRequest(BaseModel):
     job_id: str = Field(..., min_length=8, max_length=64)
 
 
+class ReferenceAnalysis(AnalyzeRequest):
+    vision: bool = False
+
+
 class PatchJobRequest(BaseModel):
     title: str | None = None
     source_platform: str | None = None
@@ -66,13 +70,63 @@ async def get_viral_ref_job(job_id: str):
     return job
 
 
+@router.post("/radar/{observation_id}")
+def from_radar(observation_id: str, background: BackgroundTasks, db: Session = Depends(get_db)):
+    from services.channel_radar.service import cached_reference_video, radar_reference_key
+    from src.db.models.channel_radar import ChannelRadarObservation
+
+    row = db.get(ChannelRadarObservation, observation_id)
+    if not row or row.provider_id != "tikhub":
+        raise HTTPException(404, "未找到该视频号作品")
+    key = radar_reference_key(row)
+    existing = viral_jobs.radar_references().get(key)
+    if existing:
+        return viral_jobs.get_job(existing)
+    try:
+        path = cached_reference_video(db, row)
+        if not path:
+            raise HTTPException(410, "缓存已过期，请从参考库选择本地视频")
+        job = viral_jobs.import_reference(path, title=row.title or "", radar_key=key)
+        if job["status"] == "uploaded":
+            job = viral_jobs.reserve_job(job["id"])
+            background.add_task(viral_jobs.run_reserved, job["id"])
+        return job
+    except ConcurrentAnalyzeError:
+        return viral_jobs.get_job(job["id"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(409, "无法保存参考片，请检查缓存与磁盘空间") from exc
+
+
+@router.post("/jobs/start")
+def start_reference(body: ReferenceAnalysis, background: BackgroundTasks):
+    try:
+        job = viral_jobs.reserve_job(body.job_id)
+    except ConcurrentAnalyzeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    background.add_task(viral_jobs.run_reserved, body.job_id, not body.vision)
+    return job
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_reference(job_id: str):
+    try:
+        return viral_jobs.cancel_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/jobs/upload")
 async def upload_viral_ref(
     video: UploadFile = File(...),
     title: str | None = Form(None),
     source_platform: str | None = Form(None),
+    reuse: bool = Form(False),
 ):
-    content = await video.read()
+    content = await video.read(viral_jobs._upload_limits()[0] + 1)
     try:
         job = await asyncio.to_thread(
             viral_jobs.create_job_from_upload,
@@ -80,6 +134,7 @@ async def upload_viral_ref(
             content=content,
             title=title,
             source_platform=source_platform,
+            reuse=reuse,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -134,9 +189,11 @@ async def patch_viral_ref_job(job_id: str, body: PatchJobRequest):
 
 @router.delete("/jobs/{job_id}")
 async def delete_viral_ref_job(job_id: str, db: Session = Depends(get_db)):
-    viral_links.unbind_job(db, job_id=job_id)
     try:
         viral_jobs.delete_job(job_id)
+        viral_links.unbind_job(db, job_id=job_id)
+    except ConcurrentAnalyzeError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True}

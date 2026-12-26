@@ -28,6 +28,8 @@ def test_align_transcripts_by_midpoint():
     out = align_transcripts(segs, chunks)
     assert out[0]["transcript"] == "开头钩子"
     assert out[1]["transcript"] == "中段信息"
+    edge = align_transcripts(segs, [{"start": 2.8, "end": 3.2, "text": "跨镜"}])
+    assert [row["transcript"] for row in edge] == ["", "跨镜"]
 
 
 def test_enrich_blueprint_uses_hooks(tmp_path: Path, monkeypatch):

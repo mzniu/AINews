@@ -29,7 +29,7 @@ def align_transcripts(
             except (TypeError, ValueError):
                 continue
             mid = (c_start + c_end) / 2.0
-            if start - 0.05 <= mid <= end + 0.05:
+            if start <= mid < end:
                 text = str(chunk.get("text") or "").strip()
                 if text:
                     parts.append(text)
@@ -173,13 +173,14 @@ def describe_keyframes(segments: list[dict[str, Any]], video_path: Path) -> list
     return out
 
 
-def enrich_blueprint(video_path: Path, blueprint: dict[str, Any]) -> dict[str, Any]:
+def enrich_blueprint(video_path: Path, blueprint: dict[str, Any], *, local_only: bool = False) -> dict[str, Any]:
     cfg = load_viral_ref_settings().get("understand") or {}
     notes = list(blueprint.get("notes") or [])
     segments = list(blueprint.get("segments") or [])
     if cfg.get("asr", True):
         try:
             chunks = transcribe_video(video_path)
+            blueprint = {**blueprint, "transcript_chunks": chunks}
             segments = align_transcripts(segments, chunks)
             if chunks:
                 notes.append("ASR 已写入各段 transcript，仅供理解结构，不成片字幕。")
@@ -189,7 +190,9 @@ def enrich_blueprint(video_path: Path, blueprint: dict[str, Any]) -> dict[str, A
             notes.append(f"ASR 跳过：{exc}")
     else:
         notes.append("ASR 已关闭。")
-    if cfg.get("vision", True):
+    if local_only:
+        notes.append("本地拆解未发送画面。可选用视觉模型补充画面和屏上文字。")
+    elif cfg.get("vision", True):
         try:
             segments = describe_keyframes(segments, video_path)
             if any(s.get("visual_intent") or s.get("content_description") for s in segments):
@@ -204,5 +207,5 @@ def enrich_blueprint(video_path: Path, blueprint: dict[str, Any]) -> dict[str, A
     blueprint["segment_count"] = len(segments)
     blueprint["notes"] = notes
     base = str(blueprint.get("analyzer") or "motion_diff_v1")
-    blueprint["analyzer"] = f"{base}+asr_vl"
+    blueprint["analyzer"] = f"{base}+asr" if local_only else f"{base}+asr_vl"
     return blueprint

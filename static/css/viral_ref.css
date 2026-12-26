@@ -4,6 +4,27 @@
     padding: 1.25rem 1rem 2rem;
 }
 
+.viral-ref-shell [hidden] { display: none !important; }
+.viral-ref-shell summary { cursor: pointer; font-weight: 600; padding: .5rem 0; }
+.viral-ref-layout > *, .seg-card > *, .detail-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.ref-beats, .seg-head { display: flex; gap: .45rem; flex-wrap: wrap; align-items: center; }
+.ref-beats { margin: .75rem 0; }
+.ref-beats button, .seg-head button, .seg-head select {
+    color: inherit; background: var(--color-surface-raised, transparent);
+    border: 1px solid rgba(128,145,165,.5); padding: .4rem .6rem;
+    border-radius: .5rem; font: inherit; cursor: pointer;
+}
+.ref-beats button:hover, .seg-head button:hover { border-color: var(--accent, #3084db); }
+#refProgress { color: var(--app-text-soft); }
+#refSearch { width: 100%; margin-bottom: .65rem; }
+:root:not([data-theme="dark"]) .viral-ref-shell .badge.analyzed { color: #126042; }
+:root:not([data-theme="dark"]) .viral-ref-shell .badge.failed { color: #9d302a; }
+@media (max-width: 640px) {
+    .viral-ref-shell .seg-card { grid-template-columns: 1fr; }
+    .viral-ref-shell .job-list { max-height: 160px; }
+    .viral-ref-shell .viral-ref-detail { padding: .8rem; }
+}
+
 .viral-ref-header h1 {
     margin: 0 0 0.35rem;
     font-size: 1.6rem;

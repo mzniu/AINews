@@ -19,6 +19,10 @@
     const deleteBtn = document.getElementById('deleteBtn');
     const segmentTimeline = document.getElementById('segmentTimeline');
 
+    const byId = id => document.getElementById(id);
+    const roleNames = {hook: '开场', problem: '问题', demo: '演示', evidence: '证据', compare: '对比', body: '讲解', cta: '收尾'};
+    let poll;
+    let currentJob;
     let selectedId = null;
     let jobsCache = [];
     let pickedArticleId = null;
@@ -51,7 +55,7 @@
     }
 
     async function fetchJobs() {
-        const res = await fetch('/api/viral-ref/jobs');
+        const res = await fetch('/api/viral-ref/jobs?limit=100');
         if (!res.ok) throw new Error('加载任务列表失败');
         const data = await res.json();
         jobsCache = data.jobs || [];
@@ -68,7 +72,8 @@
             jobList.appendChild(li);
             return;
         }
-        jobsCache.forEach((job) => {
+        const q = byId('refSearch').value.trim().toLowerCase();
+        jobsCache.filter(j => !q || j.title.toLowerCase().includes(q)).forEach((job) => {
             const li = document.createElement('li');
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -89,6 +94,7 @@
     }
 
     async function selectJob(id) {
+        clearTimeout(poll);
         selectedId = id;
         renderJobList();
         const res = await fetch(`/api/viral-ref/jobs/${encodeURIComponent(id)}`);
@@ -97,10 +103,46 @@
             return;
         }
         const job = await res.json();
-        showDetail(job);
+        if (selectedId === id) showDetail(job);
     }
 
     function showDetail(job) {
+        clearTimeout(poll);
+        currentJob = job;
+        const busy = job.status === 'analyzing';
+        const known = jobsCache.find(j => j.id === job.id);
+        if (known) known.status = job.status;
+        renderJobList();
+        byId('importPanel').open = false;
+        byId('refProgress').textContent = job.progress || job.error || '';
+        byId('cancelBtn').hidden = !busy;
+        byId('visionBtn').hidden = busy || job.source_kind !== 'video' || !job.blueprint;
+        analyzeBtn.hidden = busy;
+        deleteBtn.disabled = busy;
+        if (busy) poll = setTimeout(() => selectJob(job.id).catch(() => setStatus('连接中断，请重新选择参考片', true)), 1400);
+        const info = job.blueprint?.structure;
+        const stats = byId('structure');
+        stats.innerHTML = '';
+        if (info && !busy) {
+            const beats = info.beats.map(b => '<button type="button" data-seek="' + Number(b.start) + '">' +
+                escapeHtml(b.label) + ' · ' + (b.end - b.start).toFixed(1) + 's</button>').join('');
+            stats.innerHTML = '<strong>' + (info.estimated ? '按时间估算' : '参考结构') + ' · ' + Number(job.duration_sec).toFixed(1) +
+                ' 秒 · ' + job.blueprint.segments.length + ' 段 · 中位时长 ' + Number(info.median_sec) + ' 秒</strong>' +
+                (job.video_url ? '<div class="ref-beats">' + beats + '</div>' : '') +
+                '<p class="hint">结构作用由规则推测，可逐段校正。' +
+                escapeHtml((job.blueprint.notes || []).filter(n => /跳过|未得到|本地拆解/.test(n)).join(' ')) + '</p>';
+            const chunks = job.blueprint.transcript_chunks || [];
+            if (chunks.length) {
+                const transcript = chunks.map(chunk => {
+                    const start = Number(chunk.start);
+                    const jump = chunk.end <= job.duration_sec + 1
+                        ? '<button type="button" data-seek="' + start + '">' + start.toFixed(1) + 's</button>'
+                        : '未提供时间码';
+                    return '<p>' + jump + ' ' + escapeHtml(chunk.text) + '</p>';
+                });
+                stats.insertAdjacentHTML('beforeend', '<details><summary>查看参考逐字稿</summary>' + transcript.join('') + '</details>');
+            }
+        }
         detailEmpty.hidden = true;
         detailContent.hidden = false;
         detailTitle.textContent = job.title || '未命名';
@@ -119,7 +161,7 @@
         if (detailVideo) {
             detailVideo.hidden = isScript || !job.video_url;
             if (job.video_url && !isScript) {
-                detailVideo.src = job.video_url;
+                if (detailVideo.getAttribute('src') !== job.video_url) detailVideo.src = job.video_url;
             } else {
                 detailVideo.removeAttribute('src');
             }
@@ -140,7 +182,7 @@
         } else {
             blueprintPreview.textContent = '尚未拆解，可点击「重新拆解」。';
         }
-        renderSegments(job.blueprint && job.blueprint.segments);
+        renderSegments(!busy && job.blueprint?.segments);
         setupNextStep(job);
         const ingestionLink = document.getElementById('ingestionLink');
         if (ingestionLink && job.id) {
@@ -329,7 +371,9 @@
         segmentTimeline.innerHTML = segments.map((seg, i) => {
             const start = Number(seg.start_sec || 0).toFixed(1);
             const end = Number(seg.end_sec || 0).toFixed(1);
-            const role = escapeHtml(seg.role || 'body');
+            const role = seg.story_role || seg.role;
+            const options = Object.entries(roleNames).map(([key, name]) =>
+                '<option value="' + key + '"' + (key === role ? ' selected' : '') + '>' + name + '</option>').join('');
             const img = frameSrc(seg.keyframe_rel);
             const thumb = img
                 ? `<img src="${escapeHtml(img)}" alt="">`
@@ -347,8 +391,12 @@
             return `<li class="seg-card${noThumb}">
                 ${thumbBlock}
                 <div>
-                    <div class="seg-head">${i + 1}. ${role} · ${start}–${end}s</div>
-                    <p class="seg-line"><strong>建议口播</strong> ${speech}</p>
+                    <div class="seg-head">${i + 1}.
+                    <select aria-label="第${i + 1}段作用" data-role="${Number(seg.index)}">${options}</select>
+                    <button type="button" data-seek="${start}" ${currentJob.video_url ? '' : 'disabled'}>${start}–${end}s</button>
+                    <span class="hint">${escapeHtml(seg.story_reason)}</span></div>
+                    <p class="seg-line"><strong>建议制作</strong> ${escapeHtml(seg.production_hint)}</p>
+                    <p class="seg-line"><strong>参考口播</strong> ${speech}</p>
                     <p class="seg-line"><strong>画面</strong> ${intent}</p>
                     ${query}
                     ${onScreen}
@@ -357,30 +405,62 @@
         }).join('');
     }
 
-    async function analyzeJob(id) {
-        analyzeBtn.disabled = true;
-        setStatus('正在拆解…');
+    async function request(path, body, method = 'POST') {
+        const res = await fetch('/api/viral-ref/jobs/' + path, {
+            method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(apiDetail(data) || '操作失败');
+        return data;
+    }
+
+    async function analyzeJob(id, vision = false) {
         try {
-            const res = await fetch('/api/viral-ref/jobs/analyze', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ job_id: id }),
-            });
-            const body = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                throw new Error(body.detail || '拆解失败');
-            }
-            await fetchJobs();
-            selectedId = id;
-            showDetail(body);
-            setStatus('拆解完成');
+            const job = await request('start', {job_id: id, vision});
+            if (selectedId === id) showDetail(job);
+            setStatus('');
         } catch (err) {
-            setStatus(err.message || '拆解失败', true);
-            if (selectedId) selectJob(selectedId);
-        } finally {
-            analyzeBtn.disabled = false;
+            setStatus(err.message, true);
         }
     }
+
+    byId('refSearch').addEventListener('input', renderJobList);
+    byId('visionBtn').onclick = () => {
+        const count = currentJob.blueprint.segments.filter(s => s.keyframe_rel).length;
+        if (confirm('将重新拆解并向配置的视觉模型发送约 ' + count + ' 张关键帧，可能产生费用。重新拆解会替换人工标注，继续吗？')) {
+            analyzeJob(selectedId, true);
+        }
+    };
+    byId('cancelBtn').onclick = async () => {
+        const id = selectedId;
+        try {
+            const result = await request(id + '/cancel', {});
+            if (selectedId === id) showDetail(result);
+        } catch (err) { setStatus(err.message, true); }
+    };
+    detailContent.addEventListener('click', e => {
+        const button = e.target.closest('[data-seek]');
+        if (!button || detailVideo.hidden) return;
+        detailVideo.currentTime = Number(button.dataset.seek);
+        detailVideo.scrollIntoView({block: 'center'});
+        detailVideo.play().catch(() => setStatus('请点击播放器开始播放', true));
+    });
+    segmentTimeline.addEventListener('change', async e => {
+        const input = e.target.closest('[data-role]');
+        if (!input) return;
+        const id = selectedId;
+        input.disabled = true;
+        try {
+            const result = await request(id, {segments: [{index: Number(input.dataset.role), role: input.value}]}, 'PATCH');
+            if (id === selectedId) showDetail(result);
+        } catch (err) {
+            setStatus(err.message, true);
+            if (id === selectedId) showDetail(currentJob);
+        }
+    });
+    window.addEventListener('message', event => {
+        if (event.origin === location.origin && event.data?.type === 'ainews-tab-visibility' && !event.data.active) detailVideo.pause();
+    });
 
     function setSourceTab(tab) {
         const isVideo = tab === 'video';
@@ -443,6 +523,7 @@
         setStatus('上传中…');
         const fd = new FormData();
         fd.append('video', file);
+        fd.append('reuse', 'true');
         const title = document.getElementById('titleInput').value.trim();
         if (title) fd.append('title', title);
         fd.append('source_platform', document.getElementById('platformSelect').value);
@@ -454,8 +535,8 @@
             }
             selectedId = body.id;
             await fetchJobs();
-            showDetail(body);
-            await analyzeJob(body.id);
+            if (body.status === 'uploaded') await analyzeJob(body.id);
+            else { setStatus('已找到同一参考片'); await selectJob(body.id); }
             fileInput.value = '';
         } catch (err) {
             setStatus(err.message || '上传失败', true);
@@ -478,7 +559,7 @@
     });
 
     analyzeBtn.addEventListener('click', () => {
-        if (selectedId) analyzeJob(selectedId);
+        if (selectedId && (!currentJob.blueprint || confirm('重新拆解会替换已有标注，是否继续？'))) analyzeJob(selectedId);
     });
 
     if (deleteBtn) {
@@ -490,6 +571,8 @@
                 setStatus('删除失败', true);
                 return;
             }
+            clearTimeout(poll);
+            detailVideo.pause();
             selectedId = null;
             detailEmpty.hidden = false;
             detailContent.hidden = true;
