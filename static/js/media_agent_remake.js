@@ -81,6 +81,51 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             if (el !== except && !el.paused) el.pause();
         });
     }
+    function thumbnail(row, src, preload = 'metadata') {
+        const name = esc(row.name);
+        const label = `data-enlarge="${name}" aria-label="放大预览 · ${name}" type="button"`;
+        return row.kind === 'video'
+            ? `<div class="rm-thumbnail"><video muted controls playsinline preload="${preload}" src="${src}"></video>
+                <button ${label}>放大预览</button></div>`
+            : `<button class="rm-thumbnail" ${label}><img loading="lazy" src="${src}" alt="${name}"><span>放大预览</span></button>`;
+    }
+
+    // The library and storyboard intercept clicks inside their own dialogs.
+    // Keep them mounted so closing a preview preserves selection and scroll.
+    modal.addEventListener('click', event => {
+        const trigger = event.target.closest('[data-enlarge]');
+        if (!trigger || busy) return;
+        event.stopPropagation();
+        stopMedia();
+        const original = trigger.closest('.rm-thumbnail').querySelector('img,video');
+        const movie = original.tagName === 'VIDEO';
+        const dialog = document.createElement('dialog');
+        dialog.id = 'rm-zoom';
+        dialog.className = 'rm-dialog';
+        dialog.setAttribute('aria-label', '放大预览');
+        dialog.innerHTML = `<div class="rm-row"><h2>${esc(trigger.dataset.enlarge)}</h2>
+            <button type="button" autofocus>关闭预览</button></div>`;
+        const media = original.cloneNode(false);
+        if (movie) {
+            media.muted = true;
+            media.preload = 'auto';
+            media.currentTime = original.currentTime;
+        } else {
+            media.loading = 'eager';
+        }
+        dialog.append(media);
+        dialog.querySelector('button').onclick = () => dialog.close();
+        dialog.oncancel = event => event.stopPropagation();
+        dialog.onclose = () => {
+            if (movie) {
+                media.pause();
+                if (media.readyState && original.isConnected) original.currentTime = media.currentTime;
+            }
+            dialog.remove();
+        };
+        modal.append(dialog);
+        dialog.showModal();
+    }, true);
     modal.addEventListener('play', event => {
         stopMedia(event.target);
         if (!modal.contains(event.target)) event.target.pause();
@@ -591,9 +636,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
                 ${mediaPanel()}`}
             </fieldset>
             ${list.length ? `<details><summary>本稿素材 · ${list.length} 份</summary><div class="rm-stack">
-                ${list.map((a,i) => `<div class="rm-asset">${a.kind === 'video' ?
-                    `<video muted controls playsinline preload="none" src="${endpoint}/cutaway-assets/${enc(a.id)}"></video>` :
-                    `<img loading="lazy" src="${endpoint}/cutaway-assets/${enc(a.id)}" alt="">`}
+                ${list.map((a,i) => `<div class="rm-asset">${thumbnail(a, endpoint + '/cutaway-assets/' + enc(a.id), 'none')}
                     ${btn('asset', '使用 · ' + esc(a.name), `data-index="${i}" ${disabled(frozen)}`)}</div>`).join('')}
             </div></details>` : ''}
             <details><summary>对应原片镜头 · ${frags.length} 个</summary>
@@ -743,7 +786,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         const begin = () => run(async () => {
             stopMedia();
             await save();
-            await window.openRemakeStoryboard({modal, endpoint, send, esc, edit, jump:locate,
+            await window.openRemakeStoryboard({modal, endpoint, send, esc, thumbnail, edit, jump:locate,
                 saved:row => run(async () => { await refresh(); locate(row); }, '载入新分镜…')});
         }, '在本机匹配整片画面…');
         if (dirty) return confirmAction('先保存当前分镜', '保存后匹配本稿和我的素材，确认选择才会替换画面。', '保存并继续', begin);
@@ -888,7 +931,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         if (action === 'share-media' || action === 'find-media') {
             stopMedia();
             const weight = shot().weight / active().shots.reduce((n, s) => n + s.weight, 0);
-            return window.openRemakeLibrary({modal, api, send, endpoint, version:state.version, esc,
+            return window.openRemakeLibrary({modal, api, send, endpoint, version:state.version, esc, thumbnail,
                 asset:action === 'share-media' ? assetOf(shot()) : null, trim:shot().trim_sec,
                 query:shot().need || active().text || active().role,
                 duration:sec(times()[part].duration * weight) || 0, apply:useAsset});

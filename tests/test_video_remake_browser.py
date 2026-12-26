@@ -383,6 +383,39 @@ def test_storyboard_review_cancel_batch_save_and_undo(browser, storyboard):
     assert edit(client, url)["lines"][1]["shots"][0]["kind"] == "base"
 
 
+def test_full_size_candidate_preserves_selection_and_playhead_without_editing(browser, colored, storyboard):
+    from tests.test_video_remake_library import upload
+
+    page, address = browser
+    client, url, _ = storyboard
+    upload(client, url, "保存按钮录屏.mp4", colored[2].read_bytes())
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "整片画面建议")
+    page.locator("#rb-filter").check()
+    choice = page.locator("#rm-board .rb-choice").filter(has=page.locator("video")).first
+    choice.locator("input").check()
+    page.wait_for_function("document.querySelector('#rm-board video')?.readyState >= 1")
+    choice.locator("video").evaluate("v => v.currentTime = 0.75")
+    choice.get_by_role("button", name="放大预览").click()
+    page.wait_for_function("document.querySelector('#rm-zoom video')?.readyState >= 2")
+    movie = page.locator("#rm-zoom video")
+    assert movie.evaluate("v => v.muted && v.controls && Math.abs(v.currentTime - .75) < .02")
+    assert movie.bounding_box()["height"] > choice.locator("video").bounding_box()["height"] * 2
+    movie.evaluate("v => v.currentTime = 1.25")
+    click(page, "关闭预览")
+    page.locator("#rm-zoom").wait_for(state="detached")
+    assert choice.locator("video").evaluate("v => v.paused && Math.abs(v.currentTime - 1.25) < .02")
+    assert page.locator("#rb-filter").is_checked() and choice.locator("input").is_checked()
+    click(page, "返回分镜")
+    page.get_by_text("本稿素材 · 1 份").click()
+    page.locator("#rm-editor .rm-asset").get_by_role("button", name="放大预览").click()
+    page.wait_for_function("document.querySelector('#rm-zoom video')?.readyState >= 2")
+    page.keyboard.press("Escape")
+    page.locator("#rm-zoom").wait_for(state="detached")
+    assert page.locator("#remake-studio").is_visible()
+    assert read(client, url)[0]["remake"]["edit"]["version"] == 2
+
+
 def test_storyboard_jump_to_permitted_clip_never_copies_the_source(browser, studio):
     from tests.test_video_remake import RIGHTS, create
 
@@ -424,6 +457,13 @@ def test_personal_library_is_opt_in_and_previewable_across_works(browser, studio
     click(page, "查找素材")
     page.get_by_text("版本相同", exact=False).first.wait_for()
     capture(page, "library")
+    page.locator("#rl-results img").click()
+    page.wait_for_function("document.querySelector('#rm-zoom img')?.naturalWidth > 0")
+    page.set_viewport_size({"width": 375, "height": 810})
+    assert page.locator("#rm-zoom").evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    page.keyboard.press("Escape")
+    page.locator("#rm-zoom").wait_for(state="detached")
+    assert page.locator("#rl-version").input_value() == "2.3"
     click(page, "使用此素材")
     page.wait_for_function("document.querySelector('#rm-draft img[src*=cutaway-assets]')?.naturalWidth > 0")
     assert page.locator("#rm-text").input_value() == "点击保存按钮。"

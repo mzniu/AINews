@@ -1,5 +1,5 @@
 /* Files only leave the private draft through an explicit, bounded copy. */
-window.openRemakeLibrary = function ({modal, api, send, endpoint, version, esc, asset, trim, query, duration, apply}) {
+window.openRemakeLibrary = function ({modal, api, send, endpoint, version, esc, thumbnail, asset, trim, query, duration, apply}) {
     const dialog = document.createElement('dialog');
     dialog.className = 'rm-dialog';
     dialog.id = 'rm-library';
@@ -7,9 +7,6 @@ window.openRemakeLibrary = function ({modal, api, send, endpoint, version, esc, 
     modal.append(dialog);
     const $ = id => dialog.querySelector(id);
     const url = endpoint + '/remake/library';
-    const media = (row, src) => row.kind === 'image'
-        ? `<img src="${src}" alt="${esc(row.name)}">`
-        : `<video muted controls playsinline preload="metadata" src="${src}"></video>`;
     let active = false, offset = 0, browse = false;
     dialog.innerHTML = `<div class="rm-row"><h2>${asset ? '加入我的素材' : '我的素材'}</h2>
         <button data-close>返回分镜</button></div>
@@ -30,7 +27,7 @@ window.openRemakeLibrary = function ({modal, api, send, endpoint, version, esc, 
     }
     function shareForm() {
         $('#rl-body').innerHTML = `<small>创建独立副本，其他作品可以检索和使用。原稿中的素材会保留。</small>
-            ${media(asset, endpoint + '/cutaway-assets/' + encodeURIComponent(asset.id))}
+            ${thumbnail(asset, endpoint + '/cutaway-assets/' + encodeURIComponent(asset.id))}
             ${asset.kind === 'video' ? `<div class="rm-row">
                 <label>入点（秒）<input type="number" id="rl-in" value="${trim || 0}" min="0" step="any"></label>
                 <button data-mark="in">当前帧开始</button>
@@ -51,7 +48,7 @@ window.openRemakeLibrary = function ({modal, api, send, endpoint, version, esc, 
             const rows = data.items;
             $('#rl-results').innerHTML = rows.map((row, i) => `<article class="rm-stack">
                 <b>${browse ? '' : i ? '备选 · ' : '首选 · '}${esc(row.name)}</b>
-                ${media(row, url + '/' + encodeURIComponent(row.id))}
+                ${thumbnail(row, url + '/' + encodeURIComponent(row.id))}
                 <small>${row.kind === 'video' ? '静音视频 · ' + row.duration_sec + ' 秒' : '图片'} · ${esc(row.product_version || '未标版本')}</small>
                 ${row.tags ? `<small>${esc(row.tags)}</small>` : ''}
                 <small>${esc(row.reasons.join(' · '))}</small>

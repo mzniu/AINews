@@ -1,5 +1,5 @@
 /* Match all shots locally. Only the chosen candidates are submitted as one edit. */
-window.openRemakeStoryboard = async function ({modal, endpoint, send, esc, edit, jump, saved}) {
+window.openRemakeStoryboard = async function ({modal, endpoint, send, esc, thumbnail, edit, jump, saved}) {
     const url = endpoint + '/remake/storyboard';
     const dialog = document.createElement('dialog');
     dialog.id = 'rm-board';
@@ -40,9 +40,7 @@ window.openRemakeStoryboard = async function ({modal, endpoint, send, esc, edit,
     function card(item, j, i) {
         const src = endpoint + (item.source === 'draft' ? '/cutaway-assets/' : '/remake/library/') + encodeURIComponent(item.id);
         const video = item.kind === 'video';
-        const preview = video ? `<video controls muted playsinline preload="metadata" src="${src}"></video>` :
-            `<img src="${src}" alt="${esc(item.name)}" loading="lazy">`;
-        return `<div class="rb-choice rm-col">${preview}
+        return `<div class="rb-choice rm-col">${thumbnail(item, src)}
             <label><input type="checkbox" data-pick="${j}" data-row="${i}" ${chosen.get(i) === j ? 'checked' : ''}>
                 ${j ? '备选' : '首选'} · ${esc(item.name)}</label>
             <small>${item.source === 'draft' ? '本稿' : '我的素材'} · ${video ? item.duration_sec + ' 秒' : '图片'}${item.product_version ? ' · ' + esc(item.product_version) : ''}</small>

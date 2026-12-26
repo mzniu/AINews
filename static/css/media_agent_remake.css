@@ -114,6 +114,17 @@ body:has(#remake-studio[open]) { overflow: hidden; }
 .rm-dialog p { white-space: pre-wrap; }
 .rm-dialog article { background: var(--rm-bg); }
 .rm-dialog select { max-width: 250px; }
+#remake-studio .rm-thumbnail { display: block; width: 100%; position: relative; padding: 0; border: 0; }
+#remake-studio .rm-thumbnail :is(img,video) { display: block; }
+#remake-studio button.rm-thumbnail { cursor: zoom-in; }
+#remake-studio .rm-thumbnail :is(button,span) {
+    position: absolute; top: 6px; right: 6px; padding: 3px 7px; min-height: 28px; line-height: 20px;
+    border-radius: 6px; border: 1px solid #ffffff80; background: #080f24e8; color: white; font-size: 12px;
+}
+#remake-studio .rm-thumbnail:hover :is(button,span) { background: #194bbc; }
+#rm-zoom { width: min(96vw, 1440px); max-height: 96dvh; }
+#rm-zoom h2 { flex: 1; max-height: 3em; overflow-y: auto; }
+#rm-zoom :is(img,video) { display: block; width: 100%; height: calc(96dvh - 110px); object-fit: contain; background: #080d1b; border-radius: 8px; }
 #rl-results { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(205px,100%),1fr)); gap: 12px; }
 #rm-library :is(img,video) { width: 100%; height: min(24vh, 210px); object-fit: contain; background: #111827; border-radius: 8px; }
 #rm-board { width: min(94vw, 920px); }
