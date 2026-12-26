@@ -5,7 +5,7 @@ import json
 import shutil
 from pathlib import Path
 
-from services.premium_video import jobs, remake, remake_media, remake_production
+from services.premium_video import jobs, remake, remake_media, remake_production, remake_regions
 from services.premium_video.cutaway_assets import asset_path
 from src.db.models.premium_video import PremiumVideoJob
 
@@ -42,6 +42,8 @@ def _copy_timeline(job, child, plan, current):
         target = folder.parent / "avatar" / "inherited"
         track["path"] = _copy(Path(track["path"]), target / "avatar.mp4", track["digest"])
         track["audio_path"] = _copy(Path(track["audio_path"]), target / "narration.wav", track["mix_digest"])
+        if track.get("regions"):
+            remake_regions.inherit(job, child, track["regions"])
         timeline["avatar"] = track
     jobs._save_timeline(child, timeline)
     child.stage = "narration"

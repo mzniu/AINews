@@ -12,10 +12,10 @@ from pathlib import Path
 from typing import Literal
 
 from PIL import Image, ImageOps
-from pydantic import Field
+from pydantic import Field, StrictBool
 from sqlalchemy.orm import object_session
 
-from services.premium_video import avatar, jobs, narration, qa, remake, render_props
+from services.premium_video import avatar, jobs, narration, qa, remake, remake_regions, render_props
 from services.premium_video.cutaways import edit_version
 from services.premium_video.reference import effective_style
 from src.utils import paths
@@ -25,6 +25,7 @@ from src.utils.ffmpeg_bin import resolve_ffmpeg_exe
 class Production(remake.Version):
     action: Literal["narrate", "preview", "export"]
     preview_id: str = Field(default="", max_length=32)
+    regional: StrictBool = False
 
 
 def _folder(job):
@@ -68,6 +69,7 @@ def status(job, plan, pack):
              all(r.get("duration") and r.get("audio_path") and remake.matches(Path(r["audio_path"]), r.get("digest"))
                  for r in rows))
     sample, track = timeline.get("preview") or {}, timeline.get("avatar") or {}
+    profile = None
     presenter = ""
     if ready and object_session(job) is not None:
         try:
@@ -80,13 +82,18 @@ def status(job, plan, pack):
     current = (ready and presenter and sample.get("signature") == _signature(plan, pack, timeline, presenter)
                and sample.get("images") == image_digests(object_session(job), pack)
                and remake.matches(_folder(job) / "preview.mp4", sample.get("digest")))
+    cuts = (remake_regions.safe_cuts(plan, pack, sample.get("clock"))
+            if current and profile.avatar_kind == "image" else [])
+    regions = track.get("regions")
     avatar_ok = bool(ready and presenter and track.get("presenter") == presenter and
+                     (not regions or (cuts and regions["cuts"] == cuts)) and
                      avatar.continuous_avatar_ready(job) and
                      remake.matches(Path(track["path"]), track.get("digest")) and
                      remake.matches(Path(track["audio_path"]), track.get("mix_digest")))
     key = sample["id"] if current else ""
     return {
         "audio_ready": ready, "avatar_ready": avatar_ok,
+        "regional_parts": len(cuts) + 1 if cuts and (not avatar_ok or regions) else 0,
         "duration_sec": round(jobs.narration_total_sec([r["duration"] for r in rows]), 4) if ready else None,
         "preview_id": key, "preview_url": f"/api/premium-videos/{job.id}/remake/preview/{key}" if key else "",
     }
@@ -186,7 +193,9 @@ def _manifest(job, plan, pack, duration, props):
     source = pack["remake"]
     tracks = pack["cutaways"]
     used = {s["asset_id"] for t in tracks.values() for s in t["shots"] if s.get("asset_id")}
-    preview = jobs._timeline(job)["preview"]
+    timeline = jobs._timeline(job)
+    preview = timeline["preview"]
+    regions = timeline["avatar"].get("regions")
     assets = [asset for asset in pack.get("cutaway_assets", []) if asset["id"] in used]
     by_id = {a["id"]: a for a in assets}
     lines, shown, total = [], 0, math.floor(props["duration"] * 24 + .5)
@@ -209,6 +218,8 @@ def _manifest(job, plan, pack, duration, props):
         "target_sec": plan["target_sec"], "style": effective_style(pack), "profile_id": plan["profile_id"],
         "writing": plan.get("writing", {}), "parent": pack.get("remake_parent"),
         "personal_style": plan.get("personal_style"),
+        "lip_sync": ({"mode": "regional", "parts": len(regions["keys"]), "reused": regions["reused"]}
+                     if regions else {"mode": "continuous", "parts": 1}),
         "used_assets": assets, "images": preview["images"], "presenter": preview["presenter"],
         "cut_digest": remake.file_digest(Path(job.video_path)), "direct_use": originals,
         "on_camera_ratio": round(shown / total, 4), "skipped_shot_ids": pack.get("skipped_shot_ids", []),
@@ -238,17 +249,26 @@ def produce(db, job, data: Production):
         duration = current["duration_sec"]
         if plan.get("strict_duration") and abs(duration - plan["target_sec"]) > 1/24:
             raise ValueError(f"配音时长 {duration:g} 秒，严格目标 {plan['target_sec']} 秒，请调整未锁定的口播")
-        if not current["avatar_ready"]:
-            timeline = jobs._timeline(job)
+        timeline = jobs._timeline(job)
+        regional = data.regional and current["regional_parts"] > 1
+        inherited = timeline.get("avatar", {}).get("regions")
+        if not current["avatar_ready"] or (inherited and not regional):
             timeline.pop("avatar", None)
             jobs._save_timeline(job, timeline)
-            avatar.apply_avatar(db, job)
-            if job.error:
-                raise RuntimeError(job.error)
-            timeline = jobs._timeline(job)
+            if regional:
+                cuts = remake_regions.safe_cuts(plan, pack, timeline["preview"]["clock"])
+                timeline["avatar"] = remake_regions.render(job, profile, timeline, cuts)
+            else:
+                avatar.apply_avatar(db, job)
+                if job.error:
+                    raise RuntimeError(job.error)
+                timeline = jobs._timeline(job)
             track = timeline["avatar"]
             track.update(presenter=timeline["preview"]["presenter"], digest=remake.file_digest(Path(track["path"])),
                          mix_digest=remake.file_digest(Path(track["audio_path"])))
+            jobs._save_timeline(job, timeline)
+        elif inherited:
+            inherited["reused"] = len(inherited["keys"])
             jobs._save_timeline(job, timeline)
         job.stage = "render"
         props = qa.apply_render(db, job)
