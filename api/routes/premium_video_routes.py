@@ -6,11 +6,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from services.premium_video.dsh_runner import run_director
+from services.premium_video.cutaway_assets import asset_path, import_asset
 from services.premium_video.image_analysis import production_analyze
 from services.premium_video.jobs import (
     agree, is_standard_work, list_finished, open_or_create_with_status, production_mode_for_job,
@@ -211,6 +212,61 @@ def _editable_work(db, job_id: str):
     if job_is_busy(job_id) or job.status != "active":
         raise HTTPException(status_code=409, detail="仅可修改空闲的创作中作品")
     return job
+
+
+@router.post("/{job_id}/cutaway-assets")
+def upload_cutaway_asset(job_id: str, file: UploadFile, db=Depends(get_db)):
+    job = _editable_work(db, job_id)
+    with busy(job_id):
+        try:
+            asset = import_asset(job_id, file.filename or "", file.file)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            pack = _load(job.materials_json)
+            pack.setdefault("cutaway_assets", []).append(asset)
+            update_materials(job, pack)
+            touch(job)
+            db.commit()
+        except Exception:
+            asset_path(job_id, asset).unlink(missing_ok=True)
+            raise
+    return {"asset": asset}
+
+
+def _cutaway_asset(pack: dict, asset_id: str) -> dict:
+    for row in pack.get("cutaway_assets") or []:
+        if row.get("id") == asset_id:
+            return row
+    raise HTTPException(status_code=404, detail="素材不在当前作品中")
+
+
+@router.get("/{job_id}/cutaway-assets/{asset_id}")
+def preview_cutaway_asset(job_id: str, asset_id: str, db=Depends(get_db)):
+    job = db.get(PremiumVideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    asset = _cutaway_asset(_load(job.materials_json), asset_id)
+    path = asset_path(job_id, asset)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="素材文件已丢失，请重新上传")
+    return FileResponse(path, media_type="video/mp4" if asset["kind"] == "video" else "image/png")
+
+
+@router.delete("/{job_id}/cutaway-assets/{asset_id}")
+def delete_cutaway_asset(job_id: str, asset_id: str, db=Depends(get_db)):
+    job = _editable_work(db, job_id)
+    pack = _load(job.materials_json)
+    asset = _cutaway_asset(pack, asset_id)
+    if any(shot.get("asset_id") == asset_id for track in (pack.get("cutaways") or {}).values()
+           for shot in track["shots"]):
+        raise HTTPException(status_code=409, detail="素材仍在使用，请先替换对应镜头")
+    pack["cutaway_assets"].remove(asset)
+    update_materials(job, pack)
+    touch(job)
+    db.commit()
+    asset_path(job_id, asset).unlink(missing_ok=True)
+    return {"ok": True}
 
 
 @router.put("/{job_id}/line-lock")

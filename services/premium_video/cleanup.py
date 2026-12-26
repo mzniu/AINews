@@ -35,9 +35,10 @@ def _remove_job_files(job: PremiumVideoJob) -> None:
     video = data / "premium-videos" / f"{job_id}.mp4"
     video.unlink(missing_ok=True)
     video_root = (data / "premium-videos").resolve()
-    avatar = video_root / job_id / "avatar"
-    if avatar.resolve() == avatar:
-        _remove_tree(avatar)
+    for folder in ("avatar", "cutaways"):
+        media = video_root / job_id / folder
+        if media.resolve() == media:
+            _remove_tree(media)
     _remove_if_inside(job.video_path, data)
     _remove_timeline_media(job)
     _remove_tree(_director_dir(job_id))
