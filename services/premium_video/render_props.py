@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from services.premium_video.channels_compliance import AI_DISCLOSURE
@@ -271,12 +272,14 @@ def _with_cutaways(job, props: dict) -> dict:
     assets = {row["id"]: row for row in pack.get("cutaway_assets") or []}
     images = {row["id"]: row for row in pack.get("images") or [] if isinstance(row, dict) and row.get("id")}
     fps = props["fps"]
+    # The composition rounds its final duration to the nearest frame in JS.
+    output_frames = max(1, math.floor(props["duration"] * fps + .5))
     for i, clip in enumerate(props["clips"], 1):
         shots = (tracks.get(str(clip["id"])) or {}).get("shots")
         if not shots:
             continue
         start = math.ceil(clip["start"] * fps)
-        end = math.ceil((clip["start"] + clip["duration"]) * fps)
+        end = min(output_frames, math.ceil((clip["start"] + clip["duration"]) * fps))
         if end - start < len(shots):
             raise RuntimeError(f"第 {i} 句时长太短，镜头过多，请减少镜头或延长配音")
         total = sum(shot["weight"] for shot in shots)
@@ -438,7 +441,7 @@ def attach_image_paths(session, props: dict) -> dict:
     return props
 
 
-def _stage_for_render(props: dict, project: Path) -> dict:
+def _stage_for_render(props: dict, project: Path, *, folder: Path | None = None) -> dict:
     staged = json.loads(json.dumps(props))
     for i, clip in enumerate(staged.get("clips") or [], 1):
         if not isinstance(clip, dict):
@@ -448,7 +451,7 @@ def _stage_for_render(props: dict, project: Path) -> dict:
             if visual["type"] != "base" and not Path(visual.get("path") or "").is_file():
                 raise RuntimeError(f"第 {i} 句 · 镜头 {j} 素材文件丢失，请替换或重新上传")
     public = project / "public"
-    folder = public / "runtime" / "premium" / uuid.uuid4().hex
+    folder = folder or public / "runtime" / "premium" / uuid.uuid4().hex
     folder.mkdir(parents=True, exist_ok=True)
     counter = 0
     staged_paths: dict[str, str] = {}
@@ -487,6 +490,18 @@ def _stage_for_render(props: dict, project: Path) -> dict:
     if isinstance(template, dict) and template.get("background"):
         template["background"] = place(str(template["background"]))
     return staged
+
+
+@contextmanager
+def _staged_props(props: dict, project: Path):
+    """Keep this render's media available only while the CLI is running."""
+    root = project / "public" / "runtime" / "premium"
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as media, tempfile.TemporaryDirectory() as config:
+        staged = _stage_for_render(props, project, folder=Path(media))
+        path = Path(config) / "props.json"
+        path.write_text(json.dumps(staged, ensure_ascii=False), encoding="utf-8")
+        yield path
 
 
 _BROWSER_LAUNCH_TIMEOUT = "timeout: 180000,"
@@ -644,10 +659,15 @@ def render_narrated_cut(
     if comp_name == "DigitalHumanNews":
         sync_digital_human_news_sources(project)
     sync_narrated_sources(project)
+    if comp_name in {"NarratedCut", "DigitalHumanNews"} and any(
+        isinstance(c, dict) and c.get("cutaways") for c in props.get("clips") or []
+    ):
+        components = project / "src" / "compositions"
+        target = components / f"{comp_name}.tsx"
+        if (not target.is_file() or "<CutawayLayer" not in target.read_text("utf-8")
+                or not (components / "CutawayLayer.tsx").is_file()):
+            raise RuntimeError("当前出片工程不支持逐句混剪，请更新工程或恢复主画面。")
     _relax_browser_launch(project)
-    staged = _stage_for_render(props, project)
-    props_path = Path(tempfile.mkdtemp()) / "props.json"
-    props_path.write_text(json.dumps(staged, ensure_ascii=False), encoding="utf-8")
     from services.premium_video.remotion_workspace import remotion_cli_argv
 
     cli = remotion_cli_argv(project)
@@ -657,22 +677,23 @@ def render_narrated_cut(
         "REMOTION_CHROME_ARGS",
         "--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage",
     )
-    result = subprocess.run(
-        [
-            *cli,
-            "render",
-            "src/index.ts",
-            comp_name,
-            str(output_path),
-            f"--props={props_path}",
-            "--codec=h264",
-        ],
-        cwd=str(project),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    with _staged_props(props, project) as props_path:
+        result = subprocess.run(
+            [
+                *cli,
+                "render",
+                "src/index.ts",
+                comp_name,
+                str(output_path),
+                f"--props={props_path}",
+                "--codec=h264",
+            ],
+            cwd=str(project),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
     if result.returncode != 0:
         raise RuntimeError(_render_failure(result.stderr, result.stdout, job_id=job_id))

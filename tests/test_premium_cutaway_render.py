@@ -61,7 +61,7 @@ def test_frame_coverage_and_speech_continuity(tmp_path, monkeypatch, digital):
     assert [s["visual"]["type"] for s in shots] == ["base", "video", "image"]
     fps = props["fps"]
     start = math.ceil(clip["start"] * fps)
-    end = math.ceil((clip["start"] + clip["duration"]) * fps)
+    end = min(math.ceil((clip["start"] + clip["duration"]) * fps), math.floor(props["duration"] * fps + .5))
     assert [i for s in shots for i in range(s["from_frame"], s["from_frame"] + s["frames"])] == list(range(start, end))
     assert shots[1]["frames"] == pytest.approx((end - start) / 2, abs=1)
     assert shots[1]["visual"]["trim_frames"] == 12
@@ -113,6 +113,69 @@ def test_very_uneven_shots_get_one_frame_or_a_clear_error(tmp_path, monkeypatch)
     job.timeline_json = json.dumps(timeline)
     with pytest.raises(RuntimeError, match="镜头过多"):
         render_props.build_narrated_cut_props(job)
+
+
+def test_last_insert_occupies_a_real_output_frame_when_metadata_rounds_down(tmp_path, monkeypatch):
+    job = make_job(tmp_path, monkeypatch)
+    edit(job, [{"kind": "base", "weight": 10000}, {**VIDEO, "weight": .01}])
+    props = render_props.build_narrated_cut_props(job)
+    last = props["clips"][-1]["cutaways"][-1]
+    assert last["frames"] == 1
+    assert last["from_frame"] == math.floor(props["duration"] * props["fps"] + .5) - 1
+
+
+@pytest.mark.parametrize("result", ["success", "error", "interrupted", "copy_error"])
+def test_render_staging_is_disposable_and_does_not_touch_other_jobs(tmp_path, monkeypatch, result):
+    project = tmp_path / "project"
+    shared = project / "public/runtime/premium"
+    other = shared / "other" / "other.mp4"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"other")
+    source = tmp_path / "private.mp4"
+    source.write_bytes(b"private")
+    props = {"clips": [{"cutaways": [{"visual": {"type": "video", "path": str(source)}}]}]}
+    captured = []
+
+    def run(command, **kwargs):
+        path = Path(next(part.split("=", 1)[1] for part in command if part.startswith("--props=")))
+        captured.append(path)
+        reference = json.loads(path.read_text("utf-8"))["clips"][0]["cutaways"][0]["visual"]["path"]
+        assert (project / "public" / reference).read_bytes() == b"private"
+        if result == "interrupted":
+            raise OSError("interrupted")
+        return SimpleNamespace(returncode=int(result == "error"), stderr="failed", stdout="")
+
+    monkeypatch.setattr(remotion_workspace, "remotion_cli_argv", lambda _: ["node", "cli"])
+    monkeypatch.setattr(render_props.subprocess, "run", run)
+    if result == "copy_error":
+        copy = render_props.shutil.copyfile
+
+        def fail_after_copy(src, dst):
+            copy(src, dst)
+            if Path(src) == source:
+                raise OSError("no space left")
+
+        monkeypatch.setattr(render_props.shutil, "copyfile", fail_after_copy)
+    if result == "success":
+        render_props.render_narrated_cut(props, tmp_path / "movie.mp4", project_dir=project)
+    else:
+        with pytest.raises(RuntimeError if result == "error" else OSError):
+            render_props.render_narrated_cut(props, tmp_path / "movie.mp4", project_dir=project)
+    assert len(captured) == int(result != "copy_error")
+    assert not any(path.exists() for path in captured)
+    assert list(shared.iterdir()) == [other.parent]
+    assert other.read_bytes() == b"other" and source.read_bytes() == b"private"
+
+
+def test_legacy_custom_composition_does_not_silently_drop_cutaways(tmp_path, monkeypatch):
+    source = tmp_path / "src/compositions/NarratedCut.tsx"
+    source.parent.mkdir(parents=True)
+    source.write_text("// custom composition", "utf-8")
+    monkeypatch.setattr(remotion_workspace, "remotion_cli_argv", lambda _: pytest.fail("should stop before CLI"))
+    props = {"clips": [{"cutaways": [{"visual": {"type": "base"}}]}]}
+    with pytest.raises(RuntimeError, match="不支持.*混剪"):
+        render_props.render_narrated_cut(props, tmp_path / "movie.mp4", project_dir=tmp_path)
+    assert source.read_text("utf-8") == "// custom composition"
 
 
 @pytest.mark.parametrize("digital", [False, True])

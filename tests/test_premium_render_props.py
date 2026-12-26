@@ -107,6 +107,12 @@ def test_render_uses_the_prepared_node(monkeypatch, tmp_path):
         seen["cmd"] = cmd
         seen["cwd"] = kwargs.get("cwd")
         seen["path"] = kwargs.get("env", {}).get("PATH", "")
+        props_arg = next(part for part in cmd if str(part).startswith("--props="))
+        written = json.loads(Path(props_arg.split("=", 1)[1]).read_text(encoding="utf-8"))
+        staged_audio = written["clips"][0]["audio_path"]
+        assert staged_audio.startswith("runtime/premium/")
+        seen["audio"] = project / "public" / staged_audio
+        assert seen["audio"].read_bytes() == audio.read_bytes()
         return SimpleNamespace(returncode=0, stderr="", stdout="")
 
     monkeypatch.setattr("services.premium_video.render_props.subprocess.run", fake_run)
@@ -118,11 +124,7 @@ def test_render_uses_the_prepared_node(monkeypatch, tmp_path):
     assert "NarratedCut" in seen["cmd"]
     assert seen["cwd"] == str(project)
     assert str(node) in seen["path"]
-    props_arg = next(part for part in seen["cmd"] if str(part).startswith("--props="))
-    written = json.loads(Path(props_arg.split("=", 1)[1]).read_text(encoding="utf-8"))
-    staged_audio = written["clips"][0]["audio_path"]
-    assert staged_audio.startswith("runtime/premium/")
-    assert (project / "public" / staged_audio).is_file()
+    assert not seen["audio"].exists()
 
 
 def test_render_stages_top_level_bgm_asset(monkeypatch, tmp_path):
