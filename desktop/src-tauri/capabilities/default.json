@@ -28,6 +28,7 @@
     "allow-auth-commands",
     "allow-publish-commands",
     "allow-update-commands",
+    "allow-channel-radar-commands",
     "updater:default"
   ]
 }

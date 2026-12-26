@@ -183,6 +183,12 @@
           "markdownDescription": "AINews UserCenter auth and desktop navigation"
         },
         {
+          "description": "Channel radar local video download",
+          "type": "string",
+          "const": "allow-channel-radar-commands",
+          "markdownDescription": "Channel radar local video download"
+        },
+        {
           "description": "Quick publish and local media pickers",
           "type": "string",
           "const": "allow-publish-commands",

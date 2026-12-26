@@ -1,0 +1,6 @@
+[[permission]]
+identifier = "allow-channel-radar-commands"
+description = "Channel radar local video download"
+commands.allow = [
+  "save_channel_radar_video",
+]
