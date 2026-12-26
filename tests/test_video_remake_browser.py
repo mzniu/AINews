@@ -173,6 +173,7 @@ def test_preview_and_explicit_export(browser, production):
     assert "lips" not in calls
     click(page, "正式导出")
     assert "lips" not in calls
+    assert not page.locator("#rm-regional").count()
     click(page, "确认导出")
     page.get_by_text("成片已通过质检", exact=True).wait_for()
     assert calls[-2:] == ["lips", "render"]
@@ -183,6 +184,31 @@ def test_preview_and_explicit_export(browser, production):
     assert url.split("/")[-1] not in page.url and page.locator("#rm-text").is_editable()
     assert page.locator("#rm-export").is_disabled()
     assert read(client, url)[0]["status"] == "ready"
+
+
+def test_segmented_export_is_optional_and_cancel_does_not_change_default(browser, production):
+    from tests.test_video_remake_edit import edit, save
+    from tests.test_video_remake_production import run
+
+    page, address = browser
+    client, _, url, calls = production
+    draft = edit(client, url)
+    draft["lines"][1]["shots"][0]["presenter"] = "hidden"
+    save(client, url, draft)
+    run(client, url, "preview")
+    page.goto(address + "?work=" + url.split("/")[-1])
+    click(page, "正式导出")
+    option = page.locator("#rm-regional")
+    option.wait_for()
+    assert not option.is_checked()
+    option.check()
+    click(page, "继续编辑")
+    assert "lips" not in calls
+    click(page, "正式导出")
+    assert not option.is_checked()
+    click(page, "确认导出")
+    page.get_by_text("成片已通过质检", exact=True).wait_for()
+    assert calls[-2:] == ["lips", "render"]
 
 
 def test_personal_rewrite_is_reviewable_and_optional(browser, writer, studio):

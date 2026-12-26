@@ -129,11 +129,14 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         loadList().catch(() => {});
     }
 
-    function confirmAction(title, text, ok, action) {
+    function confirmAction(title, text, ok, action, parts = 0) {
         afterConfirm = action;
         const box = $('#rm-confirm');
         box.innerHTML = `<div role="alertdialog" aria-label="${esc(title)}"><h2>${esc(title)}</h2>
-            <p>${esc(text)}</p><div class="rm-row">${btn('cancel', '继续编辑')}
+            <p>${esc(text)}</p>
+            ${parts > 1 ? `<div class="rm-col"><label><input type="checkbox" id="rm-regional">
+                分段生成口型（实验性）</label><small>仅在主播完全隐藏时切分为 ${parts} 段。首次可能更慢，另存改稿时可复用未变化的片段。请检查重新出镜时的口型。</small></div>` : ''}
+            <div class="rm-row">${btn('cancel', '继续编辑')}
             ${btn('accept', ok, 'class="rm-primary"')}</div></div>`;
         box.hidden = false;
         page().inert = true;
@@ -371,6 +374,7 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             </div>
             ${result ? `<div class="rm-row rm-result"><b>${result}</b>${job.video_url ? `<a href="${esc(job.video_url)}" download>保存成片</a>` : ''}
                 ${manifest ? `<span>出镜 ${Math.round(manifest.on_camera_ratio * 100)}% · 取用原片 ${manifest.direct_use.video} 段视频 / ${manifest.direct_use.image} 张图 / ${manifest.direct_use.script} 句 · 原声 0</span>` : ''}
+                ${manifest?.lip_sync?.mode === 'regional' ? `<span>分段口型 · 共 ${manifest.lip_sync.parts} 段，复用 ${manifest.lip_sync.reused} 段</span>` : ''}
                 ${manifest && qa.releaseReady && job.video_url && job.status === 'ready' ? btn('publish', '准备发布', 'class="rm-primary"') : ''}
                 ${[job.error, ...(qa.errors || []), ...(qa.warnings || [])].filter(Boolean).map(e => `<span class="rm-warning">${esc(e)}</span>`).join('')}</div>
                 <section class="rm-card rm-stack" id="rm-release" hidden></section>` : ''}
@@ -758,10 +762,10 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
     function produce(action) {
         const formal = action === 'export';
         const name = {preview:'生成样片', export:'正式导出', narrate:'配音试听'}[action];
-        const note = formal ? '已确认当前样片。将使用所选形象与配音生成连续口型并合成竖屏成片，沿用有效缓存。完成质检后可手动发布。'
+        const note = formal ? '确认已看过当前样片。将使用所选形象与配音合成竖屏成片，默认生成或复用整条连续口型。完成质检后可手动发布。'
             : '将保存修改并按所选音色生成配音。系统会把口播文字交给配置的语音服务，克隆音色还会使用参考音频。' +
                 (action === 'preview' ? '样片使用数字人定帧，不生成口型。' : '');
-        confirmAction(name, note, formal ? '确认导出' : '开始制作', () => run(async () => {
+        confirmAction(name, note, formal ? '确认导出' : '开始制作', regional => run(async () => {
             stopMedia();
             await save();
             if (state.issues.length) {
@@ -772,9 +776,10 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
             }
             message('正在' + name + '，请保持窗口打开…');
             const body = {action, version:state.version, preview_id:formal ? state.preview_id : ''};
+            if (formal && regional) body.regional = true;
             await send(endpoint + '/remake/produce', body);
             await refresh();
-        }, '核对分镜与素材…'));
+        }, '核对分镜与素材…'), formal ? state.regional_parts : 0);
     }
 
     modal.addEventListener('click', event => {
@@ -784,8 +789,9 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         const action = data.do;
         if (action === 'accept') {
             const next = afterConfirm;
+            const regional = $('#rm-regional')?.checked;
             cancelConfirm();
-            next();
+            next(regional);
             return;
         }
         if (action === 'cancel') return cancelConfirm();
