@@ -40,6 +40,7 @@ class AnalyzeRequest(BaseModel):
 
 class ReferenceAnalysis(AnalyzeRequest):
     vision: bool = False
+    resume: bool = True
 
 
 class PatchJobRequest(BaseModel):
@@ -107,7 +108,7 @@ def start_reference(body: ReferenceAnalysis, background: BackgroundTasks):
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
-    background.add_task(viral_jobs.run_reserved, body.job_id, not body.vision)
+    background.add_task(viral_jobs.run_reserved, body.job_id, local_only=not body.vision, resume=body.resume)
     return job
 
 

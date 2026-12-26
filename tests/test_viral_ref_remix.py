@@ -69,10 +69,10 @@ def app_client(tmp_path, monkeypatch):
     session.commit()
     session.close()
 
-    monkeypatch.setattr("services.viral_ref.jobs.enrich_blueprint", lambda _p, b: b)
+    monkeypatch.setattr("services.viral_ref.jobs.enrich_blueprint", lambda _p, b, **kw: b)
     monkeypatch.setattr(
         "services.viral_ref.jobs.build_blueprint",
-        lambda _p: {
+        lambda _p, **kw: {
             "version": 1,
             "analyzer": "test",
             "duration_sec": 8.0,

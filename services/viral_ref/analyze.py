@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from services.viral_ref.checkpoint import AnalysisCheckpoint
 from services.viral_ref.ffprobe_util import FfprobeError, probe_video
 from services.viral_ref.motion_cuts import detect_motion_cuts
 from services.viral_ref.settings import load_viral_ref_settings
@@ -33,7 +34,8 @@ def _fallback_segment_sec() -> float:
         return _DEFAULT_SEGMENT_SEC
 
 
-def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]], *, fps: float = 30.0) -> None:
+def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]], *, fps: float = 30.0,
+                       checkpoint: AnalysisCheckpoint | None = None) -> None:
     cfg = load_viral_ref_settings().get("analyze") or {}
     if not cfg.get("extract_keyframes", True):
         return
@@ -41,13 +43,21 @@ def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]], *, fps:
     frames_dir.mkdir(parents=True, exist_ok=True)
     fps = max(float(fps or 30.0), 1.0)
     lead_sec = float(cfg.get("keyframe_lead_frames") or 3.0) / fps
+    done = set(checkpoint.data["frames"]) if checkpoint else set()
     for seg in segments:
         idx = int(seg.get("index") or 0)
+        out = frames_dir / f"seg_{idx:02d}.jpg"
+        if idx in done and out.is_file() and out.stat().st_size:
+            seg["keyframe_rel"] = path_relative_to_data(out)
+            continue
+        if checkpoint:
+            checkpoint.progress(f"提取关键帧 {idx + 1}/{len(segments)}")
         start = float(seg.get("start_sec") or 0)
         end = float(seg.get("end_sec") or start)
         mid = (start + end) / 2.0
         ss = max(start, end - lead_sec) if end - start > lead_sec + 0.05 else mid
-        out = frames_dir / f"seg_{idx:02d}.jpg"
+        tmp = out.with_suffix(".tmp.jpg")
+        tmp.unlink(missing_ok=True)
         cmd = [
             _ffmpeg_bin(),
             "-hide_banner",
@@ -60,14 +70,18 @@ def _extract_keyframes(video_path: Path, segments: list[dict[str, Any]], *, fps:
             "-frames:v",
             "1",
             "-y",
-            str(out),
+            str(tmp),
         ]
         try:
-            subprocess.run(cmd, capture_output=True, timeout=30, check=False)
+            proc = subprocess.run(cmd, capture_output=True, timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired):
             continue
-        if out.is_file():
+        if proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size:
+            tmp.replace(out)
             seg["keyframe_rel"] = path_relative_to_data(out)
+            if checkpoint:
+                done.add(idx)
+                checkpoint.save(frames=sorted(done))
 
 
 def _detect_scene_cuts(video_path: Path, duration: float) -> list[float]:
@@ -151,7 +165,18 @@ def _segments_fixed(duration: float, *, chunk_sec: float) -> list[dict[str, Any]
     return segments
 
 
-def build_blueprint(video_path: Path) -> dict[str, Any]:
+def build_blueprint(video_path: Path, *, checkpoint: AnalysisCheckpoint | None = None) -> dict[str, Any]:
+    blueprint = checkpoint.data.get("blueprint") if checkpoint else None
+    if not blueprint:
+        blueprint = _cut_video(video_path)
+        if checkpoint:
+            checkpoint.save(blueprint=blueprint)
+    segments = [dict(seg) for seg in blueprint["segments"]]
+    _extract_keyframes(video_path, segments, fps=float(blueprint.get("fps") or 30.0), checkpoint=checkpoint)
+    return {**blueprint, "segments": segments}
+
+
+def _cut_video(video_path: Path) -> dict[str, Any]:
     try:
         meta = probe_video(str(video_path))
     except FfprobeError as exc:
@@ -181,8 +206,6 @@ def build_blueprint(video_path: Path) -> dict[str, Any]:
         segments = _segments_fixed(duration, chunk_sec=_fallback_segment_sec())
         analyzer = "fixed_chunk_v1"
         notes.insert(0, "无有效切点，已按固定时长切段。")
-
-    _extract_keyframes(video_path, segments, fps=fps)
 
     return {
         "version": 1,

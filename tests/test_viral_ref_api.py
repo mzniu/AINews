@@ -19,7 +19,7 @@ def client(tmp_path, monkeypatch):
     data_dir.mkdir()
     monkeypatch.setenv("AINEWS_DATA_DIR", str(data_dir))
     monkeypatch.setenv("INGESTION_DATABASE_URL", f"sqlite:///{(tmp_path / 't.db').as_posix()}")
-    monkeypatch.setattr("services.viral_ref.jobs.enrich_blueprint", lambda _p, b: b)
+    monkeypatch.setattr("services.viral_ref.jobs.enrich_blueprint", lambda _p, b, **kw: b)
     get_data_dir.cache_clear()
     load_viral_ref_settings.cache_clear()
     from src.db.engine import init_db
@@ -35,7 +35,7 @@ def client(tmp_path, monkeypatch):
     load_viral_ref_settings.cache_clear()
 
 
-def _stub_blueprint(_p):
+def _stub_blueprint(_p, **kw):
     return {
         "version": 1,
         "analyzer": "test",
@@ -115,3 +115,21 @@ def test_local_queue_and_role_edits(client, monkeypatch):
     monkeypatch.setattr(jobs, "_SESSION", "restarted")
     assert jobs.get_job(job_id)["status"] == "failed"
     assert jobs.reserve_job(job_id)["status"] == "analyzing"
+
+
+def test_resume_api_keeps_local_default_and_honors_start_over(client, monkeypatch):
+    from services.viral_ref import jobs
+
+    job_id = jobs.create_job_from_upload(filename="source.mp4", content=b"video")["id"]
+    received = []
+
+    def run(job_id, local_only=True, resume=True):
+        received.append((local_only, resume))
+        jobs.cancel_job(job_id)
+        original(job_id)
+
+    original = jobs.run_reserved
+    monkeypatch.setattr(jobs, "run_reserved", run)
+    for extra in ({}, {"resume": False}, {"vision": True}):
+        client.post("/api/viral-ref/jobs/start", json={"job_id": job_id, **extra}).raise_for_status()
+    assert received == [(True, True), (True, False), (False, True)]

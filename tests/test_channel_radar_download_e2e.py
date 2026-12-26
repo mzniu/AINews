@@ -198,12 +198,12 @@ def test_reference_from_radar_reuses_download_and_survives_eviction(monkeypatch,
     client.app.dependency_overrides[viral_ref_routes.get_db] = client.app.dependency_overrides[channel_radar_routes.get_db]
     monkeypatch.setattr("services.viral_ref.paths.get_data_dir", lambda: tmp_path)
     called = []
-    monkeypatch.setattr(jobs, "build_blueprint", lambda path: {
+    monkeypatch.setattr(jobs, "build_blueprint", lambda path, *, checkpoint: {
         "duration_sec": 2, "segment_count": 1,
         "segments": [{"index": 0, "start_sec": 0, "end_sec": 2, "role": "hook"}],
     })
 
-    def enrich(path, bp, *, local_only):
+    def enrich(path, bp, *, local_only, checkpoint):
         called.append(local_only)
         return bp
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from services.viral_ref.analyze import build_blueprint
+from services.viral_ref.checkpoint import AnalysisCheckpoint, AnalysisStopped
 from services.viral_ref.script_analyze import build_script_blueprint, validate_script_text
 from services.viral_ref.understand import enrich_blueprint
 from services.viral_ref.paths import (
@@ -118,9 +119,18 @@ def public_job_view(meta: dict[str, Any], *, include_blueprint: bool = False) ->
         "error": meta.get("error"),
         "progress": meta.get("progress"),
         "size_bytes": meta.get("size_bytes"),
+        "can_resume": False,
     }
     if include_blueprint:
         job_id = str(meta.get("id") or "")
+        if kind == "video" and job_id and view["status"] != "analyzing":
+            cached = AnalysisCheckpoint.read(job_path(job_id) / "checkpoint.json")
+            key = cached.get("key")
+            if isinstance(key, list) and len(key) >= 3 and key[2] == view["blueprint_revision"]:
+                view["can_resume"] = True
+                view["resume_vision"] = bool(cached.get("vision_requested"))
+                view["resume_frames"] = len(cached["frames"])
+                view["resume_described"] = len(cached["vision"])
         view["blueprint"] = _load_blueprint(job_id) if job_id else None
         if view["blueprint"] and "structure" not in view["blueprint"]:
             annotate(view["blueprint"])
@@ -282,17 +292,17 @@ def create_job_from_script(
     return public_job_view(meta, include_blueprint=False)
 
 
-def _analyze_video_blueprint(job_id: str, *, local_only: bool) -> dict[str, Any]:
+def _analyze_video_blueprint(job_id: str, *, local_only: bool, revision: int, resume: bool) -> dict[str, Any]:
     video_path = job_video_path(job_id)
     if not video_path.is_file():
         raise ValueError("源视频文件缺失")
-    blueprint = build_blueprint(video_path)
+    checkpoint = AnalysisCheckpoint(video_path, revision, lambda label: _progress(job_id, label), resume=resume)
+    blueprint = build_blueprint(video_path, checkpoint=checkpoint)
     _progress(job_id, "识别本地语音" if local_only else "识别语音与关键帧")
     try:
-        if local_only:
-            blueprint = enrich_blueprint(video_path, blueprint, local_only=True)
-        else:
-            blueprint = enrich_blueprint(video_path, blueprint)
+        blueprint = enrich_blueprint(video_path, blueprint, local_only=local_only, checkpoint=checkpoint)
+    except AnalysisStopped:
+        raise
     except Exception as exc:
         notes = list(blueprint.get("notes") or [])
         notes.append(f"语音/关键帧理解跳过：{exc}")
@@ -340,7 +350,7 @@ def cancel_job(job_id: str) -> dict:
 def _progress(job_id: str, progress: str) -> dict:
     meta = _read_json(job_meta_path(job_id))
     if meta.get("cancelled"):
-        raise ValueError("已停止拆解")
+        raise AnalysisStopped("已停止拆解")
     meta["progress"] = progress
     _write_json(job_meta_path(job_id), meta)
     return meta
@@ -352,14 +362,16 @@ def _save_blueprint(job_id: str, bp: dict) -> None:
     _write_json(job_blueprint_path(job_id), bp)
 
 
-def run_reserved(job_id: str, local_only: bool = True) -> dict:
+def run_reserved(job_id: str, local_only: bool = True, resume: bool = True) -> dict:
     with _worker:
         try:
             meta = _progress(job_id, "分析结构与关键帧")
             if _source_kind(meta) == "script":
                 blueprint = _analyze_script_blueprint(job_id)
             else:
-                blueprint = _analyze_video_blueprint(job_id, local_only=local_only)
+                blueprint = _analyze_video_blueprint(
+                    job_id, local_only=local_only, revision=int(meta.get("blueprint_revision") or 0), resume=resume,
+                )
             blueprint = attach_share_card(blueprint)
             with _lock:
                 meta = _progress(job_id, "保存结果")
@@ -368,6 +380,7 @@ def run_reserved(job_id: str, local_only: bool = True) -> dict:
                             blueprint_revision=int(meta.get("blueprint_revision") or 0) + 1,
                             duration_sec=blueprint.get("duration_sec"), segment_count=blueprint.get("segment_count"))
                 _write_json(job_meta_path(job_id), meta)
+                (job_path(job_id) / "checkpoint.json").unlink(missing_ok=True)
                 return public_job_view(meta, include_blueprint=True)
         except Exception as exc:
             with _lock:

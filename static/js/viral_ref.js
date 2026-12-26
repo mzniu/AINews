@@ -114,10 +114,17 @@
         if (known) known.status = job.status;
         renderJobList();
         byId('importPanel').open = false;
-        byId('refProgress').textContent = job.progress || job.error || '';
+        const canResume = !busy && job.can_resume;
+        const resumeVision = canResume && job.resume_vision;
+        const progress = canResume ? '已保存 ' + job.resume_frames + ' 张关键帧' +
+            (resumeVision ? '，已分析 ' + job.resume_described + ' 张。继续本地拆解只使用本地结果。' : '，可继续拆解。') : '';
+        byId('refProgress').textContent = [job.progress || job.error, progress].filter(Boolean).join(' · ');
+        byId('resumeBtn').hidden = !canResume;
         byId('cancelBtn').hidden = !busy;
-        byId('visionBtn').hidden = busy || job.source_kind !== 'video' || !job.blueprint;
+        byId('visionBtn').hidden = busy || job.source_kind !== 'video' || (!job.blueprint && !resumeVision);
+        byId('visionBtn').textContent = resumeVision ? '继续画面分析' : '增强画面分析';
         analyzeBtn.hidden = busy;
+        analyzeBtn.textContent = canResume ? '从头拆解' : (job.blueprint ? '重新拆解' : '开始拆解');
         deleteBtn.disabled = busy;
         if (busy) poll = setTimeout(() => selectJob(job.id).catch(() => setStatus('连接中断，请重新选择参考片', true)), 1400);
         const info = job.blueprint?.structure;
@@ -417,9 +424,9 @@
         return data;
     }
 
-    async function analyzeJob(id, vision = false) {
+    async function analyzeJob(id, vision = false, resume = true) {
         try {
-            const job = await request('start', {job_id: id, vision});
+            const job = await request('start', {job_id: id, vision, resume});
             if (selectedId === id) showDetail(job);
             setStatus('');
         } catch (err) {
@@ -428,9 +435,12 @@
     }
 
     byId('refSearch').addEventListener('input', renderJobList);
+    byId('resumeBtn').onclick = () => {
+        if (!currentJob.blueprint || confirm('继续拆解成功后会替换已有标注，是否继续？')) analyzeJob(selectedId);
+    };
     byId('visionBtn').onclick = () => {
-        const count = currentJob.blueprint.segments.filter(s => s.keyframe_rel).length;
-        if (confirm('将重新拆解并向配置的视觉模型发送约 ' + count + ' 张关键帧，可能产生费用。重新拆解会替换人工标注，继续吗？')) {
+        const count = currentJob.can_resume ? currentJob.resume_frames : currentJob.blueprint.segments.filter(s => s.keyframe_rel).length;
+        if (confirm('将向配置的视觉模型发送待分析的关键帧（本次共约 ' + count + ' 张），可能产生费用。完成后会替换已有标注，继续吗？')) {
             analyzeJob(selectedId, true);
         }
     };
@@ -562,7 +572,8 @@
     });
 
     analyzeBtn.addEventListener('click', () => {
-        if (selectedId && (!currentJob.blueprint || confirm('重新拆解会替换已有标注，是否继续？'))) analyzeJob(selectedId);
+        if (selectedId && ((!currentJob.blueprint && !currentJob.can_resume) ||
+                confirm('从头拆解将清除断点，完成后会替换已有标注，是否继续？'))) analyzeJob(selectedId, false, false);
     });
 
     if (deleteBtn) {

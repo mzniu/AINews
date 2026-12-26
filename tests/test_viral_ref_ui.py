@@ -40,3 +40,11 @@ def test_nav_and_page_have_viral_ref():
     assert "generate-draft" in js
     lib = (STATIC / "js" / "ingestion_library.js").read_text(encoding="utf-8")
     assert "viral_ref_job" in lib
+
+
+def test_interrupted_breakdown_offers_local_resume_and_separate_vision_consent():
+    page = (STATIC / "viral_ref.html").read_text(encoding="utf-8")
+    js = (STATIC / "js" / "viral_ref.js").read_text(encoding="utf-8")
+    assert 'id="resumeBtn"' in page and "继续本地拆解" in page
+    assert "job.can_resume" in js and "job.resume_vision" in js
+    assert "job_id: id, vision, resume" in js

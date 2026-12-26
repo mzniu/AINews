@@ -20,7 +20,7 @@ def client(tmp_path, monkeypatch):
     data_dir.mkdir()
     monkeypatch.setenv("AINEWS_DATA_DIR", str(data_dir))
     monkeypatch.setenv("INGESTION_DATABASE_URL", f"sqlite:///{(tmp_path / 'links.db').as_posix()}")
-    monkeypatch.setattr("services.viral_ref.jobs.enrich_blueprint", lambda _p, b: b)
+    monkeypatch.setattr("services.viral_ref.jobs.enrich_blueprint", lambda _p, b, **kw: b)
     get_data_dir.cache_clear()
     load_viral_ref_settings.cache_clear()
     init_db()
@@ -59,7 +59,7 @@ def client(tmp_path, monkeypatch):
 def _analyzed_job(client, monkeypatch, title="ref"):
     monkeypatch.setattr(
         "services.viral_ref.jobs.build_blueprint",
-        lambda _p: {
+        lambda _p, **kw: {
             "version": 1,
             "analyzer": "test",
             "duration_sec": 5.0,

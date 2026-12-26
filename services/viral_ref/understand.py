@@ -9,6 +9,7 @@ from typing import Any
 from loguru import logger
 
 from src.utils.ffmpeg_bin import resolve_ffmpeg_exe
+from services.viral_ref.checkpoint import AnalysisCheckpoint, AnalysisStopped
 from services.viral_ref.settings import load_viral_ref_settings
 
 
@@ -143,7 +144,8 @@ def _describe_one_frame(client: Any, profile: dict[str, Any], image_path: Path) 
     }
 
 
-def describe_keyframes(segments: list[dict[str, Any]], video_path: Path) -> list[dict[str, Any]]:
+def describe_keyframes(segments: list[dict[str, Any]], video_path: Path, *,
+                       checkpoint: AnalysisCheckpoint | None = None) -> list[dict[str, Any]]:
     from services.model_config.registry import get_vision_client
     from src.utils.paths import resolve_local_asset_path
 
@@ -151,13 +153,24 @@ def describe_keyframes(segments: list[dict[str, Any]], video_path: Path) -> list
     if client is None or not profile:
         return segments
     out: list[dict[str, Any]] = []
-    for seg in segments:
+    cached = checkpoint.data["vision"] if checkpoint else {}
+    if checkpoint:
+        model = profile.get("model")
+        if checkpoint.data.get("vision_model") != model:
+            cached = {}
+        checkpoint.save(vision_requested=True, vision_model=model, vision=cached)
+    for i, seg in enumerate(segments):
         item = dict(seg)
+        key = str(i)
+        if key in cached:
+            item.update(cached[key])
+            out.append(item)
+            continue
         rel = seg.get("keyframe_rel")
         path = None
         if rel:
             path = resolve_local_asset_path(str(rel))
-        if path is None:
+        if path is None and not checkpoint:
             idx = int(seg.get("index") or 0)
             cand = video_path.parent / "frames" / f"seg_{idx:02d}.jpg"
             if cand.is_file():
@@ -165,21 +178,33 @@ def describe_keyframes(segments: list[dict[str, Any]], video_path: Path) -> list
         if path is None or not Path(path).is_file():
             out.append(item)
             continue
+        if checkpoint:
+            checkpoint.progress(f"分析画面 {i + 1}/{len(segments)}")
         try:
-            item.update(_describe_one_frame(client, profile, Path(path)))
+            result = _describe_one_frame(client, profile, Path(path))
         except Exception as exc:
             logger.warning(f"viral_ref keyframe VL failed: {exc}")
+        else:
+            item.update(result)
+            if checkpoint:
+                cached[key] = result
+                checkpoint.save()
         out.append(item)
     return out
 
 
-def enrich_blueprint(video_path: Path, blueprint: dict[str, Any], *, local_only: bool = False) -> dict[str, Any]:
+def enrich_blueprint(video_path: Path, blueprint: dict[str, Any], *, local_only: bool = False,
+                     checkpoint: AnalysisCheckpoint | None = None) -> dict[str, Any]:
     cfg = load_viral_ref_settings().get("understand") or {}
     notes = list(blueprint.get("notes") or [])
     segments = list(blueprint.get("segments") or [])
     if cfg.get("asr", True):
         try:
-            chunks = transcribe_video(video_path)
+            chunks = checkpoint.data.get("chunks") if checkpoint else None
+            if chunks is None:
+                chunks = transcribe_video(video_path)
+                if checkpoint and chunks:
+                    checkpoint.save(chunks=chunks)
             blueprint = {**blueprint, "transcript_chunks": chunks}
             segments = align_transcripts(segments, chunks)
             if chunks:
@@ -193,12 +218,17 @@ def enrich_blueprint(video_path: Path, blueprint: dict[str, Any], *, local_only:
     if local_only:
         notes.append("本地拆解未发送画面。可选用视觉模型补充画面和屏上文字。")
     elif cfg.get("vision", True):
+        if checkpoint:
+            checkpoint.progress("准备分析关键帧")
         try:
-            segments = describe_keyframes(segments, video_path)
+            segments = (describe_keyframes(segments, video_path, checkpoint=checkpoint)
+                        if checkpoint else describe_keyframes(segments, video_path))
             if any(s.get("visual_intent") or s.get("content_description") for s in segments):
                 notes.append("关键帧已多模态标注 visual_intent。")
             else:
                 notes.append("关键帧视觉理解未得到结果（需配置视觉模型）。")
+        except AnalysisStopped:
+            raise
         except Exception as exc:
             notes.append(f"关键帧视觉理解跳过：{exc}")
     blueprint = dict(blueprint)
