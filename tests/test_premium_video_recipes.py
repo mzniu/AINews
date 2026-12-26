@@ -154,3 +154,16 @@ def test_conflicting_rename_keeps_original_live(source):
     a, b = create(client, name="A"), create(client, name="B")
     assert client.put(f"{LIB}/{b['id']}", json={**SPEC, "name": "a"}).status_code == 409
     assert {item["id"] for item in client.get(LIB).json()["items"]} == {a["id"], b["id"]}
+
+
+def test_shortening_cannot_round_a_saved_shot_to_zero_seconds(source):
+    client, factory = _client()
+    article, _ = _article(factory)
+    item = create(client, target_sec=180, weights=[1, 50000])
+    assert item["shots"][0]["end"] > 0
+    use = {"article_id": article, "reference": {"recipe_id": item["id"], "target_sec": 10}}
+    response = client.post(BASE, json=use)
+    assert response.status_code == 409 and "分段时长太短" in response.text
+    response = client.put(f"{LIB}/{item['id']}", json={**SPEC, "target_sec": 10})
+    assert response.status_code == 409
+    assert client.get(LIB).json()["items"] == [item]

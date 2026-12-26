@@ -67,7 +67,7 @@ def _adjust(body: dict, target: int, weights: list[float] | None = None) -> dict
         start = round(target * elapsed / total, 3)
         elapsed += ratio
         end = round(target * elapsed / total, 3)
-        if weights is not None and start >= end:
+        if start >= end:
             raise ValueError("有分段时长太短，请调整时间占比")
         shots.append({**row, "start": start, "end": end})
     return {**body, "target_sec": target, "shots": shots}
