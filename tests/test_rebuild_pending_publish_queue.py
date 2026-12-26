@@ -706,9 +706,9 @@ def test_logical_snapshot_includes_recent_story_peer_timestamps(
             """
             INSERT INTO ingested_articles
                 (id, source_id, canonical_url, title, keywords_json, tags_json, status,
-                 story_id, created_at, industry_id)
+                 story_id, created_at, industry_id, playbook_force_current)
             VALUES ('story-peer', 'source-1', 'https://example.com/peer', 'peer',
-                    '[]', '[]', 'fetched', 'story-1', '2026-09-13T00:30:00', 'tech/ai')
+                    '[]', '[]', 'fetched', 'story-1', '2026-09-13T00:30:00', 'tech/ai', 0)
             """
         )
     first = rebuild.create_backup(
