@@ -464,3 +464,16 @@ def test_preview_scrubbing_selects_the_actual_shot_without_remounting(browser, p
     click(page, "镜头 2")
     assert page.evaluate("window.sample === document.querySelector('#rm-result')")
     assert page.evaluate("window.sample.currentTime") == pytest.approx(9.45, abs=1/24)
+    # Editing a sentence must pause the playhead. A late seeked event should not
+    # replace the focused editor, even before the first IME keystroke arrives.
+    page.evaluate("window.sample.play()")
+    page.locator("#rm-text").focus()
+    assert page.evaluate("window.sample.paused")
+    page.evaluate("window.sample.currentTime = 19")
+    page.wait_for_function("!window.sample.seeking")
+    assert page.evaluate("document.activeElement.id") == "rm-text"
+    page.keyboard.insert_text("新增内容。")
+    assert page.locator('[data-part="1"]').get_attribute("aria-pressed") == "true"
+    click(page, "保存草稿")
+    page.locator("#rm-save:disabled").wait_for()
+    assert "新增内容。" in edit(client, url)["lines"][1]["text"]

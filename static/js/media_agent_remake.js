@@ -485,8 +485,15 @@ window.createRemakeStudio = function ({api, openWork, loadList, close}) {
         el.textContent = gap ? `画面短${span.return_frames == null ? '约' : ''} ${sec(gap / 24)} 秒，播完会切回全屏主播。可补镜头或调整裁点。` : '';
     }
 
+    // Playback follows the selection until editing starts. Even pausing can queue
+    // one last timeupdate, which must not recreate an input during IME composition.
+    const editingPart = () => modal.querySelector(':is(#rm-current, #rm-editor) :is(input,textarea,select):focus');
+    modal.addEventListener('focusin', () => {
+        if (editingPart()) $('#rm-result')?.pause();
+    });
+
     function followResult(event) {
-        if (dirty || busy || !edit || !clock.length || event.target.id !== 'rm-result' ||
+        if (dirty || busy || !edit || afterConfirm || !clock.length || event.target.id !== 'rm-result' || editingPart() ||
             !modal.contains(event.target) || panel || modal.querySelector('dialog[open]')) return;
         const frame = Math.floor(event.target.currentTime * 24 + .0001);
         const i = clock.findLastIndex(row => row[0].from_frame <= frame);
