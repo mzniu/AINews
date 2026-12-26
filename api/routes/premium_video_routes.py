@@ -533,11 +533,15 @@ def get_director_prompt(job_id: str, db=Depends(get_db)):
 
 
 def _persist_plan_encoding(job: PremiumVideoJob, db) -> None:
-    fixed = _plan_json_for_client(job.plan_json)
-    if fixed != (job.plan_json or "{}"):
+    from services.premium_video.text_encoding import repair_plan_text
+
+    # Re-serializing whitespace or Unicode escapes must not re-plan a finished legacy cut.
+    plan = _load(job.plan_json)
+    fixed = repair_plan_text(plan)
+    if fixed != plan:
         from services.premium_video.jobs import update_plan
 
-        update_plan(job, json.loads(fixed))
+        update_plan(job, fixed)
         db.add(job)
         db.commit()
         db.refresh(job)

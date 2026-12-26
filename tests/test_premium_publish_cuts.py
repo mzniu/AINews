@@ -1,4 +1,5 @@
 """The queue owns a specific export even when the creator edits or deletes the draft."""
+import json
 from pathlib import Path
 
 import pytest
@@ -67,3 +68,36 @@ def test_missing_versioned_file_never_recovers_an_older_export(studio_db):
     queue(db, job)
     job.video_path = str(qa.cut_file(job.id).parent / job.id / "cuts" / "1.mp4")
     assert qa.publish_cut(job) is None
+
+
+def test_opening_legacy_digital_work_keeps_its_export_and_avatar(studio_db):
+    client, db = studio_db
+    job = _job(db)
+    # Older digital plans did not require the presenter on every line.
+    original = json.dumps({
+        "production_mode": "digital_human_news",
+        "lines": [{"id": "a", "text": "保留原有讲解", "on_camera": False}],
+    }, ensure_ascii=True, separators=(",", ":"))
+    job.plan_json = original
+    job.timeline_json = '{"avatar":{"path":"presenter.mp4"},"lines":[]}'
+    job.qa_json = '{"releaseReady":true}'
+    db.commit()
+    url = "/api/premium-videos/" + job.id
+    detail = client.get(url).json()["job"]
+    assert detail["status"] == "ready" and detail["video_url"] == url + "/video"
+    assert client.get(detail["video_url"]).content == b"mp4"
+    db.refresh(job)
+    assert job.plan_json == original
+    assert json.loads(job.timeline_json)["avatar"]["path"] == "presenter.mp4"
+    assert json.loads(job.qa_json)["releaseReady"]
+
+
+def test_actual_text_repairs_still_invalidate_an_outdated_export(studio_db):
+    client, db = studio_db
+    job = _job(db)
+    job.plan_json = json.dumps({"title": "旧稿标题".encode("utf-8").decode("latin-1")})
+    db.commit()
+    detail = client.get("/api/premium-videos/" + job.id).json()["job"]
+    db.refresh(job)
+    assert json.loads(job.plan_json)["title"] == "旧稿标题"
+    assert detail["status"] == "active" and not detail["video_url"]
