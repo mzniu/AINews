@@ -23,7 +23,7 @@ from services.premium_video.reference import ReferenceChoice, VideoStyle, effect
 from services.premium_video.video_review import Window, review
 from services.premium_video.video_recipes import (
     NewRecipe, RecipeChoice, RecipeSettings, RecipeSource, list_recipes, preview_source, resolve_reference,
-    retire, save_recipe,
+    retire, save_recipe, WorkPreviewChanged,
 )
 from services.premium_video.plan import DEFAULT_PRODUCTION_MODE, DIGITAL_HUMAN_NEWS_MODE
 from services.premium_video.plan import validate_plan
@@ -262,6 +262,8 @@ def post_recipe(payload: NewRecipe, db=Depends(get_db)):
         return save_recipe(db, payload)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WorkPreviewChanged as exc:
+        raise HTTPException(status_code=409, detail={"code": "work_preview_changed", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

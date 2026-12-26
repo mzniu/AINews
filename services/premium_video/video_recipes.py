@@ -10,7 +10,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from services.premium_video.cutaways import editor_rows
+from services.premium_video.cutaways import edit_version, editor_rows
 from services.premium_video.reference import Direction, ReferenceChoice, VideoStyle, snapshot
 from services.viral_ref.structure import ROLES, VISUALS
 from src.db.models.premium_video import PremiumVideoJob, VideoRecipeVersion
@@ -49,6 +49,10 @@ class RecipeSource(BaseModel):
 
 
 class NewRecipe(RecipeSource, RecipeSettings):
+    work_version: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+
+
+class WorkPreviewChanged(ValueError):
     pass
 
 
@@ -156,7 +160,8 @@ def preview_source(db: Session, form: RecipeSource) -> dict:
     job = db.get(PremiumVideoJob, form.work_id)
     if not job:
         raise LookupError("作品不存在")
-    return _from_work(job)
+    source = _from_work(job)
+    return {**source, "work_version": edit_version(source)}
 
 
 def save_recipe(db: Session, form: RecipeSettings, *, previous: str | None = None) -> dict:
@@ -167,6 +172,10 @@ def save_recipe(db: Session, form: RecipeSettings, *, previous: str | None = Non
     else:
         assert isinstance(form, NewRecipe)
         source = preview_source(db, form)
+        # Same-length edits can still reorder shots. Never apply the old weights to a different timeline.
+        current = source.pop("work_version", None)
+        if form.work_version is not None and form.work_version != current:
+            raise WorkPreviewChanged("作品的镜头安排已变化。重新读取会重置分段权重，保留其他设置。")
         series_id, revision = uuid.uuid4().hex, 1
 
     body = _adjust(source, form.target_sec, form.weights)

@@ -190,12 +190,28 @@ window.createVideoRecipes = function ({
             if (!name) throw new Error('请填写打法名称');
             const fields = [...form.querySelectorAll('[name=weight]')];
             const body = {
-                ...source, name, target_sec: Number(val('target_sec')), video_style: chosenStyle(),
+                ...source, work_version: item.work_version, name, target_sec: Number(val('target_sec')), video_style: chosenStyle(),
                 direction: Object.fromEntries(Object.keys(cues).map(key => [key, val(key)])),
             };
             if (fields.some(el => el.value !== el.defaultValue)) body.weights = fields.map(el => Number(el.value));
-            const saved = await write(previous ? libraryUrl + '/' + item.id : libraryUrl, body, previous ? 'PUT' : 'POST');
-            await library('', saved.id);
+            try {
+                const saved = await write(previous ? libraryUrl + '/' + item.id : libraryUrl, body, previous ? 'PUT' : 'POST');
+                await library('', saved.id);
+            } catch (error) {
+                if (source?.work_id && error.code === 'work_preview_changed' && !find('[data-do=reload]')) {
+                    find('[data-do=back]').insertAdjacentHTML('beforebegin', button('reload', '重新读取分段'));
+                    on('reload', async () => {
+                        const fresh = await write(libraryUrl + '/preview', source);
+                        find('.vr-timing').outerHTML = segments(fresh, true);
+                        bindTiming(fresh);
+                        item.work_version = fresh.work_version;
+                        find('.vr-error').textContent = '';
+                        find('[data-do=reload]').remove();
+                        find('.vr-timing').scrollIntoView({block: 'nearest'});
+                    }, true);
+                }
+                throw error;
+            }
         }, true, form);
     }
     async function fromSource(source, ref) {

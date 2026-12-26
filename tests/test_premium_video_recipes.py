@@ -149,6 +149,27 @@ def test_preview_weights_and_pace_are_editable_without_importing_source_text(scr
     assert client.get(LIB).json()["items"] == [recipe]
 
 
+def test_preview_tracks_voice_timing_but_ignores_unrelated_work_edits(script):
+    client, factory, key, url = script
+    preview = client.post(LIB + "/preview", json={"work_id": key}).json()
+    form = {**SPEC, "work_id": key, "work_version": preview["work_version"]}
+    assert client.put(url + "/line-lock", json={"line_id": "a", "locked": True}).status_code == 200
+    assert client.post(LIB + "/preview", json={"work_id": key}).json() == preview
+    with factory() as db:
+        job = db.get(PremiumVideoJob, key)
+        timing = json.loads(job.timeline_json)
+        timing["lines"][0]["duration"] = 5
+        job.timeline_json = json.dumps(timing)
+        db.commit()
+    conflict = client.post(LIB, json=form)
+    assert conflict.status_code == 409 and conflict.json()["detail"]["code"] == "work_preview_changed"
+    assert not client.get(LIB).json()["items"]
+    updated = client.post(LIB + "/preview", json={"work_id": key}).json()
+    saved = client.post(LIB, json={**form, "work_version": updated["work_version"]})
+    assert saved.status_code == 200 and saved.json()["shots"][0]["end"] == 25
+    assert "work_version" not in saved.json()
+
+
 def test_conflicting_rename_keeps_original_live(source):
     client, factory = _client()
     a, b = create(client, name="A"), create(client, name="B")

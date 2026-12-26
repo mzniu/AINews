@@ -48,12 +48,13 @@ class CutawayEdit(BaseModel):
     shots: list[Insert] = Field(max_length=MAX_SHOTS)
 
 
-def _digest(data) -> str:
+def edit_version(data) -> str:
+    """Compare editor inputs without sending source content back on save."""
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def _line_key(line: dict) -> str:
-    return _digest([line.get("text"), line.get("source_article_id")])
+    return edit_version([line.get("text"), line.get("source_article_id")])
 
 
 def _restrictions(plan: dict, line: dict) -> str:
@@ -181,7 +182,7 @@ def editor_rows(job) -> list[dict]:
             else:
                 suggested = [{"kind": "missing", "need": need.strip()[:100], "weight": 1}]
         rows.append({
-            "id": key, "version": _digest([line, track, restricted]),
+            "id": key, "version": edit_version([line, track, restricted]),
             "restricted": restricted, "duration_sec": round(duration, 3), "estimated": not timing.get(key),
             "shots": track.get("shots", []), "issues": issues,
             "shot_issues": shot_issues, "requires_confirmation": changed,

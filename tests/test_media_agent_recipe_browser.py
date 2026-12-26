@@ -186,6 +186,41 @@ def test_recipe_editor_locks_values_during_write_and_recovers_after_error(studio
     dialog.get_by_text("换个名称", exact=True).first.wait_for()
 
 
+def test_reordered_shots_in_another_editor_cannot_take_old_recipe_weights(studio, script):
+    from tests.test_premium_cutaways import BASE, NEED, get_lines, put
+
+    page, address = studio
+    client, _, _, url = script
+    assert put(client, url, get_lines(client, url)[0], [BASE, NEED]).status_code == 200
+    page.goto(address)
+    page.locator("#recipe-save").click()
+    dialog = page.get_by_role("dialog")
+    name = dialog.get_by_label("打法名称")
+    name.fill("先讲再演示")
+    dialog.get_by_label("目标秒数").fill("60")
+    dialog.get_by_label("表达语气").select_option("brisk")
+    dialog.get_by_text("暖色聚焦", exact=True).click()
+    dialog.get_by_label("第 1 段权重").fill("5")
+    assert put(client, url, get_lines(client, url)[0], [NEED, BASE]).status_code == 200
+    with page.expect_response("**/premium-videos/video-recipes") as pending:
+        dialog.get_by_role("button", name="保存打法", exact=True).click()
+    assert pending.value.status == 409
+    dialog.get_by_role("alert").filter(has_text="镜头安排已变化").wait_for()
+    assert client.get(LIB).json()["items"] == []
+    assert name.input_value() == "先讲再演示"
+    dialog.get_by_role("button", name="重新读取分段").click()
+    dialog.locator(".vr-timing li").first.get_by_text(NEED["need"]).wait_for()
+    assert name.input_value() == "先讲再演示"
+    assert dialog.get_by_label("第 1 段权重").input_value() == "3"
+    assert dialog.locator(".vr-timing li output").first.inner_text() == "22.5 秒"
+    dialog.get_by_role("button", name="保存打法", exact=True).click()
+    dialog.get_by_text("先讲再演示", exact=True).first.wait_for()
+    item, = client.get(LIB).json()["items"]
+    assert item["shots"][0]["method"] == NEED["need"] and "work_version" not in item
+    assert item["direction"]["tone"] == "brisk" and item["video_style"]["preset"] == "ember"
+    assert item["shots"][0]["end"] == 22.5 and item["target_sec"] == 60
+
+
 def test_attaching_recipe_does_not_open_stale_edition_or_submit_chat(studio, script, source):
     page, address = studio
     client = script[0]

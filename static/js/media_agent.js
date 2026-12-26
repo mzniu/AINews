@@ -123,8 +123,9 @@
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
             const detail = Array.isArray(data.detail)
-                ? '请检查填写内容。' + data.detail.map(i => i.msg).join('，') : data.detail;
+                ? '请检查填写内容。' + data.detail.map(i => i.msg).join('，') : data.detail?.message || data.detail;
             const error = new Error(detail || '请求失败');
+            error.code = data.detail?.code;
             error.detail = error.message;
             error.status = response.status;
             throw error;
