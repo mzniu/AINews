@@ -199,6 +199,7 @@ def save_edit(job, edit: CutawayEdit) -> None:
     if len(found) != 1 or rows[found[0]]["version"] != edit.version:
         raise LookupError("当前句子或镜头已变更，请刷新后再试")
     index = found[0]
+    previous_issue = _first_issue(rows)
     shots = [item.to_dict() for item in edit.shots]
     if all(item["kind"] == "base" for item in shots):
         shots = []
@@ -217,6 +218,15 @@ def save_edit(job, edit: CutawayEdit) -> None:
     else:
         tracks.pop(edit.line_id, None)
     update_materials(job, pack)
+    if previous_issue and getattr(job, "error", "") == previous_issue:
+        job.error = render_issue(job)
+
+
+def _first_issue(rows: list[dict]) -> str:
+    for index, row in enumerate(rows, 1):
+        if row["issues"]:
+            return f"第 {index} 句 · {row['issues'][0]}"
+    return ""
 
 
 def render_issue(job) -> str:
@@ -224,7 +234,4 @@ def render_issue(job) -> str:
 
     if not _load_json(getattr(job, "materials_json", None)).get("cutaways"):
         return ""
-    for index, row in enumerate(editor_rows(job), 1):
-        if row["issues"]:
-            return f"第 {index} 句 · {row['issues'][0]}"
-    return ""
+    return _first_issue(editor_rows(job))

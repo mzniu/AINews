@@ -136,6 +136,29 @@ def test_library_preview_render_and_gap_checks_share_the_same_image(script, tmp_
     assert not get_lines(client, url)[0]["issues"]
 
 
+def test_fixing_gaps_retires_only_the_obsolete_render_error(script):
+    from services.premium_video.advance import advance_after_agree
+
+    client, factory, job_id, url = script
+    for line in get_lines(client, url):
+        assert put(client, url, line, [NEED]).status_code == 200
+    with factory() as db:
+        job = db.get(PremiumVideoJob, job_id)
+        assert "第 1 句" in advance_after_agree(db, job, "render")
+        db.commit()
+    first, second = get_lines(client, url)
+    assert put(client, url, first, []).status_code == 200
+    assert "第 2 句" in client.get(url).json()["job"]["error"]
+    assert put(client, url, second, []).status_code == 200
+    assert not client.get(url).json()["job"]["error"]
+    with factory() as db:
+        job = db.get(PremiumVideoJob, job_id)
+        job.error = "原配音文件缺失"
+        db.commit()
+    assert put(client, url, get_lines(client, url)[0], [NEED]).status_code == 200
+    assert client.get(url).json()["job"]["error"] == "原配音文件缺失"
+
+
 def test_reloading_draft_does_not_resurrect_old_cut_but_finished_work_can_recover(script):
     client, factory, job_id, url = script
     durable = qa.cut_file(job_id)
